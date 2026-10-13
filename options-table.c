@@ -87,7 +87,7 @@ static const char *options_table_pane_border_lines_list[] = {
 	"rounded", NULL
 };
 static const char *options_table_pane_border_type_list[] = {
-	"joined", "separate", "joined-active", "separate-active", NULL
+	"joined", "separate", "joined-active", "separate-active", "disconnected", NULL
 };
 static const char *options_table_menu_border_lines_list[] = {
 	"single", "double", "heavy", "simple", "rounded", "padded", "none", NULL
