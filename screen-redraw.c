@@ -1057,11 +1057,17 @@ redraw_free_scene(struct redraw_scene *scene)
 	free(scene);
 }
 
-/* Mark a window's cached redraw scenes as out of date. */
+/*
+ * Mark a window's cached redraw scenes as out of date. Generations are unique
+ * across all windows so a scene can never match a new window that reuses the
+ * address of a freed one.
+ */
 void
 redraw_invalidate_scene(struct window *w)
 {
-	w->redraw_scene_generation++;
+	static uint64_t	next_generation;
+
+	w->redraw_scene_generation = ++next_generation;
 }
 
 /* Mark all cached redraw scenes as out of date. */
