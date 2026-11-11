@@ -174,6 +174,9 @@ cmd_swap_pane_exec(struct cmd *self, struct cmdq_item *item)
 			window_fix_pane_stack(dst_w);
 	}
 
+	window_constrain_pane_stacking(src_wp);
+	window_constrain_pane_stacking(dst_wp);
+
 	if (!args_has(args, 'd')) {
 		cmd_swap_pane_select(src_w, dst_wp, keep_zoom);
 		if (src_w != dst_w)

@@ -1445,6 +1445,7 @@ struct window_pane {
 #define PANE_SYNCSEEN 0x1000000
 #define PANE_VISIBLE 0x2000000
 #define PANE_RESIZEDEFERRED 0x4000000
+#define PANE_NEVER_ABOVE_ZOOM 0x20000000
 
 	u_int		 visible_scenes;
 	uint64_t	 visible_scene_generation;
@@ -2726,6 +2727,7 @@ struct spawn_context {
 #define SPAWN_SPLIT 0x400
 #define SPAWN_MODAL 0x800
 #define SPAWN_ALWAYS_ON_TOP 0x1000
+#define SPAWN_NEVER_ABOVE_ZOOM 0x2000
 };
 
 /* Paste buffer. */
@@ -3960,6 +3962,7 @@ struct window_pane *window_add_pane(struct window *, struct window_pane *,
 void		 window_resize(struct window *, u_int, u_int, int, int);
 void		 window_pane_send_resize(struct window_pane *, u_int, u_int);
 void		 window_raise_pane(struct window_pane *);
+void		 window_constrain_pane_stacking(struct window_pane *);
 void		 window_lower_pane(struct window_pane *);
 void		 window_fix_pane_stack(struct window *);
 void		 window_fix_pane_focus(struct window *);
