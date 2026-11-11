@@ -93,7 +93,7 @@ cmd_split_window_exec(struct cmd *self, struct cmdq_item *item)
 	struct cmd_find_state	 fs;
 	struct key_event	*event = cmdq_get_event(item);
 	int			 input, empty, is_floating, unzoom = 0;
-	int			 flags = 0;
+	int			 hidden = 0, flags = 0;
 	const char		*template, *style, *value;
 	char			*cause = NULL, *cp, *title;
 	const struct options_table_entry *oe;
@@ -104,6 +104,7 @@ cmd_split_window_exec(struct cmd *self, struct cmdq_item *item)
 	if (cmd_get_entry(self) == &cmd_new_pane_entry)
 		is_floating = !args_has(args, 'L');
 	else {
+		hidden = !!(wp->flags & PANE_HIDDEN);
 		unzoom = !!(wp->flags & PANE_ZOOMED);
 		is_floating = window_pane_is_floating(wp) &&
 		    (~wp->layout_cell->flags & LAYOUT_CELL_ZOOMEDTILED);
@@ -171,6 +172,9 @@ cmd_split_window_exec(struct cmd *self, struct cmdq_item *item)
 		}
 	}
 
+	if (hidden)
+		window_show_pane(wp);
+
 	/* A split of a fullscreen pane uses its normal placement. */
 	if (unzoom) {
 		layout_edit_begin(&edit, &preview, w, wp, NULL);
@@ -190,6 +194,8 @@ cmd_split_window_exec(struct cmd *self, struct cmdq_item *item)
 	}
 	if (cause != NULL) {
 		layout_edit_finish(&edit, w, 0);
+		if (hidden)
+			window_hide_pane(wp, 0);
 		cmdq_error(item, "%s", cause);
 		free(cause);
 		return (CMD_RETURN_ERROR);
@@ -299,6 +305,10 @@ cmd_split_window_exec(struct cmd *self, struct cmdq_item *item)
 			break;
 		}
 	}
+	if (hidden && (flags & SPAWN_DETACHED)) {
+		window_hide_pane(wp, 0);
+		window_hide_pane(new_wp, 0);
+	}
 	if (~flags & SPAWN_DETACHED)
 		cmd_find_from_winlink_pane(current, wl, new_wp, 0);
 
@@ -355,6 +365,8 @@ fail:
 		cmd_free_argv(sc.argc, sc.argv);
 	environ_free(sc.environ);
 
+	if (hidden)
+		window_hide_pane(wp, 0);
 	return (CMD_RETURN_ERROR);
 
 }

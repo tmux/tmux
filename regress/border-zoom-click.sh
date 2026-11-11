@@ -31,8 +31,8 @@ OUTER=$($TMUX2 new-session -dP -F '#{pane_id}' -x 80 -y 24 \
     "$TMUX attach -t inner") || exit 1
 wait_for_text '[f][z][x]' $TMUX2 capture-pane -p -t "$OUTER" || exit 1
 
-# The right hand pane's border ends with the buttons [f][z][x]; the zoom one is
-# the middle button, at column 76 (1-based) on the first row.
+# The right hand pane's border ends with [h][f][z][x]; the zoom button is at
+# column 76 (1-based) on the first row.
 seq=$(printf '\033[<0;76;1M\033[<0;76;1m')
 $TMUX2 send-keys -t "$OUTER" -l "$seq" || fail "send-keys failed."
 wait_for_output 1 $TMUX display-message -p -t "$other" '#{pane_zoomed_flag}' ||

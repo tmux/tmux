@@ -77,6 +77,7 @@ struct layout_parse_cell_ctx {
 	int			 index;
 	int			 zindex;
 	int			 zoomed;
+	int			 hidden;
 };
 
 /* Layout parse context. */
@@ -207,7 +208,7 @@ layout_parse_free_ctx(struct layout_parse_ctx *pctx)
 /* Add a cell context to the parse context. */
 static void
 layout_parse_add_cctx(struct layout_parse_ctx *pctx, struct layout_cell *lc,
-    int active, int last, int index, int zindex, int zoomed)
+    int active, int last, int index, int zindex, int zoomed, int hidden)
 {
 	struct layout_parse_cell_ctx	*cctx;
 
@@ -224,6 +225,7 @@ layout_parse_add_cctx(struct layout_parse_ctx *pctx, struct layout_cell *lc,
 	cctx->index = index;
 	cctx->zindex = zindex;
 	cctx->zoomed = zoomed;
+	cctx->hidden = hidden;
 }
 
 /* Remove a cell context from the parse context. Does not preserve ordering. */
@@ -450,6 +452,8 @@ layout_append_v2(struct layout_cell *lc, struct layout_string *ls)
 			if (lc->flags & LAYOUT_CELL_ZOOMEDTILED)
 				layout_string_write(ls, ",\"T\":true");
 		}
+		if (wp->flags & PANE_HIDDEN)
+			layout_string_write(ls, ",\"H\":true");
 		if (lc->flags & LAYOUT_CELL_FLOATING) {
 			if (window_pane_zindex(wp, &z) != 0)
 				return (-1);
@@ -503,18 +507,23 @@ layout_append_v1(struct layout_cell *lc, struct layout_string *ls)
 }
 
 /*
- * Copies the tiled part of a layout. Only populates what is necessary to dump a
- * V1 layout string.
+ * Copies the part of a layout that is shown, which leaves out hidden tiled
+ * panes and, unless asked to keep them, floating panes. Only populates what is
+ * necessary to dump a layout string.
  */
 static struct layout_cell *
-layout_custom_copy_layout(struct layout_cell *lc)
+layout_custom_copy_layout(struct layout_cell *lc, int keep_floating)
 {
 	struct layout_cell	*lcchild, *lcnewchild, *lconly;
 	struct layout_cell	*lcnew;
 
-	if (lc->type == LAYOUT_WINDOWPANE &&
-	    (lc->flags & LAYOUT_CELL_FLOATING))
-		return (NULL);
+	if (lc->type == LAYOUT_WINDOWPANE) {
+		if (lc->flags & LAYOUT_CELL_FLOATING) {
+			if (!keep_floating)
+				return (NULL);
+		} else if (lc->wp != NULL && (lc->wp->flags & PANE_HIDDEN))
+			return (NULL);
+	}
 
 	lcnew = layout_create_cell(NULL);
 
@@ -523,6 +532,13 @@ layout_custom_copy_layout(struct layout_cell *lc)
 	if (lc->type == LAYOUT_WINDOWPANE)
 		lcnew->wp = lc->wp;
 	layout_set_size(lcnew, lc->g.sx, lc->g.sy, lc->g.xoff, lc->g.yoff);
+	if (lc->wp != NULL && lc->wp->layout_cell == lc &&
+	    (lc->wp->flags & PANE_ZOOMED)) {
+		if (lc->flags & LAYOUT_CELL_ZOOMEDTILED)
+			memcpy(&lcnew->g, &lc->saved.g, sizeof lcnew->g);
+		else
+			memcpy(&lcnew->g, &lc->fg, sizeof lcnew->g);
+	}
 
 	switch (lc->type) {
 	case LAYOUT_WINDOWPANE:
@@ -530,7 +546,8 @@ layout_custom_copy_layout(struct layout_cell *lc)
 	case LAYOUT_TOPBOTTOM:
 	case LAYOUT_LEFTRIGHT:
 		TAILQ_FOREACH(lcchild, &lc->cells, entry) {
-			lcnewchild = layout_custom_copy_layout(lcchild);
+			lcnewchild = layout_custom_copy_layout(lcchild,
+			    keep_floating);
 			if (lcnewchild == NULL)
 				continue;
 			TAILQ_INSERT_TAIL(&lcnew->cells, lcnewchild, entry);
@@ -556,11 +573,11 @@ layout_custom_copy_layout(struct layout_cell *lc)
 
 /* Create a compatibility layout for dumping a V1 layout string. */
 static struct layout_cell *
-layout_custom_create_compat(struct layout_cell *lcroot)
+layout_custom_create_compat(struct layout_cell *lcroot, int keep_floating)
 {
 	struct layout_cell	*lccompat;
 
-	lccompat = layout_custom_copy_layout(lcroot);
+	lccompat = layout_custom_copy_layout(lcroot, keep_floating);
 	if (lccompat != NULL && layout_cell_is_tiled(lccompat)) {
 		lccompat->g.xoff = 0;
 		lccompat->g.yoff = 0;
@@ -576,14 +593,23 @@ layout_append(struct layout_cell *lcroot, struct layout_string *ls, int flags)
 	struct layout_cell	*lccompat;
 	int			 result;
 
-	if (~flags & LAYOUT_CUSTOM_OLD_FORMAT)
-		return (layout_append_v2(lcroot, ls));
-	if (!layout_cell_is_tiled(lcroot) &&
-	    !layout_cell_has_tiled_child(lcroot))
-		return (-1);
-	lccompat = layout_custom_create_compat(lcroot);
-	result = layout_append_v1(lccompat, ls);
-	layout_free_cell(lccompat, 0);
+	if (flags & LAYOUT_CUSTOM_OLD_FORMAT) {
+		if (!layout_cell_is_tiled(lcroot) &&
+		    !layout_cell_has_tiled_child(lcroot))
+			return (-1);
+		lccompat = layout_custom_create_compat(lcroot, 0);
+		result = layout_append_v1(lccompat, ls);
+		layout_free_cell(lccompat, 0);
+	} else {
+		lccompat = layout_custom_create_compat(lcroot, 1);
+		if (lccompat == NULL)
+			result = layout_append_v2(lcroot, ls);
+		else {
+			result = layout_append_v2(lccompat, ls);
+			layout_free_cell(lccompat, 0);
+		}
+	}
+
 	return (result);
 }
 
@@ -781,6 +807,12 @@ layout_apply(struct window *w, struct layout_parse_ctx *pctx)
 		/* V2 supplies all cells, so apply its final zooms directly. */
 		TAILQ_FOREACH(wp, &w->panes, entry)
 			wp->flags &= ~PANE_ZOOMED;
+	}
+
+	/* Hidden tiled panes are in the new layout like the rest. */
+	TAILQ_FOREACH(wp, &w->panes, entry) {
+		if (!window_pane_is_floating(wp))
+			wp->flags &= ~(PANE_HIDDEN|PANE_DESKTOP_UNHIDE);
 	}
 
 	/* Destroy the old layout and swap to the new. */
@@ -1112,7 +1144,7 @@ layout_parse_json_layout(struct json_node *node, struct layout_cell *lcparent,
 	int64_t			  num;
 	char			**cause = pctx->cause;
 	int			  boolean, index, zindex, active = -1;
-	int			  last = -1, zoomed = 0;
+	int			  last = -1, zoomed, hidden;
 
 	if (json_find_string(node, "t", &str, cause) != 0)
 		goto fail;
@@ -1202,10 +1234,16 @@ layout_parse_json_layout(struct json_node *node, struct layout_cell *lcparent,
 		} else
 			zindex = INT_MAX;
 
+		zoomed = hidden = 0;
 		if (json_find(node, "Z") != NULL) {
 			if (json_find_boolean(node, "Z", &boolean, cause) != 0)
 				goto fail;
 			zoomed = boolean;
+		}
+		if (json_find(node, "H") != NULL) {
+			if (json_find_boolean(node, "H", &boolean, cause) != 0)
+				goto fail;
+			hidden = boolean;
 		}
 
 		if (json_find(node, "T") != NULL) {
@@ -1219,7 +1257,7 @@ layout_parse_json_layout(struct json_node *node, struct layout_cell *lcparent,
 		}
 
 		layout_parse_add_cctx(pctx, lc, active, last, index, zindex,
-		    zoomed);
+		    zoomed, hidden);
 	} else {
 		if (json_find_array(node, "c", &array, cause) != 0)
 			goto fail;
@@ -1394,6 +1432,16 @@ layout_parse_apply_ctx(struct window *w, struct layout_parse_ctx *pctx)
 			TAILQ_INSERT_HEAD(&w->z_index, wp, zentry);
 	}
 	window_fix_pane_zindex(w);
+	redraw_invalidate_scene(w);
+
+	for (i = 0; i < pctx->size; i++) {
+		cctx = &pctx->cctxs[i];
+		wp = cctx->lc->wp;
+		if (cctx->hidden && window_pane_is_floating(wp))
+			window_hide_pane(wp, 1);
+	}
+
+	/* Set the active pane. */
 	for (i = 0; i < pctx->size; i++) {
 		cctx = &pctx->cctxs[i];
 		if (cctx->active == 1) {
