@@ -3826,7 +3826,7 @@ input_osc_52_reply(struct input_ctx *ictx, char clip)
 			input_reply_clipboard(ev, buf, len, "\033\\", clip);
 		return;
 	}
-	input_add_request(ictx, INPUT_REQUEST_CLIPBOARD, ictx->input_end);
+	input_add_request(ictx, INPUT_REQUEST_CLIPBOARD, 0);
 }
 
 /*
@@ -4120,7 +4120,7 @@ input_request_clipboard_reply(struct input_request *ir, void *data)
 		paste_add(NULL, copy, cd->len);
 	}
 
-	if (ir->idx == INPUT_END_BEL)
+	if (ir->end == INPUT_END_BEL)
 		input_reply_clipboard(ev, cd->buf, cd->len, "\007", cd->clip);
 	else
 		input_reply_clipboard(ev, cd->buf, cd->len, "\033\\", cd->clip);
