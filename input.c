@@ -3826,7 +3826,7 @@ input_osc_52_reply(struct input_ctx *ictx, char clip)
 			input_reply_clipboard(ev, buf, len, "\033\\", clip);
 		return;
 	}
-	input_add_request(ictx, INPUT_REQUEST_CLIPBOARD, 0);
+	input_add_request(ictx, INPUT_REQUEST_CLIPBOARD, (int)(u_char)clip);
 }
 
 /* Handle the OSC 52 sequence for setting or querying the clipboard. */
@@ -3863,11 +3863,14 @@ input_osc_52(struct input_ctx *ictx, const char *p)
 
 	/*
 	 * "?" queries clipboard contents; any other payload is base64-encoded
-	 * data to set the clipboard.
+	 * data to set the clipboard. Ignore queries containing only
+	 * unrecognized selection flags, and use the first valid flag when
+	 * multiple are given.
 	 */
-	if (strcmp(data, "?") == 0)
-		input_osc_52_reply(ictx, clip[0]);
-	else {
+	if (strcmp(data, "?") == 0) {
+		if (arg_len == 0 || clip_len != 0)
+			input_osc_52_reply(ictx, clip[0]);
+	} else {
 		len = ((strlen(data) + 3) / 4) * 3;
 		out = xmalloc(len);
 		if ((outlen = b64_pton(data, out, len)) == -1) {
@@ -4030,7 +4033,7 @@ input_add_request(struct input_ctx *ictx, enum input_request_type type, int idx)
 	struct window		*w;
 	struct client		*c = NULL, *loop;
 	struct input_request	*ir;
-	char			 s[64];
+	char			 s[64], clip_str[2];
 
 	if (wp == NULL)
 		return (-1);
@@ -4063,7 +4066,9 @@ input_add_request(struct input_ctx *ictx, enum input_request_type type, int idx)
 		tty_puts(&c->tty, s);
 		break;
 	case INPUT_REQUEST_CLIPBOARD:
-		tty_putcode_ss(&c->tty, TTYC_MS, "", "?");
+		clip_str[0] = (char)idx;
+		clip_str[1] = '\0';
+		tty_putcode_ss(&c->tty, TTYC_MS, clip_str, "?");
 		break;
 	case INPUT_REQUEST_QUEUE:
 		break;
@@ -4100,6 +4105,13 @@ input_request_clipboard_reply(struct input_request *ir, void *data)
 		paste_add(NULL, copy, cd->len);
 	}
 
+	/*
+	 * Use the selection reported by the terminal if present, otherwise
+	 * fall back to what the pane requested.
+	 */
+	if (cd->clip == 0)
+		cd->clip = (char)ir->idx;
+
 	if (ir->end == INPUT_END_BEL)
 		input_reply_clipboard(ev, cd->buf, cd->len, "\007", cd->clip);
 	else
@@ -4112,11 +4124,18 @@ input_request_reply(struct client *c, enum input_request_type type, void *data)
 {
 	struct input_request			*ir, *ir1, *found = NULL;
 	struct input_request_palette_data	*pd = data;
-	int					 complete = 0;
+	struct input_request_clipboard_data	*cd = data;
+	int					 complete = 0, pending = 0;
 
+	/*
+	 * Clipboard replies for different selections can arrive out of order,
+	 * so skip pending clipboard requests on mismatch rather than freeing
+	 * them; unanswered requests expire on request_timer.
+	 */
 	TAILQ_FOREACH_SAFE(ir, &c->input_requests, centry, ir1) {
 		if (ir->type != type) {
-			input_free_request(ir);
+			if (ir->type != INPUT_REQUEST_CLIPBOARD)
+				input_free_request(ir);
 			continue;
 		}
 		if (type == INPUT_REQUEST_PALETTE) {
@@ -4128,6 +4147,9 @@ input_request_reply(struct client *c, enum input_request_type type, void *data)
 			break;
 		}
 		if (type == INPUT_REQUEST_CLIPBOARD) {
+			if (cd->clip != 0 && ir->idx != 0 &&
+			    cd->clip != (char)ir->idx)
+				continue;
 			found = ir;
 			break;
 		}
@@ -4136,18 +4158,30 @@ input_request_reply(struct client *c, enum input_request_type type, void *data)
 		return;
 
 	TAILQ_FOREACH_SAFE(ir, &found->ictx->requests, entry, ir1) {
-		if (complete && ir->type != INPUT_REQUEST_QUEUE)
-			break;
-		if (ir->type == INPUT_REQUEST_QUEUE)
+		if (complete) {
+			if (pending || ir->type != INPUT_REQUEST_QUEUE)
+				break;
 			input_send_reply(ir->ictx, ir->data);
-		else if (ir == found) {
+			input_free_request(ir);
+			continue;
+		}
+		if (ir == found) {
 			if (ir->type == INPUT_REQUEST_PALETTE)
 				input_request_palette_reply(ir, data);
 			else if (ir->type == INPUT_REQUEST_CLIPBOARD)
 				input_request_clipboard_reply(ir, data);
+			input_free_request(ir);
 			complete = 1;
+			continue;
 		}
-		input_free_request(ir);
+		if (ir->type != INPUT_REQUEST_QUEUE) {
+			pending = 1;
+			continue;
+		}
+		if (!pending) {
+			input_send_reply(ir->ictx, ir->data);
+			input_free_request(ir);
+		}
 	}
 }
 
