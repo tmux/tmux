@@ -35,10 +35,10 @@ const struct cmd_entry cmd_refresh_client_entry = {
 	.description = "Refresh or resize a client.",
 	.alias = "refresh",
 
-	.args = { "A:B:cC:Df:r:F:lLqRSt:U", 0, 1, NULL },
-	.usage = "[-cDlLqRSU] [-A pane:state] [-B name:what:format] "
-		 "[-C XxY] [-f flags] [-r pane:report] " CMD_TARGET_CLIENT_USAGE
-		 " [adjustment]",
+	.args = { "A:B:b:cC:Df:r:F:l::LqRSt:U", 0, 1, NULL },
+	.usage = "[-cDLqRSU] [-A pane:state] [-B name:what:format] "
+		 CMD_BUFFER_USAGE " [-C XxY] [-f flags] [-l [selection]] "
+		 "[-r pane:report] " CMD_TARGET_CLIENT_USAGE " [adjustment]",
 
 	.flags = CMD_AFTERHOOK|CMD_CLIENT_TFLAG,
 	.exec = cmd_refresh_client_exec
@@ -174,9 +174,15 @@ cmd_refresh_client_exec(struct cmd *self, struct cmdq_item *item)
 	struct client		*tc = cmdq_get_target_client(item);
 	struct tty		*tty = &tc->tty;
 	struct window		*w;
-	const char		*errstr;
+	const char		*errstr, *bufname, *s;
+	char			 clip = 0, *cleaned = NULL;
 	u_int			 adjust;
 	struct args_value	*av;
+
+	if (args_has(args, 'b') && !args_has(args, 'l')) {
+		cmdq_error(item, "-b only valid with -l");
+		return (CMD_RETURN_ERROR);
+	}
 
 	if (args_has(args, 'c') ||
 	    args_has(args, 'L') ||
@@ -230,7 +236,34 @@ cmd_refresh_client_exec(struct cmd *self, struct cmdq_item *item)
 	}
 
 	if (args_has(args, 'l')) {
-		tty_clipboard_query(&tc->tty);
+		if (args_count(args) != 0) {
+			cmdq_error(item, "too many arguments");
+			return (CMD_RETURN_ERROR);
+		}
+		bufname = args_get(args, 'b');
+		if (bufname != NULL) {
+			if (*bufname == '\0') {
+				cmdq_error(item, "empty buffer name");
+				return (CMD_RETURN_ERROR);
+			}
+			if ((cleaned = clean_name(bufname, 0)) == NULL) {
+				cmdq_error(item, "invalid buffer name: %s",
+				    bufname);
+				return (CMD_RETURN_ERROR);
+			}
+		}
+		s = args_get(args, 'l');
+		if (s != NULL && *s != '\0') {
+			if (s[1] != '\0' ||
+			    strchr("cpqs01234567", *s) == NULL) {
+				cmdq_error(item, "bad clipboard: %s", s);
+				free(cleaned);
+				return (CMD_RETURN_ERROR);
+			}
+			clip = *s;
+		}
+		tty_clipboard_query(&tc->tty, clip, cleaned);
+		free(cleaned);
 		return (CMD_RETURN_NORMAL);
 	}
 

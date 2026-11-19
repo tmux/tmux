@@ -65,6 +65,7 @@ struct input_request {
 
 	enum input_request_type		 type;
 	uint64_t			 t;
+	u_int				 order;
 	enum input_end_type		 end;
 
 	int				 idx;
@@ -4056,6 +4057,7 @@ input_add_request(struct input_ctx *ictx, enum input_request_type type, int idx)
 
 	ir = input_make_request(ictx, type);
 	ir->c = c;
+	ir->order = ++c->request_order;
 	ir->idx = idx;
 	ir->end = ictx->input_end;
 	TAILQ_INSERT_TAIL(&c->input_requests, ir, centry);
@@ -4118,9 +4120,10 @@ input_request_clipboard_reply(struct input_request *ir, void *data)
 		input_reply_clipboard(ev, cd->buf, cd->len, "\033\\", cd->clip);
 }
 
-/* Handle a reply to a request. */
-void
-input_request_reply(struct client *c, enum input_request_type type, void *data)
+/* Handle a reply to a request, optionally bounded by request order. */
+static int
+input_request_reply_limit(struct client *c, enum input_request_type type,
+    void *data, int has_limit, u_int max_order)
 {
 	struct input_request			*ir, *ir1, *found = NULL;
 	struct input_request_palette_data	*pd = data;
@@ -4133,6 +4136,8 @@ input_request_reply(struct client *c, enum input_request_type type, void *data)
 	 * them; unanswered requests expire on request_timer.
 	 */
 	TAILQ_FOREACH_SAFE(ir, &c->input_requests, centry, ir1) {
+		if (has_limit && ir->order >= max_order)
+			return (0);
 		if (ir->type != type) {
 			if (ir->type != INPUT_REQUEST_CLIPBOARD)
 				input_free_request(ir);
@@ -4155,7 +4160,7 @@ input_request_reply(struct client *c, enum input_request_type type, void *data)
 		}
 	}
 	if (found == NULL)
-		return;
+		return (0);
 
 	TAILQ_FOREACH_SAFE(ir, &found->ictx->requests, entry, ir1) {
 		if (complete) {
@@ -4183,6 +4188,23 @@ input_request_reply(struct client *c, enum input_request_type type, void *data)
 			input_free_request(ir);
 		}
 	}
+	return (1);
+}
+
+/* Handle a reply to a request. */
+int
+input_request_reply(struct client *c, enum input_request_type type, void *data)
+{
+	return (input_request_reply_limit(c, type, data, 0, 0));
+}
+
+/* Handle a clipboard reply for pane requests earlier than max_order. */
+int
+input_request_clipboard_before(struct client *c,
+    struct input_request_clipboard_data *cd, u_int max_order)
+{
+	return (input_request_reply_limit(c, INPUT_REQUEST_CLIPBOARD, cd, 1,
+	    max_order));
 }
 
 /* Cancel pending requests for client. */

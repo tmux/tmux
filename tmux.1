@@ -1450,11 +1450,13 @@ and sets an environment variable for the newly created session; it may be
 specified multiple times.
 .Tg refresh
 .It Xo Ic refresh\-client
-.Op Fl cDlLqRSU
+.Op Fl cDLqRSU
 .Op Fl A Ar pane:state
 .Op Fl B Ar name:what:format
+.Op Fl b Ar buffer\-name
 .Op Fl C Ar size
 .Op Fl f Ar flags
+.Op Fl l Op Ar selection
 .Op Fl r Ar pane:report
 .Op Fl t Ar target\-client
 .Op Ar adjustment
@@ -1576,6 +1578,26 @@ a colon, then a report escape sequence.
 requests the clipboard from the client using the
 .Xr xterm 1
 escape sequence and stores it in a new paste buffer.
+An optional
+.Ar selection
+argument (one of
+.Ql c ,
+.Ql p ,
+.Ql q ,
+.Ql s ,
+or
+.Ql 0
+through
+.Ql 7 )
+may be given to query a specific clipboard selection.
+If
+.Fl b
+is specified, the clipboard contents are stored in
+.Ar buffer\-name
+instead of creating a new automatic paste buffer.
+An empty clipboard reply leaves an existing
+.Ar buffer\-name
+or automatic buffers unchanged.
 .Pp
 .Fl q
 queries the client terminal for its size.

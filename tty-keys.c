@@ -1306,6 +1306,7 @@ tty_keys_clipboard(struct tty *tty, const char *buf, size_t len, size_t *size,
     int apply)
 {
 	struct client				*c = tty->client;
+	struct tty_clipboard_query		*q;
 	size_t					 end, terminator = 0, needed;
 	char					*copy, *out, clip = 0;
 	int					 outlen;
@@ -1402,18 +1403,28 @@ tty_keys_clipboard(struct tty *tty, const char *buf, size_t len, size_t *size,
 	log_debug("%s: %.*s", __func__, outlen, out);
 
 reply:
-	/* Set reply if any. */
+	/*
+	 * Find the oldest matching client clipboard query, then prefer any
+	 * matching pane request queued before it. Clipboard replies for
+	 * different selections can arrive out of order, so skip non-matching
+	 * queries rather than completing them; unanswered ones expire via
+	 * clipboard_timer or request_timer.
+	 */
 	cd.buf = out;
 	cd.len = outlen;
 	cd.clip = clip;
-	input_request_reply(c, INPUT_REQUEST_CLIPBOARD, &cd);
 
-	/* Create a buffer if requested. */
-	if (tty->flags & TTY_OSC52QUERY) {
-		paste_add(NULL, out, outlen);
+	TAILQ_FOREACH(q, &tty->clipboard_queries, entry) {
+		if (clip == 0 || q->clip == 0 || clip == q->clip)
+			break;
+	}
+	if (q == NULL)
+		input_request_reply(c, INPUT_REQUEST_CLIPBOARD, &cd);
+	else if (!input_request_clipboard_before(c, &cd, q->order)) {
+		if (paste_set(out, outlen, q->bufname, NULL) != 0)
+			free(out);
 		out = NULL;
-		evtimer_del(&tty->clipboard_timer);
-		tty->flags &= ~TTY_OSC52QUERY;
+		tty_clipboard_complete(tty, q);
 	}
 
 	free(out);
