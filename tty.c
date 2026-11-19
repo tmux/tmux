@@ -347,7 +347,10 @@ tty_open(struct tty *tty, char **cause)
 	if (tty->out == NULL)
 		fatal("out of memory");
 
-	evtimer_set(&tty->clipboard_timer, tty_clipboard_query_callback, tty);
+	if (!event_initialized(&tty->clipboard_timer)) {
+		evtimer_set(&tty->clipboard_timer,
+		    tty_clipboard_query_callback, tty);
+	}
 	evtimer_set(&tty->start_timer, tty_start_timer_callback, tty);
 	evtimer_set(&tty->timer, tty_timer_callback, tty);
 
@@ -3241,14 +3244,46 @@ tty_clipboard_schedule_timer(struct tty *tty)
 	evtimer_add(&tty->clipboard_timer, &tv);
 }
 
+static void
+tty_clipboard_fire(struct client *c, char clip, int success, const char *bufname)
+{
+	struct event_payload	*ep;
+	struct cmd_find_state	 fs;
+	char			 clip_str[2] = { clip, '\0' };
+
+	ep = event_payload_create();
+	cmd_find_from_client(&fs, c, 0);
+	event_payload_set_target(ep, &fs);
+	event_payload_set_client(ep, "client", c);
+	if (fs.s != NULL)
+		event_payload_set_session(ep, "session", fs.s);
+	if (fs.w != NULL)
+		event_payload_set_window(ep, "window", fs.w);
+	if (fs.wl != NULL)
+		event_payload_set_int(ep, "window_index", fs.wl->idx);
+	else if (fs.idx != -1)
+		event_payload_set_int(ep, "window_index", fs.idx);
+	if (fs.wp != NULL)
+		event_payload_set_pane(ep, "pane", fs.wp);
+	event_payload_set_string(ep, "selection", "%s", clip_str);
+	event_payload_set_int(ep, "success", success);
+	if (bufname != NULL)
+		event_payload_set_string(ep, "paste_buffer", "%s", bufname);
+	events_fire("client-clipboard", ep);
+}
+
 void
-tty_clipboard_complete(struct tty *tty, struct tty_clipboard_query *q)
+tty_clipboard_complete(struct tty *tty, struct tty_clipboard_query *q,
+    int success, const char *bufname)
 {
 	TAILQ_REMOVE(&tty->clipboard_queries, q, entry);
+	tty_clipboard_schedule_timer(tty);
+
+	if (tty->client != NULL && tty->client->name != NULL)
+		tty_clipboard_fire(tty->client, q->clip, success, bufname);
+
 	free(q->bufname);
 	free(q);
-
-	tty_clipboard_schedule_timer(tty);
 }
 
 void
@@ -3257,7 +3292,7 @@ tty_clipboard_cancel(struct tty *tty)
 	struct tty_clipboard_query	*q;
 
 	while ((q = TAILQ_FIRST(&tty->clipboard_queries)) != NULL)
-		tty_clipboard_complete(tty, q);
+		tty_clipboard_complete(tty, q, 0, NULL);
 	tty_clipboard_schedule_timer(tty);
 }
 
@@ -3275,7 +3310,7 @@ tty_clipboard_query_callback(__unused int fd, __unused short events, void *data)
 		}
 		if (q == NULL)
 			break;
-		tty_clipboard_complete(tty, q);
+		tty_clipboard_complete(tty, q, 0, NULL);
 	}
 }
 
@@ -3286,17 +3321,21 @@ tty_clipboard_query(struct tty *tty, char clip, const char *bufname)
 	struct tty_clipboard_query	*q;
 	char				 clip_str[2] = { clip, '\0' };
 
-	if (!(tty->flags & TTY_STARTED) || !tty_term_has(tty->term, TTYC_MS))
-		return;
+	if (!event_initialized(&tty->clipboard_timer)) {
+		evtimer_set(&tty->clipboard_timer,
+		    tty_clipboard_query_callback, tty);
+	}
 
 	q = xcalloc(1, sizeof *q);
 	q->clip = clip;
 	q->bufname = (bufname != NULL ? xstrdup(bufname) : NULL);
 	q->order = ++c->request_order;
-	q->deadline = get_timer() + TTY_QUERY_TIMEOUT * 1000ULL;
-	TAILQ_INSERT_TAIL(&tty->clipboard_queries, q, entry);
 
-	tty_putcode_ss(tty, TTYC_MS, clip_str, "?");
+	if ((tty->flags & TTY_STARTED) && tty_term_has(tty->term, TTYC_MS)) {
+		q->deadline = get_timer() + TTY_QUERY_TIMEOUT * 1000ULL;
+		tty_putcode_ss(tty, TTYC_MS, clip_str, "?");
+	}
+	TAILQ_INSERT_TAIL(&tty->clipboard_queries, q, entry);
 	tty_clipboard_schedule_timer(tty);
 }
 

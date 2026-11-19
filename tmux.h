@@ -3114,7 +3114,8 @@ void	tty_clear_line(struct tty *, const struct grid_cell *, u_int, u_int,
 	    u_int, u_int, int);
 void	tty_repeat_space(struct tty *, u_int);
 void	tty_clipboard_query(struct tty *, char, const char *);
-void	tty_clipboard_complete(struct tty *, struct tty_clipboard_query *);
+void	tty_clipboard_complete(struct tty *, struct tty_clipboard_query *, int,
+	    const char *);
 void	tty_clipboard_cancel(struct tty *);
 void	tty_putcode(struct tty *, enum tty_code_code);
 void	tty_putcode_i(struct tty *, enum tty_code_code, int);

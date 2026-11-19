@@ -1307,9 +1307,11 @@ tty_keys_clipboard(struct tty *tty, const char *buf, size_t len, size_t *size,
 {
 	struct client				*c = tty->client;
 	struct tty_clipboard_query		*q;
+	struct paste_buffer			*pb;
+	const char				*pbname = NULL;
 	size_t					 end, terminator = 0, needed;
 	char					*copy, *out, clip = 0;
-	int					 outlen;
+	int					 outlen, ok = 1;
 	struct input_request_clipboard_data	 cd;
 
 	*size = 0;
@@ -1415,16 +1417,25 @@ reply:
 	cd.clip = clip;
 
 	TAILQ_FOREACH(q, &tty->clipboard_queries, entry) {
+		if (q->deadline == 0)
+			continue;
 		if (clip == 0 || q->clip == 0 || clip == q->clip)
 			break;
 	}
 	if (q == NULL)
 		input_request_reply(c, INPUT_REQUEST_CLIPBOARD, &cd);
 	else if (!input_request_clipboard_before(c, &cd, q->order)) {
-		if (paste_set(out, outlen, q->bufname, NULL) != 0)
-			free(out);
-		out = NULL;
-		tty_clipboard_complete(tty, q);
+		if (outlen != 0) {
+			if (paste_set(out, outlen, q->bufname, NULL) != 0) {
+				free(out);
+				ok = 0;
+			} else if (q->bufname != NULL)
+				pbname = q->bufname;
+			else if ((pb = paste_get_top(NULL)) != NULL)
+				pbname = paste_buffer_name(pb);
+			out = NULL;
+		}
+		tty_clipboard_complete(tty, q, ok, pbname);
 	}
 
 	free(out);
