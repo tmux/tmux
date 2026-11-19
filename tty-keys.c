@@ -1310,8 +1310,8 @@ tty_keys_clipboard(struct tty *tty, const char *buf, size_t len, size_t *size,
 	struct paste_buffer			*pb;
 	const char				*pbname = NULL;
 	size_t					 end, terminator = 0, needed;
-	char					*copy, *out, clip = 0;
-	int					 outlen, ok = 1;
+	char					*copy, *out = NULL, clip = 0;
+	int					 outlen = 0, ok = 1;
 	struct input_request_clipboard_data	 cd;
 
 	*size = 0;
@@ -1376,11 +1376,8 @@ tty_keys_clipboard(struct tty *tty, const char *buf, size_t len, size_t *size,
 	}
 	if (end == 0)
 		return (0);
-	if (end == 1) {
-		out = NULL;
-		outlen = 0;
+	if (end == 1)
 		goto reply;
-	}
 	buf++;
 	end--;
 
@@ -1391,17 +1388,11 @@ tty_keys_clipboard(struct tty *tty, const char *buf, size_t len, size_t *size,
 
 	/* Convert from base64. */
 	needed = ((end + 3) / 4) * 3;
-	if (needed == 0) {
-		free(copy);
-		return (0);
-	}
 	out = xmalloc(needed);
-	if ((outlen = b64_pton(copy, out, needed)) == -1) {
-		free(out);
-		free(copy);
-		return (0);
-	}
+	outlen = b64_pton(copy, out, needed);
 	free(copy);
+	if (outlen == -1)
+		goto out;
 	log_debug("%s: %.*s", __func__, outlen, out);
 
 reply:
@@ -1426,18 +1417,19 @@ reply:
 		input_request_reply(c, INPUT_REQUEST_CLIPBOARD, &cd);
 	else if (!input_request_clipboard_before(c, &cd, q->order)) {
 		if (outlen != 0) {
-			if (paste_set(out, outlen, q->bufname, NULL) != 0) {
-				free(out);
+			if (paste_set(out, outlen, q->bufname, NULL) == 0) {
+				out = NULL;
+				if (q->bufname != NULL)
+					pbname = q->bufname;
+				else if ((pb = paste_get_top(NULL)) != NULL)
+					pbname = paste_buffer_name(pb);
+			} else
 				ok = 0;
-			} else if (q->bufname != NULL)
-				pbname = q->bufname;
-			else if ((pb = paste_get_top(NULL)) != NULL)
-				pbname = paste_buffer_name(pb);
-			out = NULL;
 		}
 		tty_clipboard_complete(tty, q, ok, pbname);
 	}
 
+out:
 	free(out);
 	return (0);
 }
