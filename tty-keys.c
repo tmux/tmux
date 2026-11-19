@@ -1371,8 +1371,13 @@ tty_keys_clipboard(struct tty *tty, const char *buf, size_t len, size_t *size,
 		buf++;
 		end--;
 	}
-	if (end == 0 || end == 1)
+	if (end == 0)
 		return (0);
+	if (end == 1) {
+		out = NULL;
+		outlen = 0;
+		goto reply;
+	}
 	buf++;
 	end--;
 
@@ -1396,6 +1401,7 @@ tty_keys_clipboard(struct tty *tty, const char *buf, size_t len, size_t *size,
 	free(copy);
 	log_debug("%s: %.*s", __func__, outlen, out);
 
+reply:
 	/* Set reply if any. */
 	cd.buf = out;
 	cd.len = outlen;
