@@ -2330,6 +2330,7 @@ typedef void (*prompt_free_cb)(void *);
 
 /* Prompt create data. */
 struct prompt_create_data {
+	struct client		*c;
 	struct cmd_find_state	*fs;
 	const char		*prompt;
 	const char		*input;

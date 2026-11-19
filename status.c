@@ -690,7 +690,8 @@ status_message_redraw(struct client *c)
 
 	status_message_area(c, &ax, &aw);
 
-	ft = format_create_defaults(NULL, c, NULL, NULL, NULL);
+	ft = format_create(c, NULL, FORMAT_NONE, FORMAT_STATUS);
+	format_defaults(ft, c, NULL, NULL, NULL);
 	style_apply(&gc, s->options, "message-style", ft);
 
 	/*
@@ -792,6 +793,7 @@ status_prompt_set(struct client *c, struct cmd_find_state *fs,
 
 	memset(&pd, 0, sizeof pd);
 	prompt_set_options(&pd, c->session);
+	pd.c = c;
 	pd.fs = fs;
 	pd.prompt = msg;
 	pd.input = input;

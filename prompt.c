@@ -33,6 +33,7 @@ struct prompt_completion {
 };
 
 struct prompt {
+	struct client		 *c;
 	char			 *string;
 	struct utf8_data	 *buffer;
 	struct cmd_find_state	  state;
@@ -176,6 +177,7 @@ prompt_create(const struct prompt_create_data *pd)
 	char			*tmp;
 
 	pr = xcalloc(1, sizeof *pr);
+	pr->c = pd->c;
 
 	if (pd->fs != NULL) {
 		ft = format_create_from_state(NULL, NULL, pd->fs);
@@ -442,10 +444,13 @@ prompt_format_tree(struct prompt *pr)
 	struct format_tree	*ft;
 	char			*tmp;
 
-	if (cmd_find_valid_state(&pr->state))
-		ft = format_create_from_state(NULL, NULL, &pr->state);
-	else
-		ft = format_create_defaults(NULL, NULL, NULL, NULL, NULL);
+	ft = format_create(pr->c, NULL, FORMAT_NONE,
+	    pr->c != NULL ? FORMAT_STATUS : 0);
+	if (cmd_find_valid_state(&pr->state)) {
+		format_defaults(ft, pr->c, pr->state.s, pr->state.wl,
+		    pr->state.wp);
+	} else
+		format_defaults(ft, pr->c, NULL, NULL, NULL);
 	tmp = utf8_tocstr(pr->buffer);
 	format_add(ft, "prompt_input", "%s", tmp);
 	free(tmp);
