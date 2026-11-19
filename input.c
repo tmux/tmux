@@ -4114,7 +4114,7 @@ input_request_clipboard_reply(struct input_request *ir, void *data)
 	state = options_get_number(global_options, "get-clipboard");
 	if (state == 0 || state == 1)
 		return;
-	if (state == 3) {
+	if (state == 3 && cd->len != 0) {
 		copy = xmalloc(cd->len);
 		memcpy(copy, cd->buf, cd->len);
 		paste_add(NULL, copy, cd->len);
