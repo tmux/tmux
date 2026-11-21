@@ -9219,8 +9219,9 @@ or the current pane if omitted) after the command finishes.
 If the command fails, the exit status is also displayed.
 .Tg wait
 .It Xo Ic wait\-for
-.Op Fl ELSUlv
-.Op Fl F Ar format
+.Op Fl ELSUlsv
+.Op Fl F Ar filter
+.Op Fl o Ar format
 .Op Fl w Ar waiter
 .Ar name
 .Xc
@@ -9252,13 +9253,42 @@ or
 If
 .Fl F
 is given,
-.Ar format
+.Ar filter
 must also be true.
+If
+.Fl o
+is given,
+.Ar format
+is expanded and printed for each matching event.
+Event payload keys are available in
+.Ar filter
+and
+.Ar format
+both unprefixed and with an
+.Ql event_
+prefix (for keys that collide with built-in format variables such as
+.Ql window_index ) .
+If
+.Fl s
+is given,
+.Nm
+continues waiting after each matching event until woken with
+.Fl w
+or the client exits, printing the event name unless
+.Fl o
+is given.
+.Fl s
+is only valid for unattached non-control clients and cannot be used with
+.Fl v .
 If
 .Fl v
 is given, event payload keys are printed (whether or not
-.Ar format
-is true).
+.Ar filter
+is true);
+.Fl v
+and
+.Fl F
+cannot be used together in control mode.
 .Pp
 .Fl l
 list the waiters for
