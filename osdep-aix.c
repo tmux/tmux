@@ -26,6 +26,12 @@ osdep_get_name(__unused int fd, __unused char *tty)
 	return (NULL);
 }
 
+pid_t
+osdep_get_pid(__unused int fd, __unused char *tty)
+{
+	return (-1);
+}
+
 char *
 osdep_get_cwd(__unused int fd)
 {

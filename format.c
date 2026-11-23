@@ -999,6 +999,22 @@ format_cb_current_path(struct format_tree *ft)
 	return (xstrdup(cwd));
 }
 
+/* Callback for pane_current_pid. */
+static void *
+format_cb_current_pid(struct format_tree *ft)
+{
+	struct window_pane	*wp = ft->wp;
+	pid_t			 pid;
+
+	if (wp == NULL || wp->fd == -1)
+		return (NULL);
+
+	pid = osdep_get_pid(wp->fd, wp->tty);
+	if (pid == -1)
+		return (NULL);
+	return (format_printf("%ld", (long)pid));
+}
+
 /* Callback for history_bytes. */
 static void *
 format_cb_history_bytes(struct format_tree *ft)
@@ -4035,6 +4051,9 @@ static const struct format_table_entry format_table[] = {
 	},
 	{ "pane_current_path", FORMAT_TABLE_STRING,
 	  format_cb_current_path
+	},
+	{ "pane_current_pid", FORMAT_TABLE_STRING,
+	  format_cb_current_pid
 	},
 	{ "pane_dead", FORMAT_TABLE_STRING,
 	  format_cb_pane_dead

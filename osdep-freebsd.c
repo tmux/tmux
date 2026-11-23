@@ -33,7 +33,9 @@
 #include "compat.h"
 
 struct kinfo_proc	*cmp_procs(struct kinfo_proc *, struct kinfo_proc *);
+static int		 osdep_get_best_proc(int, char *, struct kinfo_proc *);
 char			*osdep_get_name(int, char *);
+pid_t			 osdep_get_pid(int, char *);
 char			*osdep_get_cwd(int);
 struct event_base	*osdep_event_init(void);
 
@@ -79,26 +81,25 @@ cmp_procs(struct kinfo_proc *p1, struct kinfo_proc *p2)
 	return (p2);
 }
 
-char *
-osdep_get_name(int fd, char *tty)
+static int
+osdep_get_best_proc(int fd, char *tty, struct kinfo_proc *out)
 {
 	int		 mib[4] = { CTL_KERN, KERN_PROC, KERN_PROC_PGRP, 0 };
 	struct stat	 sb;
 	size_t		 len;
 	struct kinfo_proc *buf, *newbuf, *bestp;
 	u_int		 i;
-	char		*name;
 
 	buf = NULL;
 
 	if (stat(tty, &sb) == -1)
-		return (NULL);
+		return (-1);
 	if ((mib[3] = tcgetpgrp(fd)) == -1)
-		return (NULL);
+		return (-1);
 
 retry:
 	if (sysctl(mib, nitems(mib), NULL, &len, NULL, 0) == -1)
-		return (NULL);
+		goto error;
 	len = (len * 5) / 4;
 
 	if ((newbuf = realloc(buf, len)) == NULL)
@@ -121,16 +122,36 @@ retry:
 			bestp = cmp_procs(&buf[i], bestp);
 	}
 
-	name = NULL;
-	if (bestp != NULL)
-		name = strdup(bestp->ki_comm);
+	if (bestp == NULL)
+		goto error;
 
+	memcpy(out, bestp, sizeof *out);
 	free(buf);
-	return (name);
+	return (0);
 
 error:
 	free(buf);
-	return (NULL);
+	return (-1);
+}
+
+char *
+osdep_get_name(int fd, char *tty)
+{
+	struct kinfo_proc	kp;
+
+	if (osdep_get_best_proc(fd, tty, &kp) != 0)
+		return (NULL);
+	return (strdup(kp.ki_comm));
+}
+
+pid_t
+osdep_get_pid(int fd, char *tty)
+{
+	struct kinfo_proc	kp;
+
+	if (osdep_get_best_proc(fd, tty, &kp) != 0)
+		return (-1);
+	return (kp.ki_pid);
 }
 
 static char *

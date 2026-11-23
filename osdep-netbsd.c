@@ -35,6 +35,8 @@
 	((p)->p_stat == SSTOP || (p)->p_stat == SZOMB)
 
 struct kinfo_proc2	*cmp_procs(struct kinfo_proc2 *, struct kinfo_proc2 *);
+static int		 osdep_get_best_proc(int, char *,
+			     struct kinfo_proc2 *);
 
 struct kinfo_proc2 *
 cmp_procs(struct kinfo_proc2 *p1, struct kinfo_proc2 *p2)
@@ -64,19 +66,18 @@ cmp_procs(struct kinfo_proc2 *p1, struct kinfo_proc2 *p2)
 	return (p2);
 }
 
-char *
-osdep_get_name(int fd, __unused char *tty)
+static int
+osdep_get_best_proc(int fd, char *tty, struct kinfo_proc2 *out)
 {
 	int		 mib[6];
 	struct stat	 sb;
 	size_t		 len, i;
 	struct kinfo_proc2 *buf, *newbuf, *bestp;
-	char		*name;
 
 	if (stat(tty, &sb) == -1)
-		return (NULL);
+		return (-1);
 	if ((mib[3] = tcgetpgrp(fd)) == -1)
-		return (NULL);
+		return (-1);
 
 	buf = NULL;
 	len = sizeof bestp;
@@ -90,7 +91,7 @@ retry:
 	mib[5] = 0;
 
 	if (sysctl(mib, __arraycount(mib), NULL, &len, NULL, 0) == -1)
-		return (NULL);
+		goto error;
 
 	if ((newbuf = realloc(buf, len)) == NULL)
 		goto error;
@@ -113,16 +114,36 @@ retry:
 			bestp = cmp_procs(&buf[i], bestp);
 	}
 
-	name = NULL;
-	if (bestp != NULL)
-		name = strdup(bestp->p_comm);
+	if (bestp == NULL)
+		goto error;
 
+	memcpy(out, bestp, sizeof *out);
 	free(buf);
-	return (name);
+	return (0);
 
 error:
 	free(buf);
-	return (NULL);
+	return (-1);
+}
+
+char *
+osdep_get_name(int fd, char *tty)
+{
+	struct kinfo_proc2	kp;
+
+	if (osdep_get_best_proc(fd, tty, &kp) != 0)
+		return (NULL);
+	return (strdup(kp.p_comm));
+}
+
+pid_t
+osdep_get_pid(int fd, char *tty)
+{
+	struct kinfo_proc2	kp;
+
+	if (osdep_get_best_proc(fd, tty, &kp) != 0)
+		return (-1);
+	return (kp.p_pid);
 }
 
 char *

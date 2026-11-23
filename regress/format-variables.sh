@@ -116,6 +116,7 @@ pane_command_start_time
 pane_command_status
 pane_current_command
 pane_current_path
+pane_current_pid
 pane_dead
 pane_dead_signal
 pane_dead_status
