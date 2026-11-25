@@ -3003,6 +3003,7 @@ union options_value *options_array_item_value(struct options_array_item *);
 int		 options_is_array(struct options_entry *);
 int		 options_is_string(struct options_entry *);
 char		*options_to_string(struct options_entry *, const char *, int);
+char		*options_value_snapshot(struct options *, const char *);
 char		*options_parse(const char *, char **);
 struct options_entry *options_parse_get(struct options *, const char *,
 		     char **, int);
@@ -3032,6 +3033,7 @@ int		 options_from_string(struct options *,
 		     const char *, int, char **);
 int	 	 options_find_choice(const struct options_table_entry *,
 		     const char *, char **);
+int		 options_expanded_changed(const char *);
 void		 options_push_changes(struct options *, const char *);
 int		 options_remove_or_default(struct options_entry *, const char *,
 		     char **);
@@ -3165,6 +3167,8 @@ void	tty_cmd_reverseindex(struct tty *, const struct tty_ctx *);
 void	tty_cmd_setselection(struct tty *, const struct tty_ctx *);
 void	tty_cmd_rawstring(struct tty *, const struct tty_ctx *);
 void	tty_cmd_syncstart(struct tty *, const struct tty_ctx *);
+void	tty_update_window_style(struct window_pane *);
+int	tty_window_style_changed(struct window_pane *, const char *);
 void	tty_default_colours(struct grid_cell *, struct window_pane *, u_int *);
 
 /* tty-term.c */
@@ -3513,6 +3517,7 @@ void	 server_client_print(struct client *, int, struct evbuffer *);
 /* server-fn.c */
 void	 server_redraw_client(struct client *);
 void	 server_client_update_theme_colours(struct client *);
+int	 server_client_theme_colours_changed(struct client *);
 void	 server_status_client(struct client *);
 void	 server_redraw_session(struct session *);
 void	 server_redraw_session_group(struct session *);
@@ -3849,6 +3854,8 @@ void	 screen_reinit(struct screen *);
 void	 screen_free(struct screen *);
 void	 screen_reset_tabs(struct screen *);
 void	 screen_reset_hyperlinks(struct screen *);
+int	 screen_default_cursor_colour(struct options *);
+int	 screen_copy_cursor_colour(struct options *);
 void	 screen_set_default_cursor(struct screen *, struct options *);
 void	 screen_set_copy_cursor(struct screen *, struct options *);
 void	 screen_set_cursor_style(u_int, enum screen_cursor_style *, int *);
@@ -3999,6 +4006,7 @@ void		*window_pane_get_new_data(struct window_pane *,
 void		 window_pane_update_used_data(struct window_pane *,
 		     struct window_pane_offset *, size_t);
 void		 window_pane_default_cursor(struct window_pane *);
+int		 window_pane_cursor_colour_changed(struct window_pane *);
 int		 window_pane_mode(struct window_pane *);
 int		 window_pane_show_scrollbar(struct window_pane *);
 int		 window_pane_scrollbar_reserve(struct window_pane *);
@@ -4030,6 +4038,7 @@ void		 window_redraw_floating_pane(struct window_pane *, int, int,
 
 /* window-border.c */
 void		 window_set_fill_cells(struct window *);
+int		 window_fill_cells_changed(struct window *);
 void		 window_get_border_cell(struct window_pane *, enum pane_lines,
 		     int, struct grid_cell *);
 void		 window_get_fill_cell(struct window *, int, struct grid_cell *);
@@ -4406,6 +4415,7 @@ void		 style_apply(struct grid_cell *, struct options *,
 		     const char *, struct format_tree *);
 void		 style_set(struct style *, const struct grid_cell *);
 void		 style_copy(struct style *, struct style *);
+int		 style_equal(const struct style *, const struct style *);
 void		 style_set_scrollbar_style_from_option(struct style *,
 		     struct options *);
 void		 style_ranges_init(struct style_ranges *);

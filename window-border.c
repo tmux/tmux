@@ -67,6 +67,21 @@ window_set_fill_cells(struct window *w)
 	window_set_fill_cell(w, 0, &w->outside_cell);
 }
 
+/* Check if window fill cells changed. */
+int
+window_fill_cells_changed(struct window *w)
+{
+	struct grid_cell	inside, outside;
+
+	window_set_fill_cell(w, 1, &inside);
+	if (!grid_cells_equal(&inside, &w->inside_cell))
+		return (1);
+	window_set_fill_cell(w, 0, &outside);
+	if (!grid_cells_equal(&outside, &w->outside_cell))
+		return (1);
+	return (0);
+}
+
 /* Merge a window fill cell over an existing style. */
 static void
 window_copy_fill_cell(struct grid_cell *gc, const struct grid_cell *fill)

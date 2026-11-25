@@ -1215,6 +1215,7 @@ window_add_pane(struct window *w, struct window_pane *other, u_int hlimit,
 		TAILQ_INSERT_HEAD(&w->z_index, wp, zentry);
 	}
 	redraw_invalidate_scene(w);
+	tty_update_window_style(wp);
 	return (wp);
 }
 
@@ -2731,6 +2732,21 @@ window_pane_default_cursor(struct window_pane *wp)
 		screen_set_default_cursor(s, wp->options);
 	else
 		screen_set_copy_cursor(s, w->options);
+}
+
+int
+window_pane_cursor_colour_changed(struct window_pane *wp)
+{
+	struct window	*w = wp->window;
+	struct screen	*s = wp->screen;
+	int		 ccolour;
+
+	if (window_pane_mode(wp) != WINDOW_PANE_COPY_MODE &&
+	    window_pane_mode(wp) != WINDOW_PANE_VIEW_MODE)
+		ccolour = screen_default_cursor_colour(wp->options);
+	else
+		ccolour = screen_copy_cursor_colour(w->options);
+	return (ccolour != s->default_ccolour);
 }
 
 int

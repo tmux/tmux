@@ -190,8 +190,11 @@ options_value_to_string(struct options_entry *o, union options_value *ov,
 {
 	char	*s;
 
-	if (OPTIONS_IS_COMMAND(o))
+	if (OPTIONS_IS_COMMAND(o)) {
+		if (ov->cmdlist == NULL)
+			return (xstrdup(""));
 		return (cmd_list_print(ov->cmdlist, 0));
+	}
 	if (OPTIONS_IS_NUMBER(o)) {
 		switch (o->tableentry->type) {
 		case OPTIONS_TABLE_NUMBER:
@@ -753,6 +756,39 @@ options_to_string(struct options_entry *o, const char *key, int numeric)
 		return (options_value_to_string(o, &a->value, numeric));
 	}
 	return (options_value_to_string(o, &o->value, numeric));
+}
+
+char *
+options_value_snapshot(struct options *oo, const char *name)
+{
+	struct options_entry		*o;
+	struct options_array_item	*a;
+	struct evbuffer			*evb;
+	char				*val, *out;
+	size_t				 len;
+
+	o = options_get(oo, name);
+	if (o == NULL)
+		return (NULL);
+	if (!OPTIONS_IS_ARRAY(o))
+		return (options_value_to_string(o, &o->value, 1));
+
+	evb = evbuffer_new();
+	if (evb == NULL)
+		fatalx("out of memory");
+	RB_FOREACH(a, options_array, &o->value.array) {
+		val = options_value_to_string(o, &a->value, 1);
+		evbuffer_add_printf(evb, "%zu:%s=%zu:%s;",
+		    strlen(a->key), a->key, strlen(val), val);
+		free(val);
+	}
+	len = EVBUFFER_LENGTH(evb);
+	out = xmalloc(len + 1);
+	if (len != 0)
+		memcpy(out, EVBUFFER_DATA(evb), len);
+	out[len] = '\0';
+	evbuffer_free(evb);
+	return (out);
 }
 
 char *
@@ -1376,6 +1412,57 @@ options_fit_window(struct window *w)
 		events_fire_window("window-layout-changed", w);
 }
 
+int
+options_expanded_changed(const char *name)
+{
+	struct client		*loop;
+	struct window		*w;
+	struct window_pane	*wp;
+	struct style		 sy;
+
+	if (strcmp(name, "window-style") == 0 ||
+	    strcmp(name, "window-active-style") == 0) {
+		RB_FOREACH(wp, window_pane_tree, &all_window_panes) {
+			if (tty_window_style_changed(wp, name))
+				return (1);
+		}
+		return (0);
+	}
+	if (strcmp(name, "pane-scrollbars-style") == 0) {
+		RB_FOREACH(wp, window_pane_tree, &all_window_panes) {
+			style_set_scrollbar_style_from_option(&sy,
+			    wp->options);
+			if (!style_equal(&sy, &wp->scrollbar_style))
+				return (1);
+		}
+		return (0);
+	}
+	if (strcmp(name, "fill-character") == 0) {
+		RB_FOREACH(w, windows, &windows) {
+			if (window_fill_cells_changed(w))
+				return (1);
+		}
+		return (0);
+	}
+	if (strcmp(name, "cursor-colour") == 0 ||
+	    strcmp(name, "copy-mode-cursor-colour") == 0) {
+		RB_FOREACH(wp, window_pane_tree, &all_window_panes) {
+			if (window_pane_cursor_colour_changed(wp))
+				return (1);
+		}
+		return (0);
+	}
+	if (strncmp(name, "dark-theme-", 11) == 0 ||
+	    strncmp(name, "light-theme-", 12) == 0) {
+		TAILQ_FOREACH(loop, &clients, entry) {
+			if (server_client_theme_colours_changed(loop))
+				return (1);
+		}
+		return (0);
+	}
+	return (0);
+}
+
 void
 options_push_changes(struct options *oo, const char *name)
 {
@@ -1471,8 +1558,10 @@ options_push_changes(struct options *oo, const char *name)
 	}
 	if (strcmp(name, "window-style") == 0 ||
 	    strcmp(name, "window-active-style") == 0) {
-		RB_FOREACH(wp, window_pane_tree, &all_window_panes)
+		RB_FOREACH(wp, window_pane_tree, &all_window_panes) {
+			tty_update_window_style(wp);
 			wp->flags |= (PANE_STYLECHANGED|PANE_THEMECHANGED);
+		}
 	}
 	if (*name == '@') {
 		RB_FOREACH(wp, window_pane_tree, &all_window_panes)
