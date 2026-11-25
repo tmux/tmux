@@ -1134,6 +1134,7 @@ redraw_invalidate_scene(struct window *w)
 
 	w->redraw_scene_generation = ++next_generation;
 	w->flags |= WINDOW_UPDATEPOINTER;
+	window_mark_visibility(w);
 }
 
 /* Free all pending damage for a window. */

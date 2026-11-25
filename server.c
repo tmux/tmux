@@ -267,14 +267,12 @@ server_start(struct tmuxproc *client, uint64_t flags, struct event_base *base,
 	exit(0);
 }
 
-/* Server loop callback. */
-static int
-server_loop(void)
+/* Drain all pending command queues. */
+static void
+server_drain_cmdq(void)
 {
 	struct client	*c;
 	u_int		 items;
-
-	current_time = time(NULL);
 
 	do {
 		items = cmdq_next(NULL);
@@ -285,8 +283,24 @@ server_loop(void)
 		TAILQ_FOREACH(c, &dead_clients, entry)
 			items += cmdq_next(c);
 	} while (items != 0);
+}
+
+/* Server loop callback. */
+static int
+server_loop(void)
+{
+	struct client	*c;
+	u_int		 i;
+
+	current_time = time(NULL);
+
+	server_drain_cmdq();
 
 	server_client_loop();
+	for (i = 0; i < 16 && window_update_visible() != 0; i++) {
+		server_drain_cmdq();
+		server_client_loop();
+	}
 
 	if (!options_get_number(global_options, "exit-empty") && !server_exit)
 		return (0);

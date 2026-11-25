@@ -216,3 +216,47 @@ empty:
 	r->used = 0;
 	return (r);
 }
+
+/* Check if at least one cell of the pane is unobstructed in the viewport. */
+int
+window_pane_has_visible_cells(struct window_pane *wp, u_int ox, u_int oy,
+    u_int sx, u_int sy)
+{
+	struct window		*w = wp->window;
+	struct visible_ranges	*r;
+	int			 x0, y0, x1, y1, vx1, vy1, y;
+
+	if (wp->sx == 0 || wp->sy == 0 || sx == 0 || sy == 0)
+		return (0);
+	if (ox >= w->sx || oy >= w->sy)
+		return (0);
+	if (sx > w->sx - ox)
+		sx = w->sx - ox;
+	if (sy > w->sy - oy)
+		sy = w->sy - oy;
+
+	x0 = wp->xoff;
+	y0 = wp->yoff;
+	x1 = wp->xoff + (int)wp->sx;
+	y1 = wp->yoff + (int)wp->sy;
+
+	if (x0 < (int)ox)
+		x0 = ox;
+	if (y0 < (int)oy)
+		y0 = oy;
+	vx1 = ox + sx;
+	vy1 = oy + sy;
+	if (x1 > vx1)
+		x1 = vx1;
+	if (y1 > vy1)
+		y1 = vy1;
+	if (x0 >= x1 || y0 >= y1)
+		return (0);
+
+	for (y = y0; y < y1; y++) {
+		r = window_visible_ranges(wp, x0, y, x1 - x0, NULL);
+		if (!server_client_ranges_is_empty(r))
+			return (1);
+	}
+	return (0);
+}

@@ -76,6 +76,7 @@ cmd_break_pane_float(struct cmdq_item *item, struct args *args,
 	lc->flags |= LAYOUT_CELL_FLOATING;
 	TAILQ_REMOVE(&w->z_index, wp, zentry);
 	TAILQ_INSERT_HEAD(&w->z_index, wp, zentry);
+	window_mark_visibility(w);
 
 	if (!args_has(args, 'd'))
 		window_set_active_pane(w, wp, 1);

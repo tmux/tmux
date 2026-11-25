@@ -388,6 +388,10 @@ server_client_set_session(struct client *c, struct session *s)
 
 	if (old != NULL && old->curw != NULL)
 		window_update_focus(old->curw->window);
+	if (~c->flags & CLIENT_CONTROL) {
+		session_mark_visibility(old);
+		session_mark_visibility(s);
+	}
 	if (s != NULL) {
 		s->curw->window->latest = c;
 		recalculate_sizes();
@@ -436,8 +440,11 @@ server_client_lost(struct client *c)
 	TAILQ_INSERT_TAIL(&dead_clients, c, entry);
 	log_debug("lost client %p", c);
 
-	if (c->session != NULL && c->session->curw != NULL)
+	if (c->session != NULL && c->session->curw != NULL) {
 		window_update_focus(c->session->curw->window);
+		if (~c->flags & CLIENT_CONTROL)
+			session_mark_visibility(c->session);
+	}
 
 	cmd_wait_for_client_lost(c);
 	cmdq_next(c);
@@ -548,6 +555,7 @@ server_client_suspend(struct client *c)
 
 	tty_stop_tty(&c->tty);
 	c->flags |= CLIENT_SUSPENDED;
+	session_mark_visibility(s);
 	proc_send(c->peer, MSG_SUSPEND, -1, NULL, 0);
 }
 
@@ -561,6 +569,8 @@ server_client_detach(struct client *c, enum msgtype msgtype)
 		return;
 
 	c->flags |= CLIENT_EXIT;
+	if (~c->flags & CLIENT_CONTROL)
+		session_mark_visibility(s);
 
 	c->exit_type = CLIENT_EXIT_DETACH;
 	c->exit_msgtype = msgtype;
@@ -3172,6 +3182,7 @@ server_client_dispatch(struct imsg *imsg, void *arg)
 
 		tty_start_tty(&c->tty);
 		server_redraw_client(c);
+		session_mark_visibility(s);
 		recalculate_sizes();
 
 		if (s != NULL)

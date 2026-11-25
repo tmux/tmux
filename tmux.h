@@ -1430,6 +1430,7 @@ struct window_pane {
 #define PANE_CLOSEONCANCEL 0x400000
 #define PANE_UTMP 0x800000
 #define PANE_SYNCSEEN 0x1000000
+#define PANE_VISIBLE 0x2000000
 
 	u_int		 sb_slider_y;
 	u_int		 sb_slider_h;
@@ -1594,6 +1595,7 @@ struct window {
 #define WINDOW_WASZOOMED 0x10
 #define WINDOW_RESIZE 0x20
 #define WINDOW_UPDATEPOINTER 0x40
+#define WINDOW_VISIBILITY 0x80
 #define WINDOW_ALERTFLAGS (WINDOW_BELL|WINDOW_ACTIVITY|WINDOW_SILENCE)
 
 	int			 alerts_queued;
@@ -3972,6 +3974,10 @@ void		 window_pane_update_prompt(struct window_pane *, const char *,
 enum prompt_key_result window_pane_prompt_key(struct window_pane *,
 		     struct client *, key_code, struct mouse_event *);
 int		 window_pane_is_visible(struct window_pane *);
+void		 window_mark_visibility(struct window *);
+void		 session_mark_visibility(struct session *);
+int		 window_pane_is_shown(struct window_pane *);
+int		 window_update_visible(void);
 int		 window_pane_exited(struct window_pane *);
 u_int		 window_pane_search(struct window_pane *, const char *, int,
 		     int);
@@ -4042,6 +4048,8 @@ int		 window_make_pane_status(struct window_pane *, struct client *,
 
 /* window-visible.c */
 int		 window_position_is_visible(struct visible_ranges *, u_int);
+int		 window_pane_has_visible_cells(struct window_pane *, u_int,
+		     u_int, u_int, u_int);
 struct visible_ranges *window_visible_ranges(struct window_pane *, int, int,
 		     u_int, struct visible_ranges *);
 

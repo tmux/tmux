@@ -173,12 +173,12 @@ spawn_window(struct spawn_context *sc, char **cause)
 			wl->flags &= ~WINLINK_ALERTFLAGS;
 			events_fire_winlink("window-unlinked", wl);
 			winlink_stack_remove(&s->lastw, wl);
-			winlink_remove(&s->windows, wl);
-
 			if (s->curw == wl) {
+				window_mark_visibility(wl->window);
 				s->curw = NULL;
 				sc->flags &= ~SPAWN_DETACHED;
 			}
+			winlink_remove(&s->windows, wl);
 		}
 	}
 

@@ -2917,6 +2917,18 @@ format_cb_pane_unzoomed_width(struct format_tree *ft)
 	return (format_printf("%u", sx));
 }
 
+/* Callback for pane_visible. */
+static void *
+format_cb_pane_visible(struct format_tree *ft)
+{
+	if (ft->wp != NULL) {
+		if (window_pane_is_shown(ft->wp))
+			return (xstrdup("1"));
+		return (xstrdup("0"));
+	}
+	return (NULL);
+}
+
 /* Callback for pane_width. */
 static void *
 format_cb_pane_width(struct format_tree *ft)
@@ -4150,6 +4162,9 @@ static const struct format_table_entry format_table[] = {
 	},
 	{ "pane_unzoomed_width", FORMAT_TABLE_STRING,
 	  format_cb_pane_unzoomed_width
+	},
+	{ "pane_visible", FORMAT_TABLE_STRING,
+	  format_cb_pane_visible
 	},
 	{ "pane_width", FORMAT_TABLE_STRING,
 	  format_cb_pane_width

@@ -214,6 +214,7 @@ server_lock_client(struct client *c)
 	tty_raw(&c->tty, tty_term_string(c->tty.term, TTYC_E3));
 
 	c->flags |= CLIENT_SUSPENDED;
+	session_mark_visibility(c->session);
 	proc_send(c->peer, MSG_LOCK, -1, cmd, strlen(cmd) + 1);
 }
 
@@ -316,13 +317,13 @@ server_link_window(struct session *src, struct winlink *srcwl,
 			events_fire_winlink("window-unlinked", dstwl);
 			dstwl->flags &= ~WINLINK_ALERTFLAGS;
 			winlink_stack_remove(&dst->lastw, dstwl);
-			winlink_remove(&dst->windows, dstwl);
-
 			/* Force select/redraw if current. */
 			if (dstwl == dst->curw) {
+				window_mark_visibility(dstwl->window);
 				selectflag = 1;
 				dst->curw = NULL;
 			}
+			winlink_remove(&dst->windows, dstwl);
 		}
 	}
 
@@ -524,6 +525,7 @@ server_destroy_session(struct session *s)
 
 		c->session = NULL;
 		c->last_session = NULL;
+		session_mark_visibility(s);
 		server_client_set_session(c, use_s);
 		if (use_s == NULL)
 			c->flags |= CLIENT_EXIT;

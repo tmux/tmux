@@ -1071,6 +1071,8 @@ window_tree_swap(void *cur_itemdata, void *other_itemdata,
 	TAILQ_INSERT_TAIL(&cur_window->winlinks, other_winlink, wentry);
 	cur_winlink->window = other_window;
 	TAILQ_INSERT_TAIL(&other_window->winlinks, cur_winlink, wentry);
+	window_mark_visibility(cur_window);
+	window_mark_visibility(other_window);
 
 	if (cur_session->curw == cur_winlink)
 		session_set_current(cur_session, other_winlink);
