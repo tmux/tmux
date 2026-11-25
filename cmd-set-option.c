@@ -226,6 +226,16 @@ fail:
 	return (CMD_RETURN_ERROR);
 }
 
+static int
+cmd_set_option_string_changed(const char *before, const char *after)
+{
+	if (before == NULL && after == NULL)
+		return (0);
+	if (before == NULL || after == NULL)
+		return (1);
+	return (strcmp(before, after) != 0);
+}
+
 static enum cmd_retval
 cmd_set_option_exec(struct cmd *self, struct cmdq_item *item)
 {
@@ -237,9 +247,11 @@ cmd_set_option_exec(struct cmd *self, struct cmdq_item *item)
 	struct options_entry		*parent, *o, *po;
 	char				*name, *argument, *cause;
 	char				*expanded = NULL, *array_key = NULL;
-	const char			*value;
+	char				*old_str = NULL, *pold_str;
+	const char			*value, *new_str;
+	long long			 old_num = 0;
 	int				 window, already, error, ambiguous;
-	int				 scope;
+	int				 scope, changed = 0, pane_changed = 0;
 
 	window = (cmd_get_entry(self) == &cmd_set_window_option_entry);
 	if (cmd_get_entry(self) == &cmd_set_hook_entry && args_has(args, 'E'))
@@ -322,28 +334,53 @@ cmd_set_option_exec(struct cmd *self, struct cmdq_item *item)
 		}
 	}
 
+	if (*name == '@') {
+		if (parent != NULL)
+			old_str = xstrdup(options_get_string(oo, name));
+	} else if (strcmp(name, "monitor-silence") == 0)
+		old_num = options_get_number(oo, name);
+	else
+		changed = 1;
+
 	/* Change the option. */
 	if (args_has(args, 'U') && scope == OPTIONS_TABLE_WINDOW) {
 		TAILQ_FOREACH(loop, &target->w->panes, entry) {
 			po = options_get_only(loop->options, name);
 			if (po == NULL)
 				continue;
+			pold_str = NULL;
+			if (*name == '@')
+				pold_str = xstrdup(options_get_string(
+				    loop->options, name));
 			if (options_remove_or_default(po, array_key,
 			    &cause) != 0) {
+				free(pold_str);
 				cmdq_error(item, "%s", cause);
 				free(cause);
 				goto fail;
 			}
+			if (*name == '@') {
+				if (options_get(loop->options, name) != NULL)
+					new_str = options_get_string(
+					    loop->options, name);
+				else
+					new_str = NULL;
+				if (cmd_set_option_string_changed(pold_str,
+				    new_str))
+					pane_changed = 1;
+				free(pold_str);
+			}
 		}
 	}
 	if (args_has(args, 'u') || args_has(args, 'U')) {
-		if (o == NULL)
-			goto out;
-		if (options_remove_or_default(o, array_key, &cause) != 0) {
+		if (o != NULL &&
+		    options_remove_or_default(o, array_key, &cause) != 0) {
 			cmdq_error(item, "%s", cause);
 			free(cause);
 			goto fail;
 		}
+		if (o == NULL && !pane_changed)
+			goto out;
 	} else if (*name == '@') {
 		if (value == NULL) {
 			cmdq_error(item, "empty value");
@@ -384,9 +421,23 @@ cmd_set_option_exec(struct cmd *self, struct cmdq_item *item)
 		}
 	}
 
-	options_push_changes(oo, name);
+	if (*name == '@') {
+		if (options_get(oo, name) != NULL)
+			new_str = options_get_string(oo, name);
+		else
+			new_str = NULL;
+		if (cmd_set_option_string_changed(old_str, new_str))
+			changed = 1;
+	} else if (strcmp(name, "monitor-silence") == 0) {
+		if (options_get_number(oo, name) != old_num)
+			changed = 1;
+	}
+
+	if (changed || pane_changed)
+		options_push_changes(oo, name);
 
 out:
+	free(old_str);
 	free(argument);
 	free(expanded);
 	free(name);
@@ -394,6 +445,7 @@ out:
 	return (CMD_RETURN_NORMAL);
 
 fail:
+	free(old_str);
 	free(argument);
 	free(expanded);
 	free(name);
