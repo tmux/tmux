@@ -477,6 +477,7 @@ server_client_lost(struct client *c)
 
 	if (c->session != NULL && c->session->curw != NULL)
 		window_update_focus(c->session->curw->window);
+	redraw_clear_scene(c);
 
 	cmd_wait_for_client_lost(c);
 	cmdq_next(c);
@@ -566,7 +567,7 @@ server_client_free(__unused int fd, __unused short events, void *arg)
 	log_debug("free client %p (%d references)", c, c->references);
 
 	TAILQ_REMOVE(&dead_clients, c, entry);
-	redraw_free_scene(c->redraw_scene);
+	redraw_clear_scene(c);
 	cmdq_free(c->queue);
 
 	if (c->references == 0) {
@@ -2294,13 +2295,14 @@ server_client_handle_key_after(struct client *c, struct key_event *event,
 }
 
 /* Client functions that need to happen every loop. */
-void
+int
 server_client_loop(void)
 {
 	struct client			*c;
 	struct window			*w;
 	struct window_pane		*wp;
 	struct window_mode_entry	*wme;
+	int				 changed = 0;
 
 	/* Check for window resize. This is done before redrawing. */
 	RB_FOREACH(w, windows, &windows)
@@ -2326,6 +2328,7 @@ server_client_loop(void)
 			server_client_check_redraw(c);
 			server_client_reset_state(c);
 		}
+		redraw_check_scene(c);
 	}
 
 	/*
@@ -2347,11 +2350,15 @@ server_client_loop(void)
 		check_window_name(w);
 	}
 
-	/* Send theme updates. */
+	/* Send theme updates and check pane visibility. */
 	RB_FOREACH(w, windows, &windows) {
-		TAILQ_FOREACH(wp, &w->panes, entry)
+		TAILQ_FOREACH(wp, &w->panes, entry) {
 			window_pane_send_theme_update(wp);
+			if (window_pane_update_visible(wp))
+				changed = 1;
+		}
 	}
+	return (changed);
 }
 
 /* Check if window needs to be resized. */

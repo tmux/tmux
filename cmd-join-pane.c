@@ -649,6 +649,7 @@ cmd_join_pane_exec(struct cmd *self, struct cmdq_item *item)
 	}
 	layout_assign_pane(lc, src_wp, 0);
 	colour_palette_from_option(&src_wp->palette, src_wp->options);
+	redraw_invalidate_scene(dst_w);
 
 	recalculate_sizes();
 

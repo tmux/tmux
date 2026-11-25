@@ -6915,6 +6915,12 @@ option is on.
 Run when the focus exits a pane, if the
 .Ic focus\-events
 option is on.
+.It pane\-invisible
+Run when a pane is no longer visible on any attached client (control mode
+clients are not counted).
+Panes outside a client's visible area or completely covered by floating panes,
+popups or menus are not visible.
+This hook is not run when a pane is destroyed.
 .It pane\-mode\-changed
 Run when a pane changes mode.
 .It pane\-mode\-entered
@@ -6937,6 +6943,11 @@ escape sequence.
 Run when an OSC 133 shell prompt starts in a pane.
 .It pane\-title\-changed
 Run when a pane title is changed.
+.It pane\-visible
+Run when a pane becomes visible on an attached client (control mode clients
+are not counted).
+A pane is visible when at least one cell is in the client's visible area and
+not covered by floating panes, popups or menus.
 .It session\-closed
 Run when a session is closed.
 .It session\-created
@@ -7878,6 +7889,7 @@ The following variables are available, where appropriate:
 .It Li "pane_unseen_changes" Ta "" Ta "1 if there were changes in pane while in mode"
 .It Li "pane_unzoomed_height" Ta "" Ta "Height of pane when not zoomed"
 .It Li "pane_unzoomed_width" Ta "" Ta "Width of pane when not zoomed"
+.It Li "pane_visible" Ta "" Ta "1 if pane is visible on a client"
 .It Li "pane_width" Ta "" Ta "Width of pane"
 .It Li "pane_x" Ta "" Ta "X position of pane"
 .It Li "pane_y" Ta "" Ta "Y position of pane"

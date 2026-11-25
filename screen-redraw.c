@@ -205,6 +205,9 @@ struct redraw_scene {
 	struct window		*w;
 	struct redraw_line	*lines;
 
+	struct window_pane	**visible_panes;
+	u_int			 visible_npanes;
+
 	uint64_t		 generation;
 	u_int			 sx;
 	u_int			 sy;
@@ -1019,6 +1022,37 @@ redraw_build_cells(struct redraw_build_ctx *bctx)
 	redraw_mark_menu(bctx);
 }
 
+/* Return true if client can display a window. */
+static int
+redraw_client_can_show(struct client *c)
+{
+	if (c->session == NULL || c->session->curw == NULL)
+		return (0);
+	if (c->flags & (CLIENT_UNATTACHEDFLAGS|CLIENT_CONTROL))
+		return (0);
+	if (~c->tty.flags & TTY_OPENED)
+		return (0);
+	return (1);
+}
+
+/* Record a pane as visible in this scene. */
+static void
+redraw_scene_add_visible(struct redraw_scene *scene, struct window_pane *wp,
+    uint64_t scene_gen)
+{
+	if (wp == NULL || (wp->flags & PANE_DESTROYED))
+		return;
+	if (wp->visible_scene_gen == scene_gen)
+		return;
+	wp->visible_scene_gen = scene_gen;
+
+	scene->visible_panes = xreallocarray(scene->visible_panes,
+	    scene->visible_npanes + 1, sizeof *scene->visible_panes);
+	scene->visible_panes[scene->visible_npanes++] = wp;
+	window_pane_add_ref(wp, __func__);
+	wp->visible_scenes++;
+}
+
 /*
  * Build and return a redraw scene for a client. The caller owns the scene and
  * must free it with redraw_free_scene.
@@ -1026,8 +1060,9 @@ redraw_build_cells(struct redraw_build_ctx *bctx)
 static struct redraw_scene *
 redraw_make_scene(struct client *c)
 {
-	struct session			*s = c->session;
-	struct window			*w = s->curw->window;
+	static uint64_t			 next_scene_gen;
+	uint64_t			 scene_gen;
+	struct window			*w = c->session->curw->window;
 	struct redraw_build_ctx		 bctx;
 	struct redraw_scene		*scene;
 	struct redraw_build_cell	*bc, *last;
@@ -1036,9 +1071,7 @@ redraw_make_scene(struct client *c)
 	enum redraw_span_type		 type;
 	u_int				 x, y, x0;
 
-	if (c->flags & CLIENT_SUSPENDED)
-		return (NULL);
-
+	scene_gen = ++next_scene_gen;
 	redraw_set_context(c, &bctx);
 
 	log_debug("%s: building @%u scene (%ux%u %u,%u; generation %llu)",
@@ -1078,6 +1111,11 @@ redraw_make_scene(struct client *c)
 			bc = redraw_get_build_cell(&bctx, x0, y);
 			type = bc->data.type;
 
+			if (type == REDRAW_SPAN_PANE) {
+				redraw_scene_add_visible(scene, bc->data.p.wp,
+				    scene_gen);
+			}
+
 			span = xcalloc(1, sizeof *span);
 			span->x = x0;
 			span->width = x - x0;
@@ -1092,15 +1130,23 @@ redraw_make_scene(struct client *c)
 }
 
 /* Free a scene. */
-void
+static void
 redraw_free_scene(struct redraw_scene *scene)
 {
+	struct window_pane	*wp;
 	struct redraw_spans	*spans;
 	struct redraw_span	*span, *span1;
-	u_int			 y, type;
+	u_int			 i, y, type;
 
 	if (scene == NULL)
 		return;
+
+	for (i = 0; i < scene->visible_npanes; i++) {
+		wp = scene->visible_panes[i];
+		wp->visible_scenes--;
+		window_pane_remove_ref(wp, __func__);
+	}
+	free(scene->visible_panes);
 
 	for (y = 0; y < scene->sy; y++) {
 		for (type = 0; type < REDRAW_SPAN_TYPES; type++) {
@@ -1113,6 +1159,14 @@ redraw_free_scene(struct redraw_scene *scene)
 	}
 	free(scene->lines);
 	free(scene);
+}
+
+/* Clear a client's cached scene. */
+void
+redraw_clear_scene(struct client *c)
+{
+	redraw_free_scene(c->redraw_scene);
+	c->redraw_scene = NULL;
 }
 
 /* Does a client's cached scene show this window? */
@@ -1294,9 +1348,15 @@ static struct redraw_scene *
 redraw_get_scene(struct client *c)
 {
 	struct redraw_scene	*scene = c->redraw_scene;
-	struct window		*w = c->session->curw->window;
+	struct window		*w;
 	const char		*reason = NULL;
 	u_int			 ox, oy, sx, sy;
+
+	if (!redraw_client_can_show(c)) {
+		redraw_clear_scene(c);
+		return (NULL);
+	}
+	w = c->session->curw->window;
 
 	redraw_get_window_offset(c, &ox, &oy, &sx, &sy);
 	if (scene == NULL)
@@ -1316,6 +1376,43 @@ redraw_get_scene(struct client *c)
 		c->redraw_scene = scene;
 	}
 	return (scene);
+}
+
+/* Ensure a client's cached scene is up to date. */
+void
+redraw_check_scene(struct client *c)
+{
+	if (!redraw_client_can_show(c)) {
+		redraw_clear_scene(c);
+		return;
+	}
+	if (c->flags & CLIENT_REDRAWWINDOW)
+		return;
+	redraw_get_scene(c);
+}
+
+/*
+ * Rebuild any stale client scenes so pane visibility counts are current.
+ * Safe to call during redraw_draw/redraw_client_damage since the active
+ * client's scene is already up to date.
+ */
+void
+redraw_update_scenes(void)
+{
+	struct client	*c;
+	struct window	*old_w;
+
+	TAILQ_FOREACH(c, &clients, entry) {
+		if (!redraw_client_can_show(c)) {
+			redraw_clear_scene(c);
+			continue;
+		}
+		old_w = (c->redraw_scene != NULL ? c->redraw_scene->w : NULL);
+		redraw_get_scene(c);
+		/* Keep redraw_client_has_window() from skipping a redraw. */
+		if (old_w != NULL && old_w != c->session->curw->window)
+			server_redraw_client(c);
+	}
 }
 
 /* Draw a pane span. */

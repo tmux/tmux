@@ -2233,6 +2233,9 @@ const struct options_table_entry options_table[] = {
 	OPTIONS_TABLE_PANE_HOOK("pane-focus-out", "",
 	    "Run when the focus exits a pane, if the focus-events option is "
 	    "on."),
+	OPTIONS_TABLE_PANE_HOOK("pane-invisible", "",
+	    "Run when a pane is no longer visible on any attached non-control "
+	    "client."),
 	OPTIONS_TABLE_PANE_HOOK("pane-mode-changed", "",
 	    "Run when a pane changes mode."),
 	OPTIONS_TABLE_PANE_HOOK("pane-mode-entered", "",
@@ -2254,6 +2257,9 @@ const struct options_table_entry options_table[] = {
 	    "Run when an OSC 133 shell prompt starts in a pane."),
 	OPTIONS_TABLE_PANE_HOOK("pane-title-changed", "",
 	    "Run when a pane title is changed."),
+	OPTIONS_TABLE_PANE_HOOK("pane-visible", "",
+	    "Run when a pane becomes visible on an attached non-control "
+	    "client."),
 	OPTIONS_TABLE_HOOK("session-closed", "",
 	    "Run when a session is closed."),
 	OPTIONS_TABLE_HOOK("session-created", "",

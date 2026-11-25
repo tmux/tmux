@@ -2242,6 +2242,28 @@ window_pane_is_visible(struct window_pane *wp)
 }
 
 int
+window_pane_update_visible(struct window_pane *wp)
+{
+	int	visible = (wp->visible_scenes != 0);
+
+	if (wp->flags & PANE_DESTROYED)
+		return (0);
+	if (visible && (~wp->flags & PANE_VISIBLE)) {
+		log_debug("%s: %%%u visible", __func__, wp->id);
+		wp->flags |= PANE_VISIBLE;
+		events_fire_pane("pane-visible", wp);
+		return (1);
+	}
+	if (!visible && (wp->flags & PANE_VISIBLE)) {
+		log_debug("%s: %%%u invisible", __func__, wp->id);
+		wp->flags &= ~PANE_VISIBLE;
+		events_fire_pane("pane-invisible", wp);
+		return (1);
+	}
+	return (0);
+}
+
+int
 window_pane_exited(struct window_pane *wp)
 {
 	return (wp->fd == -1 || (wp->flags & PANE_EXITED));
