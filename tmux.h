@@ -3032,7 +3032,7 @@ int		 options_from_string(struct options *,
 		     const char *, int, char **);
 int	 	 options_find_choice(const struct options_table_entry *,
 		     const char *, char **);
-void		 options_push_changes(const char *);
+void		 options_push_changes(struct options *, const char *);
 int		 options_remove_or_default(struct options_entry *, const char *,
 		     char **);
 
@@ -3422,6 +3422,7 @@ const char	*key_string_lookup_key(key_code, int);
 
 /* alerts.c */
 void	alerts_reset_all(void);
+void	alerts_reset(struct window *);
 void	alerts_queue(struct window *, int);
 void	alerts_check_session(struct session *);
 

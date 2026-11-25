@@ -469,7 +469,7 @@ window_customize_set_option_value(struct window_customize_itemdata *item,
 	if (item->option_type == WINDOW_CUSTOMIZE_HOOKS && *name == '@')
 		hooks_add_event(name);
 
-	options_push_changes(item->name);
+	options_push_changes(oo, item->name);
 	return (0);
 }
 
@@ -1734,7 +1734,7 @@ window_customize_set_option_callback(struct client *c, void *itemdata,
 	if (item->option_type == WINDOW_CUSTOMIZE_HOOKS && *name == '@')
 		hooks_add_event(name);
 
-	options_push_changes(item->name);
+	options_push_changes(oo, item->name);
 	mode_tree_build(data->data);
 	mode_tree_draw(data->data);
 	data->wp->flags |= PANE_REDRAW;
@@ -1876,7 +1876,7 @@ window_customize_add_option_callback(struct client *c, void *itemdata,
 	options_set_string(item->oo, name, 0, "%s", value);
 	if (item->option_type == WINDOW_CUSTOMIZE_HOOKS)
 		hooks_add_event(name);
-	options_push_changes(name);
+	options_push_changes(item->oo, name);
 
 	mode_tree_build(data->data);
 	mode_tree_draw(data->data);
@@ -2287,7 +2287,7 @@ window_customize_set_array_key_callback(struct client *c, void *itemdata,
 	free(value);
 
 	options_array_set(o, array_key, NULL, 0, NULL);
-	options_push_changes(item->name);
+	options_push_changes(item->oo, item->name);
 	mode_tree_build(data->data);
 	mode_tree_draw(data->data);
 	data->wp->flags |= PANE_REDRAW;
@@ -2630,10 +2630,13 @@ window_customize_change_each(void *modedata, void *itemdata,
 	struct window_customize_modedata	*data = modedata;
 	struct window_customize_itemdata	*item = itemdata;
 	enum window_customize_item_type	 type = item->type;
+	struct options			*oo = NULL;
 	char				*name = NULL;
 
-	if (type == WINDOW_CUSTOMIZE_ITEM_OPTION)
+	if (type == WINDOW_CUSTOMIZE_ITEM_OPTION) {
+		oo = item->oo;
 		name = xstrdup(item->name);
+	}
 	switch (data->change) {
 	case WINDOW_CUSTOMIZE_UNSET:
 		if (type == WINDOW_CUSTOMIZE_ITEM_KEY)
@@ -2651,7 +2654,7 @@ window_customize_change_each(void *modedata, void *itemdata,
 		break;
 	}
 	if (type == WINDOW_CUSTOMIZE_ITEM_OPTION)
-		options_push_changes(name);
+		options_push_changes(oo, name);
 	free(name);
 }
 
@@ -2662,6 +2665,7 @@ window_customize_change_current_callback(__unused struct client *c,
 	struct window_customize_modedata	*data = modedata;
 	struct window_customize_itemdata	*item;
 	enum window_customize_item_type	 type;
+	struct options			*oo = NULL;
 	char				*name = NULL;
 
 	if (s == NULL || *s == '\0' || data->dead)
@@ -2673,8 +2677,10 @@ window_customize_change_current_callback(__unused struct client *c,
 	if (item == NULL)
 		return (PROMPT_CLOSE);
 	type = item->type;
-	if (type == WINDOW_CUSTOMIZE_ITEM_OPTION)
+	if (type == WINDOW_CUSTOMIZE_ITEM_OPTION) {
+		oo = item->oo;
 		name = xstrdup(item->name);
+	}
 	switch (data->change) {
 	case WINDOW_CUSTOMIZE_UNSET:
 		if (type == WINDOW_CUSTOMIZE_ITEM_KEY)
@@ -2692,7 +2698,7 @@ window_customize_change_current_callback(__unused struct client *c,
 		break;
 	}
 	if (type == WINDOW_CUSTOMIZE_ITEM_OPTION)
-		options_push_changes(name);
+		options_push_changes(oo, name);
 	free(name);
 	mode_tree_build(data->data);
 	mode_tree_draw(data->data);
@@ -2825,7 +2831,7 @@ window_customize_key(struct window_mode_entry *wme, struct client *c,
 			window_customize_set_environment(c, data, item, 0);
 		else {
 			window_customize_set_option(c, data, item, 0, 1);
-			options_push_changes(item->name);
+			options_push_changes(NULL, item->name);
 		}
 		mode_tree_build(data->data);
 		break;
@@ -2833,7 +2839,7 @@ window_customize_key(struct window_mode_entry *wme, struct client *c,
 		if (item == NULL || item->type != WINDOW_CUSTOMIZE_ITEM_OPTION)
 			break;
 		window_customize_set_option(c, data, item, 0, 0);
-		options_push_changes(item->name);
+		options_push_changes(NULL, item->name);
 		mode_tree_build(data->data);
 		break;
 	case 'S':
@@ -2844,7 +2850,7 @@ window_customize_key(struct window_mode_entry *wme, struct client *c,
 			window_customize_set_environment(c, data, item, 1);
 		else {
 			window_customize_set_option(c, data, item, 1, 0);
-			options_push_changes(item->name);
+			options_push_changes(NULL, item->name);
 		}
 		mode_tree_build(data->data);
 		break;

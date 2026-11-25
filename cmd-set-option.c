@@ -199,7 +199,7 @@ cmd_set_hook_monitor_exec(struct cmdq_item *item, struct args *args, int window)
 				value = newvalue;
 			}
 			options_set_string(oo, name, 0, "%s", value);
-			options_push_changes(name);
+			options_push_changes(oo, name);
 		}
 	}
 
@@ -384,7 +384,7 @@ cmd_set_option_exec(struct cmd *self, struct cmdq_item *item)
 		}
 	}
 
-	options_push_changes(name);
+	options_push_changes(oo, name);
 
 out:
 	free(argument);
