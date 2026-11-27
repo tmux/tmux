@@ -9053,6 +9053,7 @@ option.
 .Op Fl bCE
 .Op Fl c Ar start\-directory
 .Op Fl d Ar delay
+.Op Fl n Ar name
 .Op Fl t Ar target\-pane
 .Op Ar shell\-command Op Ar argument ...
 .Xc
@@ -9095,6 +9096,19 @@ If
 .Fl c
 is given, the current working directory is set to
 .Ar start\-directory .
+.Fl n
+sets a global
+.Ar name
+for the timer (expanded as a format, for example with
+.Ql #{pane_id}
+or
+.Ql #{session_id} ) .
+Scheduling another timer with the same name replaces any existing one, and
+omitting both
+.Fl d
+and
+.Ar shell\-command
+cancels any pending timer with that name.
 If
 .Fl C
 is not given, any output to stdout is displayed in view mode (in the pane
