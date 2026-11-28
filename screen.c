@@ -1,4 +1,4 @@
-/* $OpenBSD: screen.c,v 1.113 2026/11/26 15:59:01 nicm Exp $ */
+/* $OpenBSD: screen.c,v 1.114 2026/11/28 17:37:24 nicm Exp $ */
 
 /*
  * Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -93,6 +93,7 @@ screen_init(struct screen *s, u_int sx, u_int sy, u_int hlimit)
 	s->tabs = NULL;
 	s->sel = NULL;
 
+	s->write_lines = NULL;
 	s->write_list = NULL;
 	s->write_start = s->write_end = s->scroll_lines = 0;
 	s->hyperlinks = NULL;
