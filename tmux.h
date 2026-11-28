@@ -1,4 +1,4 @@
-/* $OpenBSD: tmux.h,v 1.1509 2026/11/27 22:38:14 nicm Exp $ */
+/* $OpenBSD: tmux.h,v 1.1510 2026/11/28 17:37:24 nicm Exp $ */
 
 /*
  * Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -1159,7 +1159,8 @@ struct screen {
 	bitstr_t			*tabs;
 	struct screen_sel		*sel;
 
-	struct screen_write_cline	*write_list;
+	struct screen_write_cline	*write_lines;
+	struct screen_write_cline      **write_list;
 	u_int				 write_start;
 	u_int				 write_end;
 

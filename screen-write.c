@@ -1,4 +1,4 @@
-/* $OpenBSD: screen-write.c,v 1.324 2026/11/28 16:24:22 nicm Exp $ */
+/* $OpenBSD: screen-write.c,v 1.325 2026/11/28 17:37:24 nicm Exp $ */
 
 /*
  * Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -379,9 +379,12 @@ screen_write_make_list(struct screen *s)
 	u_int	y;
 
 	s->write_start = s->write_end = s->scroll_lines = 0;
+	s->write_lines = xcalloc(screen_size_y(s), sizeof *s->write_lines);
 	s->write_list = xcalloc(screen_size_y(s), sizeof *s->write_list);
-	for (y = 0; y < screen_size_y(s); y++)
-		TAILQ_INIT(&s->write_list[y].items);
+	for (y = 0; y < screen_size_y(s); y++) {
+		s->write_list[y] = &s->write_lines[y];
+		TAILQ_INIT(&s->write_list[y]->items);
+	}
 }
 
 /* Free write list. */
@@ -393,7 +396,7 @@ screen_write_free_list(struct screen *s)
 	u_int				 y;
 
 	for (y = 0; y < screen_size_y(s); y++) {
-		cl = &s->write_list[y];
+		cl = s->write_list[y];
 		TAILQ_FOREACH_SAFE(ci, &cl->items, entry, ci1) {
 			TAILQ_REMOVE(&cl->items, ci, entry);
 			screen_write_free_citem(ci);
@@ -401,6 +404,7 @@ screen_write_free_list(struct screen *s)
 		free(cl->data);
 	}
 	free(s->write_list);
+	free(s->write_lines);
 }
 
 /* Set up for writing. */
@@ -1778,7 +1782,7 @@ screen_write_clearline(struct screen_write_ctx *ctx, u_int bg)
 	else
 		ci->type = CLEAR;
 	ci->bg = bg;
-	TAILQ_INSERT_TAIL(&ctx->s->write_list[s->cy].items, ci, entry);
+	TAILQ_INSERT_TAIL(&ctx->s->write_list[s->cy]->items, ci, entry);
 	screen_write_mark_lines(s, s->cy, s->cy + 1);
 	ctx->item = screen_write_get_citem();
 }
@@ -2163,7 +2167,7 @@ static struct screen_write_citem *
 screen_write_collect_trim(struct screen_write_ctx *ctx,
     struct screen_write_citem *new, u_int y)
 {
-	struct screen_write_cline	*cl = &ctx->s->write_list[y];
+	struct screen_write_cline	*cl = ctx->s->write_list[y];
 	struct screen_write_citem	*ci, *ci2, *tmp, *before = NULL;
 	u_int				 sx = new->x, ex = sx + new->used - 1;
 	u_int				 csx, cex;
@@ -2285,7 +2289,7 @@ screen_write_collect_clear(struct screen_write_ctx *ctx, u_int y, u_int n)
 	u_int				 i;
 
 	for (i = y; i < y + n; i++) {
-		cl = &ctx->s->write_list[i];
+		cl = ctx->s->write_list[i];
 		TAILQ_CONCAT(&screen_write_citem_freelist, &cl->items, entry);
 	}
 }
@@ -2367,9 +2371,8 @@ screen_write_collect_scroll_up(struct screen_write_ctx *ctx, u_int bg)
 {
 	struct screen			*s = ctx->s;
 	struct screen_write_cline	*cl;
-	u_int				 y, sx = screen_size_x(s);
+	u_int				 sx = screen_size_x(s);
 	u_int				 sy = screen_size_y(s);
-	char				*saved;
 	struct screen_write_citem	*ci;
 
 	log_debug("%s: at %u,%u (region %u-%u)", __func__, s->cx, s->cy,
@@ -2393,13 +2396,10 @@ screen_write_collect_scroll_up(struct screen_write_ctx *ctx, u_int bg)
 		s->scroll_lines++;
 
 	screen_write_collect_clear(ctx, s->rupper, 1);
-	saved = ctx->s->write_list[s->rupper].data;
-	for (y = s->rupper; y < s->rlower; y++) {
-		cl = &ctx->s->write_list[y + 1];
-		TAILQ_CONCAT(&ctx->s->write_list[y].items, &cl->items, entry);
-		ctx->s->write_list[y].data = cl->data;
-	}
-	ctx->s->write_list[s->rlower].data = saved;
+	cl = s->write_list[s->rupper];
+	memmove(&s->write_list[s->rupper], &s->write_list[s->rupper + 1],
+	    (s->rlower - s->rupper) * sizeof *s->write_list);
+	s->write_list[s->rlower] = cl;
 
 	ci = screen_write_get_citem();
 	ci->x = 0;
@@ -2409,7 +2409,7 @@ screen_write_collect_scroll_up(struct screen_write_ctx *ctx, u_int bg)
 	else
 		ci->type = CLEAR;
 	ci->bg = bg;
-	TAILQ_INSERT_TAIL(&ctx->s->write_list[s->rlower].items, ci, entry);
+	TAILQ_INSERT_TAIL(&s->write_list[s->rlower]->items, ci, entry);
 	screen_write_mark_lines(s, s->rupper, s->rlower + 1);
 }
 
@@ -2472,7 +2472,7 @@ screen_write_collect_flush_line(struct screen_write_ctx *ctx, u_int y)
 	struct window_pane		*wp = ctx->wp;
 	struct screen			*s = ctx->s;
 	struct screen_write_citem	*ci, *tmp;
-	struct screen_write_cline	*cl = &s->write_list[y];
+	struct screen_write_cline	*cl = s->write_list[y];
 	u_int				 last = UINT_MAX, items = 0, wsx, wsy;
 	u_int				 w_length, i;
 	int				 w_start, w_end, xoff, yoff, written;
@@ -2618,7 +2618,7 @@ screen_write_collect_is_full_redraw(struct screen *s, u_int y)
 {
 	struct screen_write_citem	*ci;
 
-	ci = TAILQ_FIRST(&s->write_list[y].items);
+	ci = TAILQ_FIRST(&s->write_list[y]->items);
 	return (ci != NULL &&
 	    ci->type == REDRAW &&
 	    ci->x == 0 &&
@@ -2631,7 +2631,7 @@ screen_write_collect_insert(struct screen_write_ctx *ctx,
     struct screen_write_citem *ci, u_int y)
 {
 	struct screen			*s = ctx->s;
-	struct screen_write_cline	*cl = &s->write_list[y];
+	struct screen_write_cline	*cl = s->write_list[y];
 	struct screen_write_citem	*before;
 
 	if (screen_write_keep_pending(ctx))
@@ -2745,7 +2745,7 @@ screen_write_collect_end(struct screen_write_ctx *ctx)
 {
 	struct screen			*s = ctx->s;
 	struct screen_write_citem	*ci = ctx->item;
-	struct screen_write_cline	*cl = &s->write_list[s->cy];
+	struct screen_write_cline	*cl = s->write_list[s->cy];
 	struct grid			*gd = s->grid;
 	struct grid_cell		 gc;
 	u_int				 px, bx, ex, i;
@@ -2811,7 +2811,7 @@ screen_write_collect_multiple(struct screen_write_ctx *ctx,
 {
 	struct screen			*s = ctx->s;
 	struct screen_write_citem	*ci = ctx->item;
-	struct screen_write_cline	*cl = &s->write_list[s->cy];
+	struct screen_write_cline	*cl = s->write_list[s->cy];
 	u_int				 sx = screen_size_x(s), available;
 	size_t				 n;
 
@@ -2899,9 +2899,9 @@ screen_write_collect_add(struct screen_write_ctx *ctx,
 
 	if (ci->used == 0)
 		memcpy(&ci->gc, gc, sizeof ci->gc);
-	if (ctx->s->write_list[s->cy].data == NULL)
-		ctx->s->write_list[s->cy].data = xmalloc(screen_size_x(ctx->s));
-	ctx->s->write_list[s->cy].data[s->cx + ci->used++] = gc->data.data[0];
+	if (ctx->s->write_list[s->cy]->data == NULL)
+		ctx->s->write_list[s->cy]->data = xmalloc(screen_size_x(ctx->s));
+	ctx->s->write_list[s->cy]->data[s->cx + ci->used++] = gc->data.data[0];
 }
 
 /* Check for an unchanged single-column UTF-8 cell. */
