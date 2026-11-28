@@ -580,7 +580,6 @@ if test "x$enable_images" = xyes; then
 			AM_CPPFLAGS="$LIBZ_CFLAGS $AM_CPPFLAGS"
 			CPPFLAGS="$AM_CPPFLAGS $SAVED_CPPFLAGS"
 			LIBS="$LIBZ_LIBS $LIBS"
-			AC_DEFINE(HAVE_LIBZ)
 			libz_version=`$PKG_CONFIG --modversion zlib 2>/dev/null`
 			test "x$libz_version" = x && libz_version=on
 		],
@@ -588,10 +587,9 @@ if test "x$enable_images" = xyes; then
 			AC_CHECK_HEADER(zlib.h, [
 				AC_CHECK_LIB(z, uncompress, [
 					LIBS="-lz $LIBS"
-					AC_DEFINE(HAVE_LIBZ)
 					libz_version=on
-				])
-			])
+				], [AC_MSG_ERROR("libz not found")])
+			], [AC_MSG_ERROR("zlib.h not found")])
 		]
 	)
 	PKG_CHECK_MODULES(
@@ -1197,6 +1195,24 @@ fi
 AC_MSG_CHECKING(lock-command)
 AC_MSG_RESULT($DEFAULT_LOCK_CMD)
 AC_SUBST(DEFAULT_LOCK_CMD)
+
+# Check for LTO support.
+lto=no
+if test "x$enable_optimizations" = xyes &&
+   test "x$GCC" = xyes &&
+   test "x$enable_fuzzing" != xyes; then
+	AC_MSG_CHECKING([for LTO support])
+	lto_cflags="$CFLAGS"
+	for lto_flag in -flto=auto -flto; do
+		CFLAGS="$lto_flag -Werror $lto_cflags"
+		AC_LINK_IFELSE([AC_LANG_PROGRAM([], [])], [lto=$lto_flag])
+		test "x$lto" != xno && break
+	done
+	CFLAGS="$lto_cflags"
+	AC_MSG_RESULT([$lto])
+fi
+AM_CONDITIONAL(IS_LTO, test "x$lto" != xno)
+AM_CONDITIONAL(IS_LTO_AUTO, test "x$lto" = x-flto=auto)
 
 # Print a summary.
 AC_MSG_NOTICE([])
