@@ -1,4 +1,4 @@
-.\" $OpenBSD: tmux.1,v 1.1204 2026/11/24 22:05:40 nicm Exp $
+.\" $OpenBSD: tmux.1,v 1.1208 2026/11/27 22:38:14 nicm Exp $
 .\"
 .\" Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
 .\"
@@ -14,7 +14,7 @@
 .\" IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING
 .\" OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 .\"
-.Dd $Mdocdate: November 24 2026 $
+.Dd $Mdocdate: November 27 2026 $
 .Dt TMUX 1
 .Os
 .Sh NAME
@@ -5325,6 +5325,8 @@ Allows setting the system clipboard.
 Allows setting the cursor colour.
 .It cstyle
 Allows setting the cursor style.
+.It ecmasgr
+Supports the separate attribute resets from ECMA-48 third edition.
 .It extkeys
 Supports extended keys.
 .It focus
@@ -6090,6 +6092,15 @@ layouts.
 If suffixed by
 .Ql % ,
 this is a percentage of the window size.
+.Pp
+.It Ic copy\-mode\-cursor\-colour Ar colour
+Set the colour of the cursor in copy mode.
+.Pp
+.It Ic copy\-mode\-cursor\-style Ar style
+Set the style of the cursor in copy mode.
+.Cm inherit
+means use
+.Ic cursor\-style .
 .Pp
 .It Ic copy\-mode\-match\-style Ar style
 Set the style of search matches in copy mode.
@@ -9235,6 +9246,9 @@ Disable and enable focus reporting.
 These are set automatically if the
 .Em XT
 capability is present.
+.It Em \&Esgr
+Indicates that the terminal supports the separate attribute resets from
+ECMA-48 third edition.
 .It Em \&Hls
 Set or clear a hyperlink annotation.
 .It Em \&Iscrl

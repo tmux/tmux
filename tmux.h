@@ -1,4 +1,4 @@
-/* $OpenBSD: tmux.h,v 1.1499 2026/11/25 09:03:59 nicm Exp $ */
+/* $OpenBSD: tmux.h,v 1.1510 2026/11/28 17:37:24 nicm Exp $ */
 
 /*
  * Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -538,6 +538,7 @@ enum tty_code_code {
 	TTYC_ENESC,
 	TTYC_ENFCS,
 	TTYC_ENMG,
+	TTYC_ESGR,
 	TTYC_FSL,
 	TTYC_HLS,
 	TTYC_HOME,
@@ -693,6 +694,7 @@ enum tty_code_code {
 	TTYC_OL,
 	TTYC_OP,
 	TTYC_RECT,
+	TTYC_REP,
 	TTYC_REV,
 	TTYC_RGB,
 	TTYC_RI,
@@ -854,11 +856,22 @@ struct colour_palette {
 
 /* All underscore attributes. */
 #define GRID_ATTR_ALL_UNDERSCORE \
-	(GRID_ATTR_UNDERSCORE|	 \
+	(GRID_ATTR_UNDERSCORE| \
 	 GRID_ATTR_UNDERSCORE_2| \
 	 GRID_ATTR_UNDERSCORE_3| \
 	 GRID_ATTR_UNDERSCORE_4| \
 	 GRID_ATTR_UNDERSCORE_5)
+
+/* Grid attributes with separate resets. */
+#define GRID_ATTR_SEPARATE_RESET \
+	(GRID_ATTR_BRIGHT| \
+	 GRID_ATTR_DIM| \
+	 GRID_ATTR_ALL_UNDERSCORE| \
+	 GRID_ATTR_BLINK| \
+	 GRID_ATTR_REVERSE| \
+	 GRID_ATTR_HIDDEN| \
+	 GRID_ATTR_ITALICS| \
+	 GRID_ATTR_STRIKETHROUGH)
 
 /* Grid flags. */
 #define GRID_FLAG_FG256 0x1
@@ -1120,6 +1133,13 @@ struct progress_bar {
 	int			progress;
 };
 
+/* Pending scroll type. */
+enum screen_scroll_type {
+	SCREEN_SCROLL_UP,
+	SCREEN_SCROLL_DL,
+	SCREEN_SCROLL_IL
+};
+
 /* Virtual screen. */
 struct screen_sel;
 struct screen_titles;
@@ -1130,7 +1150,6 @@ struct screen {
 	u_int				 ntitles;
 
 	struct grid			*grid;	  /* grid data */
-
 	u_int				 cx;	  /* cursor x */
 	u_int				 cy;	  /* cursor y */
 
@@ -1154,13 +1173,18 @@ struct screen {
 	bitstr_t			*tabs;
 	struct screen_sel		*sel;
 
-	struct screen_write_cline	*write_list;
+	struct screen_write_cline	*write_lines;
+	struct screen_write_cline      **write_list;
 	u_int				 write_start;
 	u_int				 write_end;
-	u_int				 write_scrolled;
+
 	u_int				 write_rupper;
 	u_int				 write_rlower;
 	u_int				 write_bg;
+
+	enum screen_scroll_type		 scroll_type;
+	u_int				 scroll_lines;
+	u_int				 scroll_y;
 
 	struct hyperlinks		*hyperlinks;
 	struct progress_bar		 progress_bar;
@@ -1821,6 +1845,8 @@ struct tty_term {
 	char			*name;
 	struct tty		*tty;
 	int			 applied_features;
+	enum tty_code_code	 italics;
+	u_int			 separate_reset;
 
 	char			 acs[UCHAR_MAX + 1][2];
 	struct tty_code		*codes;
@@ -1933,12 +1959,12 @@ struct tty {
 #define TTY_GRACE 0x100000
 #define TTY_NOBACKOFF 0x200000
 #define TTY_HAVEPROGRAMSTATUS 0x400000
-#define TTY_ALL_REQUEST_FLAGS	\
-	(TTY_HAVEDA|		\
-	 TTY_HAVEDA2|		\
-	 TTY_HAVEXDA|		\
-	 TTY_HAVESYNC|		\
-	 TTY_HAVEKITTYGRAPHICS|	\
+#define TTY_ALL_REQUEST_FLAGS \
+	(TTY_HAVEDA| \
+	 TTY_HAVEDA2| \
+	 TTY_HAVEXDA| \
+	 TTY_HAVESYNC| \
+	 TTY_HAVEKITTYGRAPHICS| \
 	 TTY_HAVEPROGRAMSTATUS)
 	int		 flags;
 
@@ -2197,6 +2223,7 @@ struct cmd_entry {
 #define CMD_CLIENT_CFLAG 0x8
 #define CMD_CLIENT_TFLAG 0x10
 #define CMD_CLIENT_CANFAIL 0x20
+#define CMD_DEFERGUARD 0x40
 	int		 flags;
 
 	enum cmd_retval	 (*exec)(struct cmd *, struct cmdq_item *);
@@ -2982,6 +3009,7 @@ const struct options_table_entry *options_search(const char *);
 char		*options_match(const char *, char **, int *);
 struct options_entry *options_match_get(struct options *, const char *,
 		     char **, int, int *);
+const char	*options_entry_string(struct options_entry *);
 const char	*options_get_string(struct options *, const char *);
 long long	 options_get_number(struct options *, const char *);
 struct cmd_list *options_get_command(struct options *, const char *);
@@ -3652,8 +3680,8 @@ const struct grid_line *grid_peek_line(struct grid *, u_int);
 void	 grid_get_cell(struct grid *, u_int, u_int, struct grid_cell *);
 void	 grid_set_cell(struct grid *, u_int, u_int, const struct grid_cell *);
 void	 grid_set_padding(struct grid *, u_int, u_int, int);
-void	 grid_set_cells(struct grid *, u_int, u_int, const struct grid_cell *,
-	     const char *, size_t);
+int	 grid_set_cells(struct grid *, u_int *, u_int, const struct grid_cell *,
+	     const char *, u_int *, int);
 struct grid_line *grid_get_line(struct grid *, u_int);
 void	 grid_adjust_lines(struct grid *, u_int);
 void	 grid_clear(struct grid *, u_int, u_int, u_int, u_int, u_int);
@@ -3699,8 +3727,8 @@ void	 grid_view_get_cell(struct grid *, u_int, u_int, struct grid_cell *);
 void	 grid_view_set_cell(struct grid *, u_int, u_int,
 	     const struct grid_cell *);
 void	 grid_view_set_padding(struct grid *, u_int, u_int, int);
-void	 grid_view_set_cells(struct grid *, u_int, u_int,
-	     const struct grid_cell *, const char *, size_t);
+int	 grid_view_set_cells(struct grid *, u_int *, u_int,
+	     const struct grid_cell *, const char *, u_int *, int);
 void	 grid_view_clear_history(struct grid *, u_int);
 void	 grid_view_clear(struct grid *, u_int, u_int, u_int, u_int, u_int);
 void	 grid_view_scroll_region_up(struct grid *, u_int, u_int, u_int);
@@ -3820,6 +3848,7 @@ void	 screen_free(struct screen *);
 void	 screen_reset_tabs(struct screen *);
 void	 screen_reset_hyperlinks(struct screen *);
 void	 screen_set_default_cursor(struct screen *, struct options *);
+void	 screen_set_copy_cursor(struct screen *, struct options *);
 void	 screen_set_cursor_style(u_int, enum screen_cursor_style *, int *);
 void	 screen_set_cursor_colour(struct screen *, int);
 int	 screen_set_title(struct screen *, const char *, int);
@@ -4281,6 +4310,7 @@ enum utf8_state	 utf8_fromwc(int wc, struct utf8_data *);
 int		 utf8_has_whitespace(const struct utf8_data *);
 void		 utf8_update_width_cache(void);
 utf8_char	 utf8_build_one(u_char);
+int		 utf8_is_one(utf8_char, u_char);
 int		 utf8_get_one(utf8_char);
 enum utf8_state	 utf8_from_data(const struct utf8_data *, utf8_char *);
 void		 utf8_to_data(utf8_char, struct utf8_data *);
