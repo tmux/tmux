@@ -45,10 +45,8 @@ for name, xt, configured, identification, known in cases:
             if identification is not None:
                 os.write(client.fd, identification)
             if response is not None:
-                wire = b'\033_Gi=31;' + response + b'\033\\'
-                for byte in wire:
-                    os.write(client.fd, bytes([byte]))
-                    client.read(0.01)
+                # tty-keys-replies.sh covers fragmented replies.
+                os.write(client.fd, b'\033_Gi=31;' + response + b'\033\\')
 
             # Primary DA completes the startup replies.
             os.write(client.fd, b'\033[?65cZ')
@@ -59,7 +57,8 @@ for name, xt, configured, identification, known in cases:
                 supported = True
             features = test.run('list-clients', '-F',
                 '#{client_termfeatures}').split(',')
-            assert ('kittygraphics' in features) == supported, (name, features)
+            assert ('kittygraphics' in features) == supported, (
+                name, response, features)
             test.emit(b'\033[H' + kitty(
                 'a=T,i=7,f=32,s=1,v=1,c=16,r=8,C=1', b'\xff\0\0\xff'))
             terminal = KittyTerminal()
