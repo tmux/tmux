@@ -2,6 +2,8 @@
 
 # Tests of pipe-pane behaviour.
 
+. ./regress-common.inc
+
 PATH=/bin:/usr/bin
 TERM=screen
 LANG=C.UTF-8
@@ -48,5 +50,12 @@ done
 
 sleep 2
 check_alive
+
+# An input-only pipe gives the command an empty, readable standard input.
+check_ok new-window -t pipe -n stdin cat
+check_ok pipe-pane -t pipe:stdin -I \
+	'dd bs=1 count=1 >/dev/null 2>/dev/null && printf "stdin reached EOF\n"'
+wait_for_text 'stdin reached EOF' $TMUX capture-pane -p -t pipe:stdin ||
+	fail "Pipe command did not read EOF from standard input"
 
 $TMUX kill-server 2>/dev/null
