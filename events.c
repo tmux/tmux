@@ -172,13 +172,9 @@ void
 events_fire_pane(const char *name, struct window_pane *wp)
 {
 	struct event_payload	*ep;
-	struct cmd_find_state	 fs;
 
 	ep = event_payload_create();
-	cmd_find_from_pane(&fs, wp, 0);
-	event_payload_set_target(ep, &fs);
-	event_payload_set_pane(ep, "pane", wp);
-	event_payload_set_window(ep, "window", wp->window);
+	event_payload_set_from_pane(ep, wp, NULL);
 	events_fire(name, ep);
 }
 

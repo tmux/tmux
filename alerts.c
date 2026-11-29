@@ -140,6 +140,9 @@ alerts_reset(struct window *w)
 {
 	struct timeval	tv;
 
+	if (w->flags & WINDOW_STASH)
+		return;
+
 	if (!event_initialized(&w->alerts_timer))
 		evtimer_set(&w->alerts_timer, alerts_timer, w);
 
@@ -157,6 +160,9 @@ alerts_reset(struct window *w)
 void
 alerts_queue(struct window *w, int flags)
 {
+	if (w->flags & WINDOW_STASH)
+		return;
+
 	alerts_reset(w);
 
 	if ((w->flags & flags) != flags) {

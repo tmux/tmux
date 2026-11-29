@@ -1195,6 +1195,8 @@ redraw_apply_window_damage(struct window *w, u_int x, u_int y, u_int sx,
 	struct redraw_damage	*rd;
 	u_int			 x0, y0, x1, y1, area, union_area;
 
+	if (w->flags & WINDOW_STASH)
+		return;
 	if (x >= w->sx || y >= w->sy)
 		return;
 	if (x + sx > w->sx)

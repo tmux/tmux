@@ -1385,6 +1385,14 @@ struct visible_ranges {
 	u_int			 size;    /* allocated capacity of ranges */
 };
 
+/* Layout cell sizes and position. */
+struct layout_geometry {
+	u_int	sx;
+	u_int	sy;
+	int	xoff;
+	int	yoff;
+};
+
 /* Child window structure. */
 struct window_pane {
 	u_int		 id;
@@ -1396,6 +1404,8 @@ struct window_pane {
 
 	struct layout_cell *layout_cell;
 	struct layout_cell *saved_layout_cell;
+	struct layout_geometry stash_geom;
+	char		*stash_name;
 
 	u_int		 sx;
 	u_int		 sy;
@@ -1592,7 +1602,10 @@ struct window {
 #define WINDOW_ZOOMED 0x8
 #define WINDOW_WASZOOMED 0x10
 #define WINDOW_RESIZE 0x20
+#define WINDOW_STASH 0x40
 #define WINDOW_ALERTFLAGS (WINDOW_BELL|WINDOW_ACTIVITY|WINDOW_SILENCE)
+
+	struct session		*stash_session;
 
 	int			 alerts_queued;
 	TAILQ_ENTRY(window)	 alerts_entry;
@@ -1664,14 +1677,6 @@ enum layout_type {
 	LAYOUT_WINDOWPANE
 };
 
-/* Layout cell sizes and position. */
-struct layout_geometry {
-	u_int	sx;
-	u_int	sy;
-	int	xoff;
-	int	yoff;
-};
-
 /* Layout cells queue. */
 TAILQ_HEAD(layout_cells, layout_cell);
 
@@ -1729,6 +1734,7 @@ struct session {
 	struct winlink	*curw;
 	struct winlink_stack lastw;
 	struct winlinks	 windows;
+	struct window	*stash;
 
 	int		 statusat;
 	u_int		 statuslines;
@@ -2906,6 +2912,8 @@ void	 event_payload_set_window(struct event_payload *, const char *,
 	     struct window *);
 void	 event_payload_set_pane(struct event_payload *, const char *,
 	     struct window_pane *);
+int	 event_payload_set_from_pane(struct event_payload *,
+	     struct window_pane *, struct cmd_find_state *);
 void	 event_payload_set_pointer(struct event_payload *, const char *, void *,
 	     event_payload_free_cb, event_payload_print_cb);
 const char *event_payload_get_string(struct event_payload *, const char *);
@@ -3899,6 +3907,7 @@ struct window	*window_find_by_id_str(const char *);
 struct window	*window_find_by_id(u_int);
 void		 window_update_activity(struct window *);
 struct window	*window_create(u_int, u_int, u_int, u_int);
+struct window	*window_create_stash(struct session *);
 void		 window_pane_set_event(struct window_pane *);
 void		 window_pane_utmp_add(struct window_pane *);
 void		 window_pane_utmp_remove(struct window_pane *);
@@ -4023,6 +4032,16 @@ struct style_range *window_pane_status_get_range(struct window_pane *, u_int,
 		     u_int);
 int		 window_pane_is_floating(struct window_pane *);
 int		 window_pane_is_floating_with_hidden(struct window_pane *);
+struct layout_cell *window_pane_floating_cell(struct window_pane *);
+int		 window_pane_is_stashed(struct window_pane *);
+int		 window_pane_stash(struct session *, struct window *,
+		     struct window_pane *, const char *, char **);
+int		 window_pane_unstash(struct session *, struct winlink *,
+		     struct window_pane *, struct layout_geometry *, int, int,
+		     char **);
+int		 window_pane_move_floating(struct session *, struct winlink *,
+		     struct window_pane *, struct winlink *,
+		     struct layout_geometry *, int, int, char **);
 void		 window_redraw_floating_pane(struct window_pane *, int, int,
 		     int, int);
 
@@ -4073,6 +4092,7 @@ struct layout_cell *layout_cell_get_neighbour(struct layout_cell *);
 void		 layout_init(struct window *, struct window_pane *);
 void		 layout_free(struct window *, int);
 void		 layout_resize(struct window *, u_int, u_int);
+void		 layout_clamp_floating_pane(struct window_pane *, u_int, u_int);
 void		 layout_resize_pane(struct window_pane *, enum layout_type,
 		     int, int);
 void		 layout_resize_pane_to(struct window_pane *, enum layout_type,
@@ -4304,6 +4324,13 @@ u_int		 session_group_attached_count(struct session_group *);
 void		 session_renumber_windows(struct session *);
 void		 session_theme_changed(struct session *);
 void		 session_update_history(struct session *);
+struct window	*session_get_stash(struct session *);
+u_int		 session_count_stashed_panes(struct session *);
+struct window_pane *session_find_stashed_pane(struct session *, const char *);
+struct window_pane *session_find_stash_name(struct session *, const char *,
+		     struct winlink **);
+void		 session_clear_stash_conflicts(struct session *,
+		     struct window *);
 
 /* utf8.c */
 enum utf8_state	 utf8_towc(const struct utf8_data *, int *);

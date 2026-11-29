@@ -383,6 +383,34 @@ event_payload_set_pane(struct event_payload *ep, const char *name,
 	event_payload_set_item(ep, name, epi);
 }
 
+/* Set target and pane items from a pane. */
+int
+event_payload_set_from_pane(struct event_payload *ep, struct window_pane *wp,
+    struct cmd_find_state *fsp)
+{
+	struct cmd_find_state	 fs;
+	struct session		*s;
+
+	if (wp->window->flags & WINDOW_STASH) {
+		s = wp->window->stash_session;
+		if (s != NULL && session_alive(s)) {
+			cmd_find_from_session(&fs, s, 0);
+			event_payload_set_target(ep, &fs);
+			event_payload_set_session(ep, "session", s);
+		}
+		event_payload_set_pane(ep, "pane", wp);
+		return (1);
+	}
+
+	cmd_find_from_pane(&fs, wp, 0);
+	event_payload_set_target(ep, &fs);
+	event_payload_set_pane(ep, "pane", wp);
+	event_payload_set_window(ep, "window", wp->window);
+	if (fsp != NULL)
+		memcpy(fsp, &fs, sizeof *fsp);
+	return (0);
+}
+
 /* Set a pointer item. */
 void
 event_payload_set_pointer(struct event_payload *ep, const char *name,

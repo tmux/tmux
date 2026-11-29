@@ -764,13 +764,9 @@ static void
 input_fire_pane_title_changed(struct window_pane *wp, const char *title)
 {
 	struct event_payload	*ep;
-	struct cmd_find_state	 fs;
 
 	ep = event_payload_create();
-	cmd_find_from_pane(&fs, wp, 0);
-	event_payload_set_target(ep, &fs);
-	event_payload_set_pane(ep, "pane", wp);
-	event_payload_set_window(ep, "window", wp->window);
+	event_payload_set_from_pane(ep, wp, NULL);
 	event_payload_set_string(ep, "new_title", "%s", title);
 	events_fire("pane-title-changed", ep);
 }
@@ -3672,14 +3668,12 @@ input_fire_command_event(struct window_pane *wp, const char *name)
 	time_t			 tend = wp->cmd_end_time;
 
 	ep = event_payload_create();
-	cmd_find_from_pane(&fs, wp, 0);
-	event_payload_set_target(ep, &fs);
-	if (fs.s != NULL)
-		event_payload_set_session(ep, "session", fs.s);
-	if (fs.wl != NULL)
-		event_payload_set_int(ep, "window_index", fs.wl->idx);
-	event_payload_set_window(ep, "window", wp->window);
-	event_payload_set_pane(ep, "pane", wp);
+	if (!event_payload_set_from_pane(ep, wp, &fs)) {
+		if (fs.s != NULL)
+			event_payload_set_session(ep, "session", fs.s);
+		if (fs.wl != NULL)
+			event_payload_set_int(ep, "window_index", fs.wl->idx);
+	}
 
 	if (wp->cmd_line != NULL)
 		event_payload_set_string(ep, "command_line", "%s", wp->cmd_line);

@@ -120,6 +120,8 @@ screen_write_set_cursor(struct screen_write_ctx *ctx, int cx, int cy)
 	if (wp == NULL)
 		return;
 	w = wp->window;
+	if (w->flags & WINDOW_STASH)
+		return;
 
 	if (!event_initialized(&w->offset_timer))
 		evtimer_set(&w->offset_timer, screen_write_offset_timer, w);

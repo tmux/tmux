@@ -1056,47 +1056,57 @@ layout_free(struct window *w, int only_nodes)
 	layout_free_cell(w->layout_root, only_nodes);
 }
 
+/* Move and resize a floating pane so it stays inside the given size. */
+void
+layout_clamp_floating_pane(struct window_pane *wp, u_int sx, u_int sy)
+{
+	struct layout_cell	*lc = wp->layout_cell;
+	u_int			 pad, avail, csx, csy;
+
+	if (lc == NULL || (~lc->flags & LAYOUT_CELL_FLOATING))
+		return;
+	if (window_pane_get_pane_lines(wp) == PANE_LINES_NONE)
+		pad = 0;
+	else
+		pad = 1;
+
+	csx = lc->g.sx;
+	avail = (sx > 2 * pad) ? sx - 2 * pad : 0;
+	if (csx > avail)
+		csx = (avail > PANE_MINIMUM) ? avail : PANE_MINIMUM;
+	csy = lc->g.sy;
+	avail = (sy > 2 * pad) ? sy - 2 * pad : 0;
+	if (csy > avail)
+		csy = (avail > PANE_MINIMUM) ? avail : PANE_MINIMUM;
+	if (csx != lc->g.sx || csy != lc->g.sy)
+		layout_set_size(lc, csx, csy, lc->g.xoff, lc->g.yoff);
+
+	if (lc->g.xoff < (int)pad)
+		lc->g.xoff = pad;
+	if (lc->g.xoff + lc->g.sx + pad > sx) {
+		if (lc->g.sx + 2 * pad >= sx)
+			lc->g.xoff = pad;
+		else
+			lc->g.xoff = sx - lc->g.sx - pad;
+	}
+	if (lc->g.yoff < (int)pad)
+		lc->g.yoff = pad;
+	if (lc->g.yoff + lc->g.sy + pad > sy) {
+		if (lc->g.sy + 2 * pad >= sy)
+			lc->g.yoff = pad;
+		else
+			lc->g.yoff = sy - lc->g.sy - pad;
+	}
+}
+
 /* Move and resize floating panes so they stay inside the window. */
 static void
 layout_clamp_floating_panes(struct window *w, u_int sx, u_int sy)
 {
 	struct window_pane	*wp;
-	struct layout_cell	*lc;
-	u_int			 pad, avail, csx, csy;
 
-	TAILQ_FOREACH(wp, &w->z_index, zentry) {
-		lc = wp->layout_cell;
-		if (lc == NULL || (~lc->flags & LAYOUT_CELL_FLOATING))
-			continue;
-		if (window_pane_get_pane_lines(wp) == PANE_LINES_NONE)
-			pad = 0;
-		else
-			pad = 1;
-
-		csx = lc->g.sx;
-		avail = (sx > 2 * pad) ? sx - 2 * pad : 0;
-		if (csx > avail)
-			csx = (avail > PANE_MINIMUM) ? avail : PANE_MINIMUM;
-		csy = lc->g.sy;
-		avail = (sy > 2 * pad) ? sy - 2 * pad : 0;
-		if (csy > avail)
-			csy = (avail > PANE_MINIMUM) ? avail : PANE_MINIMUM;
-		if (csx != lc->g.sx || csy != lc->g.sy)
-			layout_set_size(lc, csx, csy, lc->g.xoff, lc->g.yoff);
-
-		if (lc->g.xoff + lc->g.sx + pad > sx) {
-			if (lc->g.sx + 2 * pad >= sx)
-				lc->g.xoff = pad;
-			else
-				lc->g.xoff = sx - lc->g.sx - pad;
-		}
-		if (lc->g.yoff + lc->g.sy + pad > sy) {
-			if (lc->g.sy + 2 * pad >= sy)
-				lc->g.yoff = pad;
-			else
-				lc->g.yoff = sy - lc->g.sy - pad;
-		}
-	}
+	TAILQ_FOREACH(wp, &w->z_index, zentry)
+		layout_clamp_floating_pane(wp, sx, sy);
 }
 
 /* Resize the entire layout after window resize. */

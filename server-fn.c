@@ -35,7 +35,6 @@ static void
 server_fire_pane_exit(const char *name, struct window_pane *wp)
 {
 	struct event_payload	*ep;
-	struct cmd_find_state	 fs;
 	int			 status = wp->status;
 	const char		*signame;
 
@@ -43,10 +42,7 @@ server_fire_pane_exit(const char *name, struct window_pane *wp)
 		signame = sig2name(WTERMSIG(status));
 
 	ep = event_payload_create();
-	cmd_find_from_pane(&fs, wp, 0);
-	event_payload_set_target(ep, &fs);
-	event_payload_set_pane(ep, "pane", wp);
-	event_payload_set_window(ep, "window", wp->window);
+	event_payload_set_from_pane(ep, wp, NULL);
 	if (WIFEXITED(status))
 		event_payload_set_int(ep, "exit_status", WEXITSTATUS(status));
 	else if (WIFSIGNALED(status))
@@ -221,6 +217,16 @@ void
 server_kill_pane(struct window_pane *wp)
 {
 	struct window	*w = wp->window;
+	struct session	*s;
+
+	if (w->flags & WINDOW_STASH) {
+		s = w->stash_session;
+		server_client_remove_pane(wp);
+		window_remove_pane(w, wp);
+		if (s != NULL && session_alive(s))
+			server_status_session(s);
+		return;
+	}
 
 	if (window_count_panes(w, 1) == 1) {
 		server_kill_window(w, 1);
@@ -331,6 +337,8 @@ server_link_window(struct session *src, struct winlink *srcwl,
 	dstwl = session_attach(dst, srcwl->window, dstidx, cause);
 	if (dstwl == NULL)
 		return (-1);
+	if (src != dst)
+		session_clear_stash_conflicts(dst, srcwl->window);
 
 	if (marked_pane.wl == srcwl)
 		marked_pane.wl = dstwl;
@@ -354,6 +362,7 @@ void
 server_destroy_pane(struct window_pane *wp, int notify)
 {
 	struct window		*w = wp->window;
+	struct session		*sess;
 	struct screen_write_ctx	 ctx;
 	struct grid_cell	 gc;
 	int			 remain_on_exit;
@@ -422,11 +431,25 @@ server_destroy_pane(struct window_pane *wp, int notify)
 		wp->base.mode &= ~MODE_CURSOR;
 
 		wp->flags |= PANE_REDRAW;
+		if (w->flags & WINDOW_STASH) {
+			sess = w->stash_session;
+			if (sess != NULL && session_alive(sess))
+				server_status_session(sess);
+		}
 		return;
 	}
 
 	if (notify)
 		server_fire_pane_exit("pane-exited", wp);
+
+	if (w->flags & WINDOW_STASH) {
+		sess = w->stash_session;
+		server_client_remove_pane(wp);
+		window_remove_pane(w, wp);
+		if (sess != NULL && session_alive(sess))
+			server_status_session(sess);
+		return;
+	}
 
 	window_push_zoom(w, 0, wp->flags & PANE_FLOATOVERZOOM);
 	server_client_remove_pane(wp);

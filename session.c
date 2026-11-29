@@ -197,6 +197,7 @@ void
 session_destroy(struct session *s, int notify, const char *from)
 {
 	struct winlink	*wl;
+	struct window	*w;
 
 	log_debug("session %s destroyed (%s)", s->name, from);
 
@@ -214,6 +215,14 @@ session_destroy(struct session *s, int notify, const char *from)
 		event_del(&s->lock_timer);
 
 	session_group_remove(s);
+
+	if (s->stash != NULL) {
+		w = s->stash;
+		s->stash = NULL;
+		w->stash_session = NULL;
+		window_destroy_panes(w);
+		window_remove_ref(w, __func__);
+	}
 
 	while (!TAILQ_EMPTY(&s->lastw))
 		winlink_stack_remove(&s->lastw, TAILQ_FIRST(&s->lastw));
@@ -845,6 +854,140 @@ session_update_history(struct session *s)
 			if (gd->hsize != osize) {
 				log_debug("%s: %%%u %u -> %u", __func__, wp->id,
 				    osize, gd->hsize);
+			}
+		}
+	}
+	if (s->stash != NULL) {
+		TAILQ_FOREACH(wp, &s->stash->panes, entry) {
+			gd = wp->base.grid;
+
+			osize = gd->hsize;
+			gd->hlimit = limit;
+			grid_collect_history(gd, 1);
+
+			if (gd->hsize != osize) {
+				log_debug("%s: %%%u %u -> %u", __func__, wp->id,
+				    osize, gd->hsize);
+			}
+		}
+	}
+}
+
+/* Return or create the session's stash window. */
+struct window *
+session_get_stash(struct session *s)
+{
+	if (s->stash == NULL)
+		s->stash = window_create_stash(s);
+	return (s->stash);
+}
+
+/* Count stashed panes in session. */
+u_int
+session_count_stashed_panes(struct session *s)
+{
+	struct window_pane	*wp;
+	u_int			 n = 0;
+
+	if (s == NULL || s->stash == NULL)
+		return (0);
+	TAILQ_FOREACH(wp, &s->stash->panes, entry)
+		n++;
+	return (n);
+}
+
+/* Find pane by stash name in window. */
+static struct window_pane *
+session_window_find_stash_name(struct window *w, const char *name)
+{
+	struct window_pane	*wp;
+
+	TAILQ_FOREACH(wp, &w->panes, entry) {
+		if (wp->stash_name != NULL && strcmp(wp->stash_name, name) == 0)
+			return (wp);
+	}
+	return (NULL);
+}
+
+/* Find stashed pane by name or ID, or top of stash if NULL. */
+struct window_pane *
+session_find_stashed_pane(struct session *s, const char *name)
+{
+	struct window_pane	*wp;
+
+	if (s == NULL || s->stash == NULL)
+		return (NULL);
+	if (name == NULL)
+		return (TAILQ_FIRST(&s->stash->panes));
+
+	wp = session_window_find_stash_name(s->stash, name);
+	if (wp != NULL)
+		return (wp);
+	if (*name == '%') {
+		wp = window_pane_find_by_id_str(name);
+		if (wp != NULL && wp->window == s->stash)
+			return (wp);
+	}
+	return (NULL);
+}
+
+/* Find pane by stash name in session. */
+struct window_pane *
+session_find_stash_name(struct session *s, const char *name,
+    struct winlink **wlp)
+{
+	struct winlink		*wl;
+	struct window_pane	*wp;
+
+	if (wlp != NULL)
+		*wlp = NULL;
+	if (s == NULL || name == NULL)
+		return (NULL);
+
+	if (s->stash != NULL) {
+		wp = session_window_find_stash_name(s->stash, name);
+		if (wp != NULL)
+			return (wp);
+	}
+	RB_FOREACH(wl, winlinks, &s->windows) {
+		wp = session_window_find_stash_name(wl->window, name);
+		if (wp != NULL) {
+			if (wlp != NULL)
+				*wlp = wl;
+			return (wp);
+		}
+	}
+	return (NULL);
+}
+
+/* Clear duplicate stash names on panes in window. */
+void
+session_clear_stash_conflicts(struct session *s, struct window *w)
+{
+	struct window_pane	*wp, *found;
+	struct winlink		*wl;
+	const char		*name;
+
+	TAILQ_FOREACH(wp, &w->panes, entry) {
+		if ((name = wp->stash_name) == NULL)
+			continue;
+		if (s->stash != NULL) {
+			found = session_window_find_stash_name(s->stash, name);
+			if (found != NULL) {
+				free(wp->stash_name);
+				wp->stash_name = NULL;
+				continue;
+			}
+		}
+		RB_FOREACH(wl, winlinks, &s->windows) {
+			if (wl->window == w)
+				continue;
+			found = session_window_find_stash_name(wl->window,
+			    name);
+			if (found != NULL) {
+				free(wp->stash_name);
+				wp->stash_name = NULL;
+				break;
 			}
 		}
 	}

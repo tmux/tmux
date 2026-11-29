@@ -891,6 +891,7 @@ cmd_find_from_mouse(struct cmd_find_state *fs, struct mouse_event *m, int flags)
 int
 cmd_find_from_client(struct cmd_find_state *fs, struct client *c, int flags)
 {
+	struct session		*s;
 	struct window_pane	*wp;
 
 	/* If no client, treat as from nothing. */
@@ -927,14 +928,21 @@ cmd_find_from_client(struct cmd_find_state *fs, struct client *c, int flags)
 	 * Don't have a session, or it doesn't have this pane. Try all
 	 * sessions.
 	 */
-	fs->w = wp->window;
-	if (cmd_find_best_session_with_window(fs) != 0) {
-		/*
-		 * The window may have been destroyed but the pane
-		 * still on all_window_panes due to something else
-		 * holding a reference.
-		 */
-		goto unknown_pane;
+	if (wp->window->flags & WINDOW_STASH) {
+		s = wp->window->stash_session;
+		if (s == NULL || !session_alive(s))
+			goto unknown_pane;
+		fs->s = s;
+	} else {
+		fs->w = wp->window;
+		if (cmd_find_best_session_with_window(fs) != 0) {
+			/*
+			 * The window may have been destroyed but the pane
+			 * still on all_window_panes due to something else
+			 * holding a reference.
+			 */
+			goto unknown_pane;
+		}
 	}
 	fs->wl = fs->s->curw;
 	fs->w = fs->wl->window;
@@ -1303,10 +1311,16 @@ cmd_find_current_client(struct cmdq_item *item, int quiet)
 
 	found = NULL;
 	if (c != NULL && (wp = cmd_find_inside_pane(c)) != NULL) {
-		cmd_find_clear_state(&fs, CMD_FIND_QUIET);
-		fs.w = wp->window;
-		if (cmd_find_best_session_with_window(&fs) == 0)
-			found = cmd_find_best_client(fs.s);
+		if (wp->window->flags & WINDOW_STASH) {
+			s = wp->window->stash_session;
+			if (s != NULL && session_alive(s))
+				found = cmd_find_best_client(s);
+		} else {
+			cmd_find_clear_state(&fs, CMD_FIND_QUIET);
+			fs.w = wp->window;
+			if (cmd_find_best_session_with_window(&fs) == 0)
+				found = cmd_find_best_client(fs.s);
+		}
 	} else {
 		s = cmd_find_best_session(NULL, 0, CMD_FIND_QUIET);
 		if (s != NULL)

@@ -1137,6 +1137,44 @@ format_cb_pane_modal_flag(struct format_tree *ft)
 	return (NULL);
 }
 
+/* Callback for pane_stash_name. */
+static void *
+format_cb_pane_stash_name(struct format_tree *ft)
+{
+	struct window_pane	*wp = ft->wp;
+
+	if (wp == NULL)
+		return (NULL);
+	if (wp->stash_name == NULL)
+		return (xstrdup(""));
+	return (xstrdup(wp->stash_name));
+}
+
+/* Callback for pane_stashed_flag. */
+static void *
+format_cb_pane_stashed_flag(struct format_tree *ft)
+{
+	struct window_pane	*wp = ft->wp;
+
+	if (wp == NULL)
+		return (NULL);
+	if (window_pane_is_stashed(wp))
+		return (xstrdup("1"));
+	return (xstrdup("0"));
+}
+
+/* Callback for session_stashed_panes. */
+static void *
+format_cb_session_stashed_panes(struct format_tree *ft)
+{
+	u_int	n;
+
+	if (ft->s == NULL)
+		return (NULL);
+	n = session_count_stashed_panes(ft->s);
+	return (format_printf("%u", n));
+}
+
 /* Callback for pane_bg. */
 static void *
 format_cb_pane_bg(struct format_tree *ft)
@@ -4127,6 +4165,12 @@ static const struct format_table_entry format_table[] = {
 	{ "pane_start_path", FORMAT_TABLE_STRING,
 	  format_cb_start_path
 	},
+	{ "pane_stash_name", FORMAT_TABLE_STRING,
+	  format_cb_pane_stash_name
+	},
+	{ "pane_stashed_flag", FORMAT_TABLE_STRING,
+	  format_cb_pane_stashed_flag
+	},
 	{ "pane_synchronized", FORMAT_TABLE_STRING,
 	  format_cb_pane_synchronized
 	},
@@ -4252,6 +4296,9 @@ static const struct format_table_entry format_table[] = {
 	},
 	{ "session_stack", FORMAT_TABLE_STRING,
 	  format_cb_session_stack
+	},
+	{ "session_stashed_panes", FORMAT_TABLE_STRING,
+	  format_cb_session_stashed_panes
 	},
 	{ "session_windows", FORMAT_TABLE_STRING,
 	  format_cb_session_windows
@@ -7212,8 +7259,10 @@ format_defaults(struct format_tree *ft, struct client *c, struct session *s,
 
 	if (s == NULL && c != NULL)
 		s = c->session;
-	if (wl == NULL && s != NULL)
-		wl = s->curw;
+	if (wl == NULL && s != NULL) {
+		if (wp == NULL || !window_pane_is_stashed(wp))
+			wl = s->curw;
+	}
 	if (wp == NULL && wl != NULL)
 		wp = wl->window->active;
 
@@ -7269,7 +7318,7 @@ format_defaults_pane(struct format_tree *ft, struct window_pane *wp)
 {
 	struct window_mode_entry	*wme;
 
-	if (ft->w == NULL)
+	if (ft->w == NULL && (~wp->window->flags & WINDOW_STASH))
 		format_defaults_window(ft, wp->window);
 	ft->wp = wp;
 

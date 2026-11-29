@@ -202,6 +202,9 @@ hooks_insert_event(struct cmdq_item *item, const char *name,
 	struct hooks_data	 hd;
 	struct format_tree	*ft;
 	struct client		*c;
+	struct window		*w;
+	struct window_pane	*wp;
+	struct options		*soo;
 	struct options_entry	*o;
 
 	if (item != NULL && (cmdq_get_flags(item) & CMDQ_STATE_NOHOOKS))
@@ -210,7 +213,28 @@ hooks_insert_event(struct cmdq_item *item, const char *name,
 	cmd_find_clear_state(&hd.fs, 0);
 	event_payload_get_target(ep, &hd.fs);
 
-	o = hooks_find(name, oo, &hd.fs);
+	if (oo == NULL)
+		wp = event_payload_get_pane(ep, "pane");
+	else
+		wp = NULL;
+	if (wp != NULL && window_pane_is_stashed(wp)) {
+		o = options_get_only(wp->options, name);
+		if (o == NULL) {
+			w = event_payload_get_window(ep, "window");
+			if (w != NULL)
+				o = options_get(w->options, name);
+			else
+				o = options_get(wp->options, name);
+		}
+		if (o == NULL) {
+			if (hd.fs.s != NULL)
+				soo = hd.fs.s->options;
+			else
+				soo = global_s_options;
+			o = options_get(soo, name);
+		}
+	} else
+		o = hooks_find(name, oo, &hd.fs);
 	if (o == NULL)
 		return;
 	if (*name != '@' && options_array_first(o) == NULL) {

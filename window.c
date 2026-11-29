@@ -60,6 +60,7 @@ struct windows windows;
 struct window_pane_tree all_window_panes;
 static u_int	next_window_pane_id;
 static u_int	next_window_id;
+static u_int	next_stash_window_id = UINT_MAX;
 static u_int	next_active_point;
 
 struct window_pane_input_data {
@@ -456,6 +457,49 @@ window_create(u_int sx, u_int sy, u_int xpixel, u_int ypixel)
 	return (w);
 }
 
+struct window *
+window_create_stash(struct session *s)
+{
+	struct window	*w;
+
+	w = xcalloc(1, sizeof *w);
+	w->name = xstrdup("");
+	w->flags = WINDOW_STASH;
+	w->stash_session = s;
+
+	TAILQ_INIT(&w->panes);
+	TAILQ_INIT(&w->z_index);
+	TAILQ_INIT(&w->last_panes);
+	TAILQ_INIT(&w->damage);
+	w->active = NULL;
+
+	w->lastlayout = -1;
+	w->layout_root = NULL;
+
+	w->sx = PANE_MAXIMUM;
+	w->sy = PANE_MAXIMUM;
+	w->manual_sx = PANE_MAXIMUM;
+	w->manual_sy = PANE_MAXIMUM;
+	w->xpixel = DEFAULT_XPIXEL;
+	w->ypixel = DEFAULT_YPIXEL;
+
+	w->options = options_create(global_w_options);
+	w->sb = options_get_number(w->options, "pane-scrollbars");
+	w->sb_pos = options_get_number(w->options, "pane-scrollbars-position");
+
+	w->references = 1;
+	TAILQ_INIT(&w->winlinks);
+
+	w->id = next_stash_window_id--;
+	RB_INSERT(windows, &windows, w);
+
+	if (gettimeofday(&w->creation_time, NULL) != 0)
+		fatal("gettimeofday failed");
+
+	log_debug("%s: @%u stash for $%u", __func__, w->id, s->id);
+	return (w);
+}
+
 static void
 window_destroy(struct window *w)
 {
@@ -528,7 +572,7 @@ window_add_ref(struct window *w, const char *from)
 void
 window_remove_ref(struct window *w, const char *from)
 {
-	if (w->references == 1)
+	if (w->references == 1 && (~w->flags & WINDOW_STASH))
 		events_fire_window("window-closed", w);
 
 	w->references--;
@@ -1320,6 +1364,10 @@ window_pane_index(struct window_pane *wp, u_int *i)
 	struct window		*w = wp->window;
 	struct window_pane	*wq;
 
+	*i = 0;
+	if (w->flags & WINDOW_STASH)
+		return (-1);
+
 	*i = options_get_number(w->options, "pane-base-index");
 	TAILQ_FOREACH(wq, &w->panes, entry) {
 		if (wp == wq) {
@@ -1338,6 +1386,9 @@ window_pane_zindex(struct window_pane *wp, u_int *i)
 	struct window_pane	*wq;
 
 	*i = 0;
+	if (w->flags & WINDOW_STASH)
+		return (-1);
+
 	TAILQ_FOREACH(wq, &w->z_index, zentry) {
 		if (wq == wp) {
 			if (!window_pane_is_floating(wp))
@@ -1451,6 +1502,8 @@ window_pane_printable_flags(struct window_pane *wp)
 		flags[pos++] = 'A';
 	if (wp == w->modal)
 		flags[pos++] = 'O';
+	if (window_pane_is_stashed(wp))
+		flags[pos++] = 'S';
 	flags[pos] = '\0';
 	return (flags);
 }
@@ -1705,6 +1758,7 @@ window_pane_free(struct window_pane *wp)
 	log_debug("pane %%%u freed (%d references)", wp->id, wp->references);
 
 	free(wp->searchstr);
+	free(wp->stash_name);
 	free(wp->cmd_line);
 	screen_free(&wp->status_screen);
 	screen_free(&wp->base);
@@ -1794,7 +1848,6 @@ window_pane_resize(struct window_pane *wp, u_int sx, u_int sy)
 	struct window_mode_entry	*wme;
 	struct window_pane_resize	*r;
 	struct event_payload		*ep;
-	struct cmd_find_state		 fs;
 
 	if (sx == wp->sx && sy == wp->sy)
 		return;
@@ -1824,10 +1877,7 @@ window_pane_resize(struct window_pane *wp, u_int sx, u_int sy)
 		wme->mode->resize(wme, sx, sy);
 
 	ep = event_payload_create();
-	cmd_find_from_pane(&fs, wp, 0);
-	event_payload_set_target(ep, &fs);
-	event_payload_set_pane(ep, "pane", wp);
-	event_payload_set_window(ep, "window", wp->window);
+	event_payload_set_from_pane(ep, wp, NULL);
 	event_payload_set_uint(ep, "width", sx);
 	event_payload_set_uint(ep, "height", sy);
 	event_payload_set_uint(ep, "old_width", r->osx);
@@ -2232,6 +2282,8 @@ window_pane_key(struct window_pane *wp, struct client *c, struct session *s,
 int
 window_pane_is_visible(struct window_pane *wp)
 {
+	if (wp->window->flags & WINDOW_STASH)
+		return (0);
 	if (~wp->window->flags & WINDOW_ZOOMED)
 		return (1);
 	return (wp->layout_cell != NULL);
@@ -3049,7 +3101,7 @@ window_pane_get_pane_lines(struct window_pane *wp)
 {
 	struct options	*oo;
 
-	if (!window_pane_is_floating(wp))
+	if (!window_pane_is_floating(wp) && !window_pane_is_stashed(wp))
 		oo = wp->window->options;
 	else
 		oo = wp->options;
@@ -3121,6 +3173,225 @@ window_pane_is_floating_with_hidden(struct window_pane *wp)
 	if (lc == NULL || (lc->flags & LAYOUT_CELL_FLOATING) == 0)
 		return (0);
 	return (1);
+}
+
+struct layout_cell *
+window_pane_floating_cell(struct window_pane *wp)
+{
+	struct layout_cell	*lc;
+
+	if (wp->flags & PANE_ZOOMED)
+		lc = wp->saved_layout_cell;
+	else if (wp->layout_cell != NULL)
+		lc = wp->layout_cell;
+	else
+		lc = wp->saved_layout_cell;
+	if (lc == NULL || (~lc->flags & LAYOUT_CELL_FLOATING))
+		return (NULL);
+	return (lc);
+}
+
+int
+window_pane_is_stashed(struct window_pane *wp)
+{
+	return ((wp->window->flags & WINDOW_STASH) != 0);
+}
+
+static void
+window_fire_pane_stash(const char *name, struct session *s, struct window *w,
+    struct window_pane *wp)
+{
+	struct event_payload	*ep;
+	struct cmd_find_state	 fs;
+
+	ep = event_payload_create();
+	if (cmd_find_from_session_window(&fs, s, w, 0) == 0) {
+		if (window_has_pane(w, wp))
+			fs.wp = wp;
+		event_payload_set_target(ep, &fs);
+	}
+	event_payload_set_session(ep, "session", s);
+	event_payload_set_window(ep, "window", w);
+	event_payload_set_pane(ep, "pane", wp);
+	if (wp->stash_name != NULL) {
+		event_payload_set_string(ep, "stash_name", "%s",
+		    wp->stash_name);
+	}
+	events_fire(name, ep);
+}
+
+static int
+window_pane_detach_floating(struct window *w, struct window_pane *wp,
+    char **cause)
+{
+	struct layout_cell	*lc;
+	int			 keep_zoom;
+
+	if (wp == w->modal) {
+		*cause = xstrdup("pane is modal");
+		return (-1);
+	}
+	if ((lc = window_pane_floating_cell(wp)) == NULL) {
+		*cause = xstrdup("pane is not floating");
+		return (-1);
+	}
+	if (window_count_panes(w, 1) == 1) {
+		*cause = xstrdup("can't detach the only pane in a window");
+		return (-1);
+	}
+
+	memcpy(&wp->stash_geom, &lc->g, sizeof wp->stash_geom);
+
+	keep_zoom = (wp->flags & PANE_FLOATOVERZOOM) &&
+	    (~wp->flags & PANE_ZOOMED);
+	window_push_zoom(w, 0, keep_zoom);
+
+	window_pane_clear_prompt(wp);
+	window_pane_scrollbar_hide(wp);
+	server_client_remove_pane(wp);
+
+	layout_close_pane(wp);
+	window_lost_pane(w, wp);
+	if (options_get_number(global_options, "focus-events"))
+		window_pane_update_focus(wp);
+
+	TAILQ_REMOVE(&w->panes, wp, entry);
+	TAILQ_REMOVE(&w->z_index, wp, zentry);
+	wp->flags &= ~PANE_ZOOMED;
+	wp->saved_layout_cell = NULL;
+
+	window_pop_zoom(w);
+	redraw_invalidate_scene(w);
+	server_redraw_window(w);
+	server_status_window(w);
+
+	return (0);
+}
+
+static void
+window_pane_attach_floating(struct session *s, struct window *w,
+    struct window_pane *wp, struct layout_geometry *lg, int detached, int clamp)
+{
+	struct layout_cell	*lc;
+
+	window_push_zoom(w, 0, (wp->flags & PANE_FLOATOVERZOOM) != 0);
+
+	lc = layout_floating_pane(w, w->active, lg);
+	wp->window = w;
+	options_set_parent(wp->options, w->options);
+	wp->flags |= (PANE_REDRAW|PANE_STYLECHANGED|PANE_THEMECHANGED);
+	TAILQ_INSERT_TAIL(&w->panes, wp, entry);
+	if (w->modal != NULL)
+		TAILQ_INSERT_AFTER(&w->z_index, w->modal, wp, zentry);
+	else
+		TAILQ_INSERT_HEAD(&w->z_index, wp, zentry);
+
+	layout_make_leaf(lc, wp);
+	if (clamp)
+		layout_clamp_floating_pane(wp, w->sx, w->sy);
+	layout_fix_panes(w, NULL);
+	colour_palette_from_option(&wp->palette, wp->options);
+	style_set_scrollbar_style_from_option(&wp->scrollbar_style,
+	    wp->options);
+
+	if (!detached && w->modal == NULL) {
+		window_redraw_active_switch(w, wp);
+		window_set_active_pane(w, wp, 1);
+	}
+
+	window_pop_zoom(w);
+	redraw_invalidate_scene(w);
+	events_fire_window("window-layout-changed", w);
+	server_redraw_window(w);
+	server_status_session(s);
+}
+
+int
+window_pane_stash(struct session *s, struct window *w, struct window_pane *wp,
+    const char *name, char **cause)
+{
+	struct window		*stash;
+	struct window_pane	*existing;
+
+	if (name != NULL) {
+		if (*name == '\0' || !check_name(name)) {
+			xasprintf(cause, "invalid stash name: %s", name);
+			return (-1);
+		}
+		existing = session_find_stash_name(s, name, NULL);
+		if (existing != NULL && existing != wp) {
+			xasprintf(cause, "stash name already in use: %s", name);
+			return (-1);
+		}
+	}
+
+	if (window_pane_detach_floating(w, wp, cause) != 0)
+		return (-1);
+
+	stash = session_get_stash(s);
+	wp->window = stash;
+	wp->xoff = 0;
+	wp->yoff = 0;
+	options_set_parent(wp->options, stash->options);
+	TAILQ_INSERT_HEAD(&stash->panes, wp, entry);
+	TAILQ_INSERT_HEAD(&stash->z_index, wp, zentry);
+
+	if (name != NULL) {
+		free(wp->stash_name);
+		wp->stash_name = xstrdup(name);
+	}
+
+	window_fire_pane_stash("pane-stashed", s, w, wp);
+	server_status_session(s);
+	return (0);
+}
+
+int
+window_pane_unstash(struct session *s, struct winlink *wl,
+    struct window_pane *wp, struct layout_geometry *lg, int detached, int clamp,
+    char **cause)
+{
+	struct window		*stash = wp->window;
+	struct window		*w = wl->window;
+	struct layout_geometry	 geom;
+
+	if (!window_pane_is_stashed(wp)) {
+		*cause = xstrdup("pane is not stashed");
+		return (-1);
+	}
+
+	if (lg == NULL) {
+		memcpy(&geom, &wp->stash_geom, sizeof geom);
+		lg = &geom;
+	}
+
+	TAILQ_REMOVE(&stash->panes, wp, entry);
+	TAILQ_REMOVE(&stash->z_index, wp, zentry);
+	window_pane_attach_floating(s, w, wp, lg, detached, clamp);
+	window_fire_pane_stash("pane-unstashed", s, w, wp);
+	return (0);
+}
+
+int
+window_pane_move_floating(struct session *s, struct winlink *src_wl,
+    struct window_pane *wp, struct winlink *dst_wl, struct layout_geometry *lg,
+    int detached, int clamp, char **cause)
+{
+	struct window		*src_w = src_wl->window;
+	struct window		*dst_w = dst_wl->window;
+	struct layout_geometry	 geom;
+
+	if (window_pane_detach_floating(src_w, wp, cause) != 0)
+		return (-1);
+
+	if (lg == NULL) {
+		memcpy(&geom, &wp->stash_geom, sizeof geom);
+		lg = &geom;
+	}
+
+	window_pane_attach_floating(s, dst_w, wp, lg, detached, clamp);
+	window_fire_pane_moved(wp, src_w, src_wl->idx, dst_w, dst_wl->idx);
+	return (0);
 }
 
 /* Report damage for a floating pane, including its border and scrollbar. */
