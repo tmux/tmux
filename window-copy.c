@@ -524,7 +524,7 @@ window_copy_sync_backing(struct window_mode_entry *wme)
 			    collected * sizeof *dg->linedata);
 		}
 
-		/* Resize linedata to the new history plus viewport. */
+		/* Resize linedata for the new history and visible screen. */
 		if (new_hsize + sy != old_hsize + sy - collected) {
 			dg->linedata = xreallocarray(dg->linedata,
 			    new_hsize + sy, sizeof *dg->linedata);
@@ -1186,20 +1186,15 @@ window_copy_get_screen(struct window_mode_entry *wme)
 	return (data->backing);
 }
 
+/* Keep the old cells for the caller's redraw of the visible screen. */
 static void
 window_copy_size_changed(struct window_mode_entry *wme)
 {
 	struct window_copy_mode_data	*data = wme->data;
-	struct screen			*s = &data->screen;
-	struct screen_write_ctx		 ctx;
 	int				 search = (data->searchmark != NULL);
 
 	window_copy_clear_selection(wme);
 	window_copy_clear_marks(wme);
-
-	screen_write_start(&ctx, s);
-	window_copy_write_lines(wme, &ctx, 0, screen_size_y(s));
-	screen_write_stop(&ctx);
 
 	if (search && !data->timeout)
 		window_copy_search_marks(wme, NULL, data->searchregex, 0);
@@ -2494,7 +2489,7 @@ window_copy_cmd_scroll_up(struct window_copy_cmd_state *cs)
 
 	/*
 	 * If at the top, nothing can change, so return WINDOW_COPY_CMD_NOTHING
-	 * and do not repaint anything.
+	 * and skip the redraw.
 	 */
 	if (data->oy == screen_hsize(data->backing))
 		return (WINDOW_COPY_CMD_NOTHING);
@@ -3134,10 +3129,11 @@ window_copy_refresh_timer(__unused int fd, __unused short events, void *arg)
 	    data->cursordrag == CURSORDRAG_NONE) {
 		follow = (data->oy == 0 &&
 		    data->cy == screen_size_y(&data->screen) - 1);
+
+		/* Defer terminal output to the scheduled pane redraw. */
+		wp->flags |= PANE_REDRAW;
 		window_copy_do_refresh(wme, follow);
 		window_copy_redraw_screen(wme);
-		/* The timer runs outside key handling, so force a repaint. */
-		wp->flags |= PANE_REDRAW;
 		wp->flags &= ~PANE_UNSEENCHANGES;
 	}
 
