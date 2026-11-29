@@ -1921,6 +1921,13 @@ const struct options_table_entry options_table[] = {
 	  .text = "Style of borders in tree mode."
 	},
 
+	{ .name = "tree-mode-live-preview",
+	  .type = OPTIONS_TABLE_FLAG,
+	  .scope = OPTIONS_TABLE_WINDOW,
+	  .default_num = 0,
+	  .text = "Whether tree mode is refreshed after new pane output."
+	},
+
 	{ .name = "tree-mode-preview-format",
 	  .type = OPTIONS_TABLE_STRING,
 	  .scope = OPTIONS_TABLE_WINDOW|OPTIONS_TABLE_PANE,

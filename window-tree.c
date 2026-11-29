@@ -120,6 +120,9 @@ struct window_tree_modedata {
 	int				  preview_is_info;
 	int				  prompt_flags;
 
+	struct event			  output_timer;
+	uint64_t			  output_generation;
+
 	struct window_tree_itemdata	**item_list;
 	u_int				  item_size;
 
@@ -1123,6 +1126,39 @@ window_tree_help(u_int *width, const char **item)
 	return (window_tree_help_lines);
 }
 
+/* Sum of output counters of all panes; changes on any output or pane kill. */
+static uint64_t
+window_tree_output_generation(void)
+{
+	struct window		*w;
+	struct window_pane	*wp;
+	uint64_t		 generation = 0;
+
+	RB_FOREACH(w, windows, &windows) {
+		TAILQ_FOREACH(wp, &w->panes, entry)
+			generation += wp->output_generation;
+	}
+	return (generation);
+}
+
+static void
+window_tree_output_timer(__unused int fd, __unused short events, void *arg)
+{
+	struct window_mode_entry	*wme = arg;
+	struct window_tree_modedata	*data = wme->data;
+	struct timeval			 tv = { .tv_sec = 1 };
+	uint64_t			 generation;
+
+	generation = window_tree_output_generation();
+	if (generation != data->output_generation &&
+	    TAILQ_FIRST(&data->wp->modes) == wme &&
+	    options_get_number(data->wp->window->options,
+	    "tree-mode-live-preview"))
+		window_tree_update(wme);
+	data->output_generation = generation;
+	evtimer_add(&data->output_timer, &tv);
+}
+
 static struct screen *
 window_tree_init(struct window_mode_entry *wme,
     __unused struct cmdq_item *item, struct cmd_find_state *fs,
@@ -1131,10 +1167,14 @@ window_tree_init(struct window_mode_entry *wme,
 	struct window_pane		*wp = wme->wp;
 	struct window_tree_modedata	*data;
 	struct screen			*s;
+	struct timeval			 tv = { .tv_sec = 1 };
 
 	wme->data = data = xcalloc(1, sizeof *data);
 	data->wp = wp;
 	data->references = 1;
+	data->output_generation = window_tree_output_generation();
+	evtimer_set(&data->output_timer, window_tree_output_timer, wme);
+	evtimer_add(&data->output_timer, &tv);
 
 	if (args_has(args, 's'))
 		data->type = WINDOW_TREE_SESSION;
@@ -1209,6 +1249,7 @@ window_tree_free(struct window_mode_entry *wme)
 		return;
 
 	data->dead = 1;
+	evtimer_del(&data->output_timer);
 	mode_tree_free(data->data);
 	window_tree_destroy(data);
 }
