@@ -149,7 +149,7 @@ enum window_tree_action {
 /* A command owns this request until its completion callback runs. */
 struct window_tree_request {
 	struct window_tree_modedata	*data;
-	struct cmdq_item			*command;
+	struct cmdq_item		*command;
 	struct events_sink		*created;
 	struct events_sink		*error;
 	enum window_tree_type		 type;		/* result row type */
@@ -159,6 +159,9 @@ struct window_tree_request {
 	uint64_t			 source;	/* source tree tag */
 	enum window_tree_action		 action;	/* tree operation */
 	int				 failed;	/* command failed */
+	int				 follow;	/* follow chooser */
+	int				 zoom;		/* restore zoom */
+	int				 old_session;	/* old ID or -1 */
 };
 
 /* Keep the rename target stable while the prompt is open. */
@@ -175,6 +178,7 @@ struct window_tree_move {
 	struct cmd_find_state		 fs;		/* destination */
 	enum window_tree_type		 type;		/* destination type */
 	enum window_tree_type		 sources;	/* common source type */
+	int				 zoom;		/* chooser affected */
 	const char			*error;
 };
 
@@ -1495,6 +1499,74 @@ window_tree_keep_visible(struct window_tree_request *request)
 	server_redraw_window(w);
 }
 
+/* Leave the source session before moving the chooser can destroy it. */
+static enum cmd_retval
+window_tree_move_prepare(struct cmdq_item *item, void *arg)
+{
+	struct window_tree_request	*request = arg;
+	struct window_tree_modedata	*data = request->data;
+	struct client			*c = cmdq_get_client(item);
+	struct session			*s;
+
+	if (data->dead ||
+	    c == NULL ||
+	    c->session == NULL ||
+	    (c->flags & CLIENT_DEAD)) {
+		return (CMD_RETURN_NORMAL);
+	}
+	if (request->zoom && !window_pane_is_floating(data->wp))
+		mode_tree_zoom_pane(data->data);
+	if (!request->follow)
+		return (CMD_RETURN_NORMAL);
+
+	request->old_session = c->session->id;
+	s = session_find_by_id(request->session);
+	if (s != NULL) {
+		/* Keep the context valid if the old session disappears. */
+		cmd_find_from_session(&data->fs, s, 0);
+		if (c->session != s)
+			server_client_set_session(c, s);
+	}
+	return (CMD_RETURN_NORMAL);
+}
+
+/* Keep the client on the chooser after a move, including a failed move. */
+static void
+window_tree_restore_view(struct window_tree_request *request, struct client *c)
+{
+	struct window_tree_modedata	*data = request->data;
+	struct window_pane		*wp = data->wp;
+	struct session			*s;
+	struct cmd_find_state		 fs;
+	int				 sid;
+
+	if (request->action != WINDOW_TREE_MOVE ||
+	    c == NULL ||
+	    c->session == NULL ||
+	    (c->flags & CLIENT_DEAD)) {
+		return;
+	}
+
+	if (request->follow && request->old_session != -1) {
+		if (request->failed)
+			sid = request->old_session;
+		else
+			sid = request->session;
+		s = session_find_by_id(sid);
+		if (s != NULL &&
+		    cmd_find_from_session_window(&fs, s, wp->window, 0) == 0) {
+			window_redraw_active_switch(wp->window, wp);
+			window_set_active_pane(wp->window, wp, 1);
+			session_set_current(s, fs.wl);
+			server_client_set_session(c, s);
+			server_redraw_session_group(s);
+			cmd_find_from_winlink_pane(&data->fs, fs.wl, wp, 0);
+		}
+	}
+	if (request->zoom && !window_pane_is_floating(wp))
+		mode_tree_zoom_pane(data->data);
+}
+
 /* Refresh the tree after the command and its hooks have finished. */
 static enum cmd_retval
 window_tree_request_done(struct cmdq_item *item, void *arg)
@@ -1517,6 +1589,7 @@ window_tree_request_done(struct cmdq_item *item, void *arg)
 			data->preview_pane = request->pane;
 			data->offset = 0;
 		}
+		window_tree_restore_view(request, c);
 		window_tree_keep_visible(request);
 		mode_tree_build(data->data);
 		if (!request->failed)
@@ -1551,6 +1624,11 @@ window_tree_run(struct window_tree_request *request, struct client *c,
 	request->error = events_add_sink("command-error", window_tree_error,
 	    request);
 	request->data->references++;
+	if (request->action == WINDOW_TREE_MOVE &&
+	    (request->follow || request->zoom)) {
+		cmdq_append(c, cmdq_get_callback(window_tree_move_prepare,
+		    request));
+	}
 	cmdq_append(c, request->command);
 	cmdq_append(c, cmdq_get_callback(window_tree_request_done, request));
 }
@@ -1754,6 +1832,8 @@ window_tree_move_check(void *modedata, void *itemdata,
 		move->error = "Tagged item no longer exists";
 		return;
 	}
+	if (wl->window == data->wp->window || move->fs.w == data->wp->window)
+		move->zoom = 1;
 	if (item->type != WINDOW_TREE_WINDOW &&
 	    item->type != WINDOW_TREE_PANE) {
 		move->error = "Tag only windows or only panes";
@@ -1805,12 +1885,16 @@ window_tree_move_each(void *modedata, void *itemdata, struct client *c,
 	if (move->type == WINDOW_TREE_PANE)
 		request->pane = move->fs.wp->id;
 	request->action = WINDOW_TREE_MOVE;
+	request->zoom = move->zoom;
+	request->old_session = -1;
 	if (item->type == WINDOW_TREE_WINDOW) {
 		request->source = (uint64_t)wl;
+		request->follow = wl->window == data->wp->window;
 		xasprintf(&command, "move-window -d -s $%u:@%u -t $%u:",
 		    s->id, wl->window->id, move->fs.s->id);
 	} else {
 		request->source = (uint64_t)wp;
+		request->follow = wp == data->wp;
 		xasprintf(&command, "move-pane -d -s %%%u -t $%u:@%u.%%%u",
 		    wp->id, move->fs.s->id, move->fs.w->id, move->fs.wp->id);
 	}
