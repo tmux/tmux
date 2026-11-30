@@ -1847,21 +1847,26 @@ window_tree_move_check(void *modedata, void *itemdata,
 		return;
 	}
 	move->sources = item->type;
-	if (item->type == WINDOW_TREE_WINDOW) {
-		if (move->type != WINDOW_TREE_SESSION) {
-			move->error = "Move windows to a session";
+
+	if (item->type == WINDOW_TREE_PANE) {
+		if (move->type != WINDOW_TREE_WINDOW &&
+		    move->type != WINDOW_TREE_PANE) {
+			move->error = "Move panes to a window or pane";
 			return;
 		}
-		sg = session_group_contains(s);
-		if (s == move->fs.s ||
-		    (sg != NULL && sg == session_group_contains(move->fs.s))) {
-			move->error = "Windows already in destination";
-		}
-	} else if (move->type != WINDOW_TREE_WINDOW &&
-	    move->type != WINDOW_TREE_PANE) {
-		move->error = "Move panes to a window or pane";
-	} else if (wp == move->fs.wp)
-		move->error = "Destination pane is tagged";
+		if (wp == move->fs.wp)
+			move->error = "Destination pane is tagged";
+		return;
+	}
+
+	if (move->type != WINDOW_TREE_SESSION) {
+		move->error = "Move windows to a session";
+		return;
+	}
+	sg = session_group_contains(s);
+	if (s == move->fs.s ||
+	    (sg != NULL && sg == session_group_contains(move->fs.s)))
+		move->error = "Windows already in destination";
 }
 
 /* Queue one move using IDs so source renumbering cannot change its target. */
@@ -1915,25 +1920,28 @@ window_tree_move_tagged(struct window_tree_modedata *data, struct client *c,
 	struct winlink		*wl;
 	struct window_pane	*wp;
 
-	if (mode_tree_count_tagged(data->data) == 0)
+	if (mode_tree_count_tagged(data->data) == 0) {
 		move.error = "No tagged windows or panes";
-	else {
-		window_tree_pull_item(item, &s, &wl, &wp);
-		if (wp == NULL)
-			move.error = "Destination no longer exists";
-		else {
-			cmd_find_from_winlink_pane(&move.fs, wl, wp, 0);
-			move.type = item->type;
-			data->move = &move;
-			mode_tree_each_tagged(data->data,
-			    window_tree_move_check, c, KEYC_NONE, 0);
-			if (move.error == NULL) {
-				mode_tree_each_tagged(data->data,
-				    window_tree_move_each, c, KEYC_NONE, 0);
-			}
-			data->move = NULL;
-		}
+		goto out;
 	}
+	window_tree_pull_item(item, &s, &wl, &wp);
+	if (wp == NULL) {
+		move.error = "Destination no longer exists";
+		goto out;
+	}
+	cmd_find_from_winlink_pane(&move.fs, wl, wp, 0);
+	move.type = item->type;
+
+	data->move = &move;
+	mode_tree_each_tagged(data->data, window_tree_move_check, c, KEYC_NONE,
+	    0);
+	if (move.error == NULL) {
+		mode_tree_each_tagged(data->data, window_tree_move_each, c,
+		    KEYC_NONE, 0);
+	}
+	data->move = NULL;
+
+out:
 	if (move.error != NULL && c != NULL)
 		status_message_set(c, -1, 1, 0, 0, "%s", move.error);
 }
