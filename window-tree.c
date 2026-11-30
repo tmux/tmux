@@ -1144,7 +1144,7 @@ window_tree_sort(struct sort_criteria *sort_crit)
 static const char* window_tree_help_lines[] = {
 	"#[fg=themelightgrey]"
 	"          s #[#{E:tree-mode-border-style},acs]x#[default] "
-	"Create a session",
+	"Create a numbered session",
 	"#[fg=themelightgrey]"
 	"          w #[#{E:tree-mode-border-style},acs]x#[default] "
 	"Create a window in selected session",
@@ -1555,29 +1555,19 @@ window_tree_run(struct window_tree_request *request, struct client *c,
 	cmdq_append(c, cmdq_get_callback(window_tree_request_done, request));
 }
 
-/* Create a named session without leaving the tree. */
-static enum prompt_result
-window_tree_new_session(struct client *c, void *modedata, const char *s,
-    __unused enum prompt_key_result key)
+/* Create an automatically named session without leaving the tree. */
+static void
+window_tree_new_session(struct window_tree_modedata *data, struct client *c)
 {
-	struct window_tree_modedata	*data = modedata;
 	struct window_tree_request	*request;
-	char				*name, *command;
-
-	if (s == NULL || *s == '\0' || data->dead)
-		return (PROMPT_CLOSE);
 
 	request = xcalloc(1, sizeof *request);
 	request->data = data;
 	request->type = WINDOW_TREE_SESSION;
 	request->action = WINDOW_TREE_CREATE;
 	request->session = -1;
-	name = args_escape(s);
-	xasprintf(&command, "new-session -d -s %s", name);
-	window_tree_run(request, c, NULL, command, "after-new-session");
-	free(command);
-	free(name);
-	return (PROMPT_CLOSE);
+	window_tree_run(request, c, NULL, "new-session -d",
+	    "after-new-session");
 }
 
 /* Release the prompt's target and reference to the tree. */
@@ -2025,10 +2015,7 @@ again:
 
 	switch (key) {
 	case 's':
-		data->references++;
-		mode_tree_set_prompt(data->data, c, "(session name) ", "",
-		    PROMPT_TYPE_COMMAND, PROMPT_NOFORMAT,
-		    window_tree_new_session, window_tree_command_free, data);
+		window_tree_new_session(data, c);
 		break;
 	case 'w':
 	case '%':

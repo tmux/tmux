@@ -89,25 +89,27 @@ $TMUX set -g automatic-rename off || exit 1
 $TMUX2 new -d -s out -x 100 -y 60 "$TMUX attach -t host" || exit 1
 wait_for_clients 1 $TMUX || fail "client did not attach"
 
-# Cancelled prompts create nothing; a quoted name remains a single argument.
+# Session creation is immediate, uses the default numeric name and selects it.
 open_tree
-keys s Escape
-wait_for_output host $TMUX list-sessions -F '#{session_name}' || exit 1
 keys s
+wait_for_output 2 $TMUX display -p '#{server_sessions}' ||
+    fail "session was not created immediately"
+sid=$($TMUX list-sessions -F '#{session_id}' |
+    awk -v existing="$hsid" '$0 != existing')
+wait_for_output 1 $TMUX display -p -t "$sid:" '#{session_name}' ||
+    fail "new session did not get its default numeric name"
+check_current "$sid:"
+
+# R can name the newly selected session without leaving the chooser.
+keys R
+wait_for_text '(session name) 1' capture || fail "rename prompt did not open"
+keys C-u
 keys -l "new 'session'; set -g @injected yes"
 keys Enter
-wait_for_output 2 $TMUX display -p '#{server_sessions}' ||
-    fail "session was not created"
-sid=$($TMUX list-sessions -F '#{session_id}' | tail -1)
+wait_for_output "new 'session'; set -g @injected yes" $TMUX display -p \
+    -t "$sid:" '#{session_name}' || fail "new session could not be renamed"
 check_current "$sid:"
 [ -z "$($TMUX show -gqv @injected)" ] || fail "session name ran a command"
-
-# A duplicate name reports an error without closing the chooser.
-keys s
-keys -l "new 'session'; set -g @injected yes"
-keys Enter
-wait_for_text 'Duplicate session' capture || fail "missing duplicate error"
-$TMUX2 send-keys -t out:0 C-l || exit 1
 
 # Window creation uses the highlighted session and expands its branch.
 select_row "S$sid"
