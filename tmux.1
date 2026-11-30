@@ -4933,6 +4933,17 @@ marked with an asterisk.
 .Pp
 Available server options are:
 .Bl -tag -width Ds
+.It Ic ambiguous\-width Ar number
+Set the width of characters with the East Asian Width property Ambiguous, as
+listed in Unicode Standard Annex #11, to 1 (the default) or 2 columns.
+This only changes characters that are otherwise one column wide.
+It should match the setting of the terminals
+.Nm
+is used in.
+Widths set with
+.Ic codepoint\-widths
+take precedence.
+Note the new width applies to all clients.
 .It Ic backspace Ar key
 Set the key sent by
 .Nm
