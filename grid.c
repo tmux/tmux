@@ -1,4 +1,4 @@
-/* $OpenBSD: grid.c,v 1.174 2026/11/30 07:35:19 nicm Exp $ */
+/* $OpenBSD: grid.c,v 1.175 2026/11/30 08:28:46 nicm Exp $ */
 
 /*
  * Copyright (c) 2008 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -47,6 +47,18 @@ const struct grid_cell grid_default_cell = {
 static const struct grid_cell grid_padding_cell = {
 	{ { '!' }, 0, 0, 0 }, 0, GRID_FLAG_PADDING, 8, 8, 8, 0
 };
+
+/* Cleared grid cell data. */
+static const struct grid_cell_entry grid_cleared_entry = {
+	{ .data = { 0, 8, 8, ' ' } }, GRID_FLAG_CLEARED
+};
+
+/* Cache discarded cell buffers. */
+static struct {
+	struct grid_cell_entry	*data;
+	u_int			 size;
+} grid_line_cache[512];
+static u_int grid_line_cache_used;
 
 /* Store cell in entry. */
 static void
@@ -392,9 +404,18 @@ grid_set_tab(struct grid_cell *gc, u_int width)
 static void
 grid_free_line(struct grid *gd, u_int py)
 {
-	free(gd->linedata[py].celldata);
-	free(gd->linedata[py].extddata);
-	memset(&gd->linedata[py], 0, sizeof gd->linedata[py]);
+	struct grid_line	*gl = &gd->linedata[py];
+	u_int			 n;
+
+	if (gl->celldata != NULL &&
+	    grid_line_cache_used < nitems(grid_line_cache)) {
+		n = grid_line_cache_used++;
+		grid_line_cache[n].data = gl->celldata;
+		grid_line_cache[n].size = gl->cellsize;
+	} else
+		free(gl->celldata);
+	free(gl->extddata);
+	memset(gl, 0, sizeof *gl);
 }
 
 /* Free several lines. */
@@ -423,7 +444,6 @@ grid_create(u_int sx, u_int sy, u_int hlimit)
 
 	if (gd->sy != 0)
 		gd->linedata = xcalloc(gd->sy, sizeof *gd->linedata);
-
 	return (gd);
 }
 
@@ -595,14 +615,12 @@ grid_scroll_history_region(struct grid *gd, u_int upper, u_int lower, u_int bg)
 	gd->scroll_added++;
 }
 
-/* Expand line to fit to cell. */
+/* Allocate cell storage for a line. */
 static void
-grid_expand_line(struct grid *gd, u_int py, u_int sx, u_int bg)
+grid_allocate_cells(struct grid *gd, u_int py, u_int sx)
 {
 	struct grid_line	*gl = &gd->linedata[py];
-
-	if (sx <= gl->cellsize)
-		return;
+	u_int			 allocated, n;
 
 	if (sx < gd->sx / 4)
 		sx = gd->sx / 4;
@@ -611,10 +629,31 @@ grid_expand_line(struct grid *gd, u_int py, u_int sx, u_int bg)
 	else if (gd->sx > sx)
 		sx = gd->sx;
 
-	gl->celldata = xreallocarray(gl->celldata, sx,
-	    sizeof *gl->celldata);
-	grid_clear_cells(gl, gl->cellsize, sx - gl->cellsize, bg, 0);
+	allocated = gl->cellsize;
+	if (gl->celldata == NULL && grid_line_cache_used != 0) {
+		n = --grid_line_cache_used;
+		gl->celldata = grid_line_cache[n].data;
+		allocated = grid_line_cache[n].size;
+	}
+	if (sx > allocated) {
+		gl->celldata = xreallocarray(gl->celldata, sx,
+		    sizeof *gl->celldata);
+	}
 	gl->cellsize = sx;
+}
+
+/* Expand line to fit to cell. */
+static void
+grid_expand_line(struct grid *gd, u_int py, u_int sx, u_int bg)
+{
+	struct grid_line	*gl = &gd->linedata[py];
+	u_int			 oldsize;
+
+	if (sx <= gl->cellsize)
+		return;
+	oldsize = gl->cellsize;
+	grid_allocate_cells(gd, py, sx);
+	grid_clear_cells(gl, oldsize, gl->cellsize - oldsize, bg, 0);
 }
 
 /* Empty a line and set background colour if needed. */
@@ -763,7 +802,7 @@ grid_set_cells(struct grid *gd, u_int *px, u_int py, const struct grid_cell *gc,
 	struct grid_line	*gl;
 	struct grid_cell_entry	*gce = NULL, *dst, entry;
 	struct grid_extd_entry	 gee;
-	u_int			 x = *px;
+	u_int			 x = *px, xx, oldsize;
 	size_t			 end = *nx, i = 0;
 	utf8_char		 uc;
 
@@ -796,11 +835,21 @@ grid_set_cells(struct grid *gd, u_int *px, u_int py, const struct grid_cell *gc,
 		*nx = end - i;
 	}
 
-	grid_expand_line(gd, py, x + end, 8);
-	if (x + end > gl->cellused)
-		gl->cellused = x + end;
-
 	if (gce != NULL && (~gl->flags & GRID_LINE_EXTENDED)) {
+		if (x + end > gl->cellsize) {
+			oldsize = gl->cellsize;
+			grid_allocate_cells(gd, py, x + end);
+			for (xx = oldsize; xx < x + i; xx++) {
+				memcpy(&gl->celldata[xx], &grid_cleared_entry,
+				    sizeof *gl->celldata);
+			}
+			for (xx = x + end; xx < gl->cellsize; xx++) {
+				memcpy(&gl->celldata[xx], &grid_cleared_entry,
+				    sizeof *gl->celldata);
+			}
+		}
+		if (x + end > gl->cellused)
+			gl->cellused = x + end;
 		dst = gl->celldata;
 		for (; i < end; i++) {
 			memcpy(&dst[x + i], &entry, sizeof entry);
@@ -808,6 +857,10 @@ grid_set_cells(struct grid *gd, u_int *px, u_int py, const struct grid_cell *gc,
 		}
 		return (1);
 	}
+	grid_expand_line(gd, py, x + end, 8);
+	if (x + end > gl->cellused)
+		gl->cellused = x + end;
+
 	for (; i < end; i++) {
 		dst = &gl->celldata[x + i];
 		if (gce == NULL || (dst->flags & GRID_FLAG_EXTENDED)) {
