@@ -1,4 +1,4 @@
-/* $OpenBSD: window-copy.c,v 1.452 2026/11/26 08:00:21 nicm Exp $ */
+/* $OpenBSD: window-copy.c,v 1.455 2026/11/30 07:59:45 nicm Exp $ */
 
 /*
  * Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -562,7 +562,7 @@ window_copy_sync_backing(struct window_mode_entry *wme)
 			    collected * sizeof *dg->linedata);
 		}
 
-		/* Resize linedata to the new history plus viewport. */
+		/* Resize linedata for the new history and visible screen. */
 		if (new_hsize + sy != old_hsize + sy - collected) {
 			dg->linedata = xreallocarray(dg->linedata,
 			    new_hsize + sy, sizeof *dg->linedata);
@@ -1253,25 +1253,17 @@ window_copy_get_screen(struct window_mode_entry *wme)
 	return (data->backing);
 }
 
+/* Keep the old cells for the caller's redraw of the visible screen. */
 static void
 window_copy_size_changed(struct window_mode_entry *wme)
 {
 	struct window_copy_mode_data	*data = wme->data;
-	struct screen			*s = &data->screen;
-	struct screen_write_ctx		 ctx;
 	int				 search = (data->searchmark != NULL);
 	int				 searchindex = data->searchindex;
 
 	window_copy_clear_selection(wme);
 	window_copy_clear_marks(wme);
 	data->searchindex = searchindex;
-
-#ifdef ENABLE_IMAGES
-	window_copy_update_image_refresh(data);
-#endif
-	screen_write_start(&ctx, s);
-	window_copy_write_lines(wme, &ctx, 0, screen_size_y(s));
-	screen_write_stop(&ctx);
 
 	if (search && !data->timeout)
 		window_copy_search_marks(wme, NULL, data->searchregex, 0);
@@ -2664,7 +2656,7 @@ window_copy_cmd_scroll_up(struct window_copy_cmd_state *cs)
 
 	/*
 	 * If at the top, nothing can change, so return WINDOW_COPY_CMD_NOTHING
-	 * and do not repaint anything.
+	 * and skip the redraw.
 	 */
 	if (data->oy == screen_hsize(data->backing))
 		return (WINDOW_COPY_CMD_NOTHING);
@@ -3433,10 +3425,11 @@ window_copy_refresh_timer(__unused int fd, __unused short events, void *arg)
 	    data->cursordrag == CURSORDRAG_NONE) {
 		follow = (data->oy == 0 &&
 		    data->cy == screen_size_y(&data->screen) - 1);
+
+		/* Defer terminal output to the scheduled pane redraw. */
+		wp->flags |= PANE_REDRAW;
 		window_copy_do_refresh(wme, follow);
 		window_copy_redraw_screen(wme);
-		/* The timer runs outside key handling, so force a repaint. */
-		wp->flags |= PANE_REDRAW;
 		wp->flags &= ~PANE_UNSEENCHANGES;
 	}
 
@@ -5049,19 +5042,23 @@ static void
 window_copy_move_after_search_mark(struct window_copy_mode_data *data,
     u_int *fx, u_int *fy, int wrapflag)
 {
-	struct screen  *s = data->backing;
-	u_int		at, start;
+	struct screen	*s = data->backing;
+	u_int		 at, start;
+
+	if (data->searchmark == NULL)
+		return;
 
 	if (window_copy_search_mark_at(data, *fx, *fy, &start) == 0 &&
 	    data->searchmark[start] != 0) {
 		while (window_copy_search_mark_at(data, *fx, *fy, &at) == 0) {
 			if (data->searchmark[at] != data->searchmark[start])
 				break;
-			/* Stop if not wrapping and at the end of the grid. */
-			if (!wrapflag &&
-			    *fx == screen_size_x(s) - 1 &&
-			    *fy == screen_hsize(s) + screen_size_y(s) - 1)
+			/* A match cannot continue past the end of the grid. */
+			if (*fx == screen_size_x(s) - 1 &&
+			    *fy == screen_hsize(s) + screen_size_y(s) - 1) {
+				window_copy_move_right(s, fx, fy, wrapflag);
 				break;
+			}
 
 			window_copy_move_right(s, fx, fy, wrapflag);
 		}
@@ -7784,16 +7781,22 @@ window_copy_start_drag(struct client *c, struct mouse_event *m)
 	c->tty.mouse_drag_release = window_copy_drag_release;
 
 	data = wme->data;
-	on_start = on_end = 0;
 	inside_selection = window_copy_mouse_in_selection(wme, x, y,
 	    &on_start, &on_end);
 	x = window_copy_cursor_unoffset(wme, x, screen_size_x(&data->screen));
 	yg = screen_hsize(data->backing) + y - data->oy;
-	if (on_start || on_end || !inside_selection ||
-	    x < data->selrx || x > data->endselrx || yg != data->selry) {
+
+	/* Keep word or line selection when dragging from its original range. */
+	if (data->selflag == SEL_CHAR ||
+	    !inside_selection ||
+	    x < data->selrx ||
+	    x > data->endselrx ||
+	    yg != data->selry) {
 		data->lineflag = LINE_SEL_NONE;
 		data->selflag = SEL_CHAR;
-	}
+	} else if (data->cursordrag == CURSORDRAG_NONE)
+		data->cursordrag = CURSORDRAG_ENDSEL;
+
 	switch (data->selflag) {
 	case SEL_WORD:
 		if (data->separators != NULL) {

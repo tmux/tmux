@@ -90,16 +90,41 @@ def state(name):
 try:
     with tempfile.TemporaryDirectory(prefix="tmux-readonly-") as directory:
         for session in ("alpha", "beta"):
+            command = "exec cat" if session == "alpha" else "exec sleep 1000"
             run("new-session", "-d", "-s", session, "-c", directory,
-                "exec sleep 1000")
+                command)
             run("set-option", "-t", session, "update-environment", "DISPLAY")
             run("set-environment", "-t", session, "DISPLAY", "owner:0")
 
-        owner = Control("attach", "-E", "-t", "alpha")
         viewer_env = dict(os.environ, DISPLAY="viewer:9")
         viewer = Control("attach", "-r", "-t", "alpha", env=viewer_env)
         check(environment("alpha") == "DISPLAY=owner:0",
             "initial read-only attach updated the session environment")
+
+        # With only a read-only viewer attached, pane input from the server
+        # and a writable CLI is allowed. Client input still requires -K's
+        # target to be writable.
+        run("send-keys", "-t", "alpha:0", "cli-input", "Enter")
+        run("set-hook", "-w", "-t", "alpha:0", "window-renamed",
+            "send-keys -t alpha:0 hook-input Enter")
+        run("rename-window", "-t", "alpha:0", "input")
+        for _ in range(200):
+            output = run("capture-pane", "-p", "-t", "alpha:0")
+            if "cli-input" in output and "hook-input" in output:
+                break
+            time.sleep(0.05)
+        check("cli-input" in output, "writable CLI could not send pane input")
+        check("hook-input" in output, "server hook could not send pane input")
+
+        result = subprocess.run(tmux + ["send-keys", "-K", "-c", viewer.name,
+            "-t", "alpha:0", "C-b"], capture_output=True, text=True)
+        check(result.returncode != 0 and "client is read-only" in result.stderr,
+            "send-keys -K accepted a read-only target client")
+        check(viewer.name + "|alpha|root|1" in state(viewer.name),
+            "send-keys -K changed the read-only client's key table")
+        viewer.deny("send-keys -t alpha:0 x")
+
+        owner = Control("attach", "-E", "-t", "alpha")
 
         # Format jobs must be suppressed even when defaults or a client loop
         # describe a writable client. Ordinary formats must still work.

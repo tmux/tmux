@@ -144,6 +144,12 @@ for visit in 1 2; do
 done
 emit '\033[?2026h\033[?1049h\033[?2026l'
 check_batch alternate-enter-sync off
+
+# Preserve ordinary collected text through full and partial region scrolling.
+emit '\033[8;1H\033[31mfirst\r\n\033[32msecond\r\n\033[34mthird\r\n\033[0m'
+check_screen alternate-collect-scroll
+emit '\033[2;6r\033[6;1H\033[31mregion-one\r\n\033[32mregion-two\r\n\033[0m\033[r'
+check_screen alternate-collect-region
 emit '\033[?1049l'
 
 # Adjacent and overlapping collected runs must retain their styles and text.

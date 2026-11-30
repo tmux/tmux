@@ -1,4 +1,4 @@
-/* $OpenBSD: tmux.h,v 1.1509 2026/11/27 22:38:14 nicm Exp $ */
+/* $OpenBSD: tmux.h,v 1.1511 2026/11/30 07:35:19 nicm Exp $ */
 
 /*
  * Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -873,7 +873,7 @@ struct colour_palette {
 	 GRID_ATTR_ITALICS| \
 	 GRID_ATTR_STRIKETHROUGH)
 
-/* Grid flags. */
+/* Grid flags. Anything above 0xff is stored in an extended cell. */
 #define GRID_FLAG_FG256 0x1
 #define GRID_FLAG_BG256 0x2
 #define GRID_FLAG_PADDING 0x4
@@ -882,6 +882,7 @@ struct colour_palette {
 #define GRID_FLAG_NOPALETTE 0x20
 #define GRID_FLAG_CLEARED 0x40
 #define GRID_FLAG_TAB 0x80
+#define GRID_FLAG_NOERASE 0x100
 
 /* Grid line flags. */
 #define GRID_LINE_WRAPPED 0x1
@@ -939,7 +940,7 @@ struct colour_palette {
 struct grid_cell {
 	struct utf8_data	data;
 	u_short			attr;
-	u_char			flags;
+	u_short			flags;
 	int			fg;
 	int			bg;
 	int			us;
@@ -950,7 +951,7 @@ struct grid_cell {
 struct grid_extd_entry {
 	utf8_char		data;
 	u_short			attr;
-	u_char			flags;
+	u_short			flags;
 	int			fg;
 	int			bg;
 	int			us;
@@ -1173,7 +1174,8 @@ struct screen {
 	bitstr_t			*tabs;
 	struct screen_sel		*sel;
 
-	struct screen_write_cline	*write_list;
+	struct screen_write_cline	*write_lines;
+	struct screen_write_cline      **write_list;
 	u_int				 write_start;
 	u_int				 write_end;
 
