@@ -1590,6 +1590,10 @@ window_tree_request_done(struct cmdq_item *item, void *arg)
 			data->preview_pane = request->pane;
 			data->offset = 0;
 		}
+		if (request->failed &&
+		    request->action == WINDOW_TREE_CREATE &&
+		    request->zoom)
+			mode_tree_zoom_pane(data->data);
 		window_tree_restore_view(request, c);
 		window_tree_keep_visible(request);
 		mode_tree_build(data->data);
@@ -1766,6 +1770,7 @@ window_tree_create(struct window_tree_modedata *data, struct client *c,
 	char				*command;
 	const char			*event = "after-split-window";
 	const char			*zoom = "";
+	int				 zoomed = 0;
 
 	if (key == '*') {
 		if (cmd_find_from_pane(&fs, data->wp, 0) != 0)
@@ -1786,12 +1791,14 @@ window_tree_create(struct window_tree_modedata *data, struct client *c,
 	    !window_pane_is_floating(data->wp)) {
 		mode_tree_zoom_pane(data->data);
 		zoom = "Z";
+		zoomed = 1;
 	}
 
 	request = xcalloc(1, sizeof *request);
 	request->data = data;
 	request->type = WINDOW_TREE_PANE;
 	request->action = WINDOW_TREE_CREATE;
+	request->zoom = zoomed;
 	request->session = -1;
 	switch (key) {
 	case 'w':
