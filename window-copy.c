@@ -1,4 +1,4 @@
-/* $OpenBSD: window-copy.c,v 1.453 2026/11/29 12:19:24 nicm Exp $ */
+/* $OpenBSD: window-copy.c,v 1.454 2026/11/30 07:32:11 nicm Exp $ */
 
 /*
  * Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -7692,16 +7692,22 @@ window_copy_start_drag(struct client *c, struct mouse_event *m)
 	c->tty.mouse_drag_release = window_copy_drag_release;
 
 	data = wme->data;
-	on_start = on_end = 0;
 	inside_selection = window_copy_mouse_in_selection(wme, x, y,
 	    &on_start, &on_end);
 	x = window_copy_cursor_unoffset(wme, x, screen_size_x(&data->screen));
 	yg = screen_hsize(data->backing) + y - data->oy;
-	if (on_start || on_end || !inside_selection ||
-	    x < data->selrx || x > data->endselrx || yg != data->selry) {
+
+	/* Keep word or line selection when dragging from its original range. */
+	if (data->selflag == SEL_CHAR ||
+	    !inside_selection ||
+	    x < data->selrx ||
+	    x > data->endselrx ||
+	    yg != data->selry) {
 		data->lineflag = LINE_SEL_NONE;
 		data->selflag = SEL_CHAR;
-	}
+	} else if (data->cursordrag == CURSORDRAG_NONE)
+		data->cursordrag = CURSORDRAG_ENDSEL;
+
 	switch (data->selflag) {
 	case SEL_WORD:
 		if (data->separators != NULL) {
