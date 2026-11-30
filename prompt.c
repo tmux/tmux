@@ -1,4 +1,4 @@
-/* $OpenBSD: prompt.c,v 1.10 2026/11/13 10:54:32 nicm Exp $ */
+/* $OpenBSD: prompt.c,v 1.11 2026/11/30 07:35:19 nicm Exp $ */
 
 /*
  * Copyright (c) 2026 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -315,6 +315,17 @@ prompt_closed(struct prompt *pr)
 	return (pr->closed);
 }
 
+/* Write a space with its foreground for cursors that use the cell colour. */
+static void
+prompt_draw_space(struct screen_write_ctx *ctx, const struct grid_cell *base)
+{
+	struct grid_cell	gc;
+
+	memcpy(&gc, base, sizeof gc);
+	gc.flags |= GRID_FLAG_NOERASE;
+	screen_write_putc(ctx, &gc, ' ');
+}
+
 /* Redraw character. Return 1 if can continue redrawing, 0 otherwise. */
 static int
 prompt_redraw_character(struct screen_write_ctx *ctx, u_int offset,
@@ -334,6 +345,10 @@ prompt_redraw_character(struct screen_write_ctx *ctx, u_int offset,
 		return (0);
 
 	ch = *ud->data;
+	if (ud->size == 1 && ch == ' ') {
+		prompt_draw_space(ctx, gc);
+		return (1);
+	}
 	if (ud->size == 1 && (ch <= 0x1f || ch == 0x7f)) {
 		gc->data.data[0] = '^';
 		gc->data.data[1] = (ch == 0x7f) ? '?' : ch|0x40;
@@ -521,6 +536,10 @@ prompt_layout(struct prompt *pr, u_int ax, u_int aw, struct prompt_layout *pl,
 	}
 
 	pl->content_width = pl->label_width + pl->input_width;
+	if (pr->buffer[pr->index].size == 0 &&
+	    pl->cursor_x == pl->content_width &&
+	    pl->content_width < aw)
+		pl->content_width++;
 	if (pr->complete_display != NULL &&
 	    pr->index == utf8_strlen(pr->buffer) &&
 	    pl->cursor_x < aw) {
@@ -637,6 +656,11 @@ prompt_draw(struct prompt *pr, struct prompt_draw_data *pd)
 		screen_write_clearcharacter(ctx, aw, sy.fill);
 
 	pcursor = utf8_strwidth(pr->buffer, pr->index);
+
+	if (pr->buffer[pr->index].size == 0 && pl.cursor_x - ax < aw) {
+		screen_write_cursormove(ctx, pl.cursor_x, py, 0);
+		prompt_draw_space(ctx, &gc);
+	}
 
 	if (pl.content_width != 0) {
 		screen_write_cursormove(ctx, pl.content_x, py, 0);

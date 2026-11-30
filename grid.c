@@ -1,4 +1,4 @@
-/* $OpenBSD: grid.c,v 1.173 2026/11/28 16:25:09 nicm Exp $ */
+/* $OpenBSD: grid.c,v 1.174 2026/11/30 07:35:19 nicm Exp $ */
 
 /*
  * Copyright (c) 2008 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -71,7 +71,7 @@ grid_store_cell(struct grid_cell_entry *gce, const struct grid_cell *gc,
 static int
 grid_cell_needs_extended(const struct grid_cell *gc)
 {
-	if (gc->attr > 0xff)
+	if (gc->attr > 0xff || gc->flags > 0xff)
 		return (1);
 	if (gc->data.size > 1 || gc->data.width > 1)
 		return (1);
@@ -129,7 +129,7 @@ grid_get_extended_cell(struct grid_line *gl, struct grid_cell_entry *gce,
     int flags)
 {
 	gce->offset = grid_reserve_extended_cells(gl, 1);
-	gce->flags = (flags | GRID_FLAG_EXTENDED);
+	gce->flags = (flags & 0xff) | GRID_FLAG_EXTENDED;
 }
 
 /* Pack an extended cell with encoded data. */
@@ -1976,6 +1976,8 @@ grid_cell_flags_string(int flags)
 		strlcat(s, "TAB,", sizeof s);
 	if (flags & GRID_FLAG_NOPALETTE)
 		strlcat(s, "NOPALETTE,", sizeof s);
+	if (flags & GRID_FLAG_NOERASE)
+		strlcat(s, "NOERASE,", sizeof s);
 	if (*s == '\0')
 		return ("NONE");
 	s[strlen(s) - 1] = '\0';
