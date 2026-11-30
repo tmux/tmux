@@ -1,4 +1,4 @@
-/* $OpenBSD: window-copy.c,v 1.454 2026/11/30 07:32:11 nicm Exp $ */
+/* $OpenBSD: window-copy.c,v 1.455 2026/11/30 07:59:45 nicm Exp $ */
 
 /*
  * Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -5029,19 +5029,23 @@ static void
 window_copy_move_after_search_mark(struct window_copy_mode_data *data,
     u_int *fx, u_int *fy, int wrapflag)
 {
-	struct screen  *s = data->backing;
-	u_int		at, start;
+	struct screen	*s = data->backing;
+	u_int		 at, start;
+
+	if (data->searchmark == NULL)
+		return;
 
 	if (window_copy_search_mark_at(data, *fx, *fy, &start) == 0 &&
 	    data->searchmark[start] != 0) {
 		while (window_copy_search_mark_at(data, *fx, *fy, &at) == 0) {
 			if (data->searchmark[at] != data->searchmark[start])
 				break;
-			/* Stop if not wrapping and at the end of the grid. */
-			if (!wrapflag &&
-			    *fx == screen_size_x(s) - 1 &&
-			    *fy == screen_hsize(s) + screen_size_y(s) - 1)
+			/* A match cannot continue past the end of the grid. */
+			if (*fx == screen_size_x(s) - 1 &&
+			    *fy == screen_hsize(s) + screen_size_y(s) - 1) {
+				window_copy_move_right(s, fx, fy, wrapflag);
 				break;
+			}
 
 			window_copy_move_right(s, fx, fy, wrapflag);
 		}
