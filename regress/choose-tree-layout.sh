@@ -54,16 +54,13 @@ check_view()
 # The selected new pane must be visible in the preview, below the list.
 check_preview()
 {
-	$TMUX send-keys -t "$1" -l "$2" || exit 1
-	$TMUX send-keys -t "$1" Enter || exit 1
-	wait_for_text "$2" $TMUX capture-pane -p -t "$1" ||
-	    fail "new pane did not receive input"
-	wait_for_text "$2" capture || fail "new pane is missing from preview"
+	wait_for_text "STARTED $1" capture ||
+	    fail "new pane is missing from preview"
 }
 
 $TMUX new -d -s main -x 100 -y 40 'cat' || exit 1
 host=$($TMUX display -p -t main:0 '#{pane_id}')
-$TMUX set -g default-command cat || exit 1
+$TMUX set -g default-command 'echo STARTED $TMUX_PANE; exec cat' || exit 1
 $TMUX set -g status-interval 0 || exit 1
 $TMUX set -g automatic-rename off || exit 1
 $TMUX set -g tree-mode-preview-format 'PREVIEW #{pane_id}' || exit 1
@@ -85,7 +82,7 @@ for zoom in '-Z' ''; do
 	    '#{window_panes}' || exit 1
 	right=$($TMUX list-panes -t main:0 -F '#{pane_id}' | tail -1)
 	check_view "$right"
-	check_preview "$right" RIGHT_PREVIEW
+	check_preview "$right"
 
 	# Splitting the selected new pane must keep the chooser zoomed as well.
 	keys '"'
@@ -93,8 +90,8 @@ for zoom in '-Z' ''; do
 	    '#{window_panes}' || exit 1
 	bottom=$($TMUX list-panes -t main:0 -F '#{pane_id}' | tail -1)
 	check_view "$bottom"
-	check_preview "$bottom" BOTTOM_PREVIEW
-	wait_for_text RIGHT_PREVIEW capture ||
+	check_preview "$bottom"
+	wait_for_text "STARTED $right" capture ||
 	    fail "new split replaced the existing preview"
 
 	keys '*'
@@ -102,16 +99,19 @@ for zoom in '-Z' ''; do
 	    '#{window_panes}' || exit 1
 	floating=$($TMUX list-panes -t main:0 -F '#{pane_id}' | tail -1)
 	check_view "$floating"
-	check_preview "$floating" FLOAT_PREVIEW
-	wait_for_text RIGHT_PREVIEW capture || fail "right preview disappeared"
-	wait_for_text BOTTOM_PREVIEW capture ||
+	check_preview "$floating"
+	wait_for_text "STARTED $right" capture ||
+	    fail "right preview disappeared"
+	wait_for_text "STARTED $bottom" capture ||
 	    fail "bottom preview disappeared"
 
 	# Returning to the window row shows all three new panes in the preview.
 	keys Left
-	wait_for_text RIGHT_PREVIEW capture || fail "right preview is missing"
-	wait_for_text BOTTOM_PREVIEW capture || fail "bottom preview is missing"
-	wait_for_text FLOAT_PREVIEW capture ||
+	wait_for_text "STARTED $right" capture ||
+	    fail "right preview is missing"
+	wait_for_text "STARTED $bottom" capture ||
+	    fail "bottom preview is missing"
+	wait_for_text "STARTED $floating" capture ||
 	    fail "floating preview is missing"
 
 	keys q
@@ -124,7 +124,8 @@ for zoom in '-Z' ''; do
 	wait_for_output 1 $TMUX display -p -t "$floating" \
 	    '#{pane_floating_flag}' ||
 	    fail "floating pane is missing after exit"
-	wait_for_text FLOAT_PREVIEW capture || fail "floating pane is not shown"
+	wait_for_text "STARTED $floating" capture ||
+	    fail "floating pane is not shown"
 
 	$TMUX kill-pane -t "$floating" || exit 1
 	$TMUX kill-pane -t "$bottom" || exit 1

@@ -119,8 +119,8 @@ struct window_tree_modedata {
 	int				  hide_preview_this_pane;
 	int				  preview_is_info;
 	int				  preview_pane; /* new pane ID or -1 */
-	struct event			  preview_timer;
 	int				  prompt_flags;
+	struct event			  refresh_timer;
 
 	struct window_tree_itemdata	**item_list;
 	u_int				  item_size;
@@ -945,16 +945,6 @@ window_tree_draw_info(struct window_tree_modedata *data, void *itemdata,
 	format_free(ft);
 }
 
-/* Refresh the new pane's preview while its program starts and draws. */
-static void
-window_tree_preview_timer(__unused int fd, __unused short events, void *arg)
-{
-	struct window_tree_modedata	*data = arg;
-
-	mode_tree_draw(data->data);
-	data->wp->flags |= PANE_REDRAW;
-}
-
 static void
 window_tree_draw(void *modedata, void *itemdata, struct screen_write_ctx *ctx,
     u_int sx, u_int sy)
@@ -964,7 +954,6 @@ window_tree_draw(void *modedata, void *itemdata, struct screen_write_ctx *ctx,
 	struct session			*sp;
 	struct winlink			*wl;
 	struct window_pane		*wp;
-	struct timeval			 tv = { .tv_usec = 250000 };
 
 	window_tree_pull_item(item, &sp, &wl, &wp);
 	if (wp == NULL)
@@ -987,8 +976,9 @@ window_tree_draw(void *modedata, void *itemdata, struct screen_write_ctx *ctx,
 	case WINDOW_TREE_PANE:
 		if (item->pane == data->preview_pane) {
 			window_tree_draw_window(data, sp, wl, wp, ctx, sx, sy);
-			evtimer_add(&data->preview_timer, &tv);
-		} else if (!data->hide_preview_this_pane || wp != data->wp)
+			break;
+		}
+		if (!data->hide_preview_this_pane || wp != data->wp)
 			screen_write_preview(ctx, &wp->base, sx, sy);
 		break;
 	}
@@ -1204,6 +1194,16 @@ window_tree_help(u_int *width, const char **item)
 	return (window_tree_help_lines);
 }
 
+/* Redraw once after a created pane has had time to start. */
+static void
+window_tree_refresh_timer(__unused int fd, __unused short events, void *arg)
+{
+	struct window_tree_modedata	*data = arg;
+
+	mode_tree_draw(data->data);
+	data->wp->flags |= PANE_REDRAW;
+}
+
 static struct screen *
 window_tree_init(struct window_mode_entry *wme,
     __unused struct cmdq_item *item, struct cmd_find_state *fs,
@@ -1217,7 +1217,7 @@ window_tree_init(struct window_mode_entry *wme,
 	data->wp = wp;
 	data->references = 1;
 	data->preview_pane = -1;
-	evtimer_set(&data->preview_timer, window_tree_preview_timer, data);
+	evtimer_set(&data->refresh_timer, window_tree_refresh_timer, data);
 
 	if (args_has(args, 's'))
 		data->type = WINDOW_TREE_SESSION;
@@ -1292,7 +1292,7 @@ window_tree_free(struct window_mode_entry *wme)
 		return;
 
 	data->dead = 1;
-	evtimer_del(&data->preview_timer);
+	evtimer_del(&data->refresh_timer);
 	mode_tree_free(data->data);
 	window_tree_destroy(data);
 }
@@ -1574,6 +1574,7 @@ window_tree_request_done(struct cmdq_item *item, void *arg)
 	struct window_tree_request	*request = arg;
 	struct window_tree_modedata	*data = request->data;
 	struct client			*c = cmdq_get_client(item);
+	struct timeval			 tv = { .tv_usec = 250000 };
 
 	events_remove_sink(request->created);
 	events_remove_sink(request->error);
@@ -1596,6 +1597,8 @@ window_tree_request_done(struct cmdq_item *item, void *arg)
 			window_tree_select(request);
 		mode_tree_draw(data->data);
 		data->wp->flags |= PANE_REDRAW;
+		if (!request->failed && request->action == WINDOW_TREE_CREATE)
+			evtimer_add(&data->refresh_timer, &tv);
 	}
 	window_tree_destroy(data);
 	free(request);
