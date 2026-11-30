@@ -1,4 +1,4 @@
-/* $OpenBSD: cmd-send-keys.c,v 1.83 2026/10/15 07:25:07 nicm Exp $ */
+/* $OpenBSD: cmd-send-keys.c,v 1.84 2026/11/30 07:55:17 nicm Exp $ */
 
 /*
  * Copyright (c) 2008 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -177,9 +177,20 @@ cmd_send_keys_exec(struct cmd *self, struct cmdq_item *item)
 	u_int				 i, np = 1;
 	u_int				 count = args_count(args);
 	char				*cause = NULL;
+	int				 Xflag = args_has(args, 'X');
 
-	if ((c != NULL && (c->flags & CLIENT_READONLY) && c != tc) ||
-	    (tc != NULL && (tc->flags & CLIENT_READONLY) && !args_has(args, 'X'))) {
+	if (c != NULL &&
+	    (c->flags & CLIENT_READONLY) &&
+	    cmdq_running(NULL) != item &&
+	    (c != tc || !Xflag)) {
+		cmdq_error(item, "client is read-only");
+		return (CMD_RETURN_ERROR);
+	}
+	if (!Xflag &&
+	    !args_has(args, 'M') &&
+	    args_has(args, 'K') &&
+	    tc != NULL &&
+	    (tc->flags & CLIENT_READONLY)) {
 		cmdq_error(item, "client is read-only");
 		return (CMD_RETURN_ERROR);
 	}
@@ -192,7 +203,7 @@ cmd_send_keys_exec(struct cmd *self, struct cmdq_item *item)
 			free(cause);
 			return (CMD_RETURN_ERROR);
 		}
-		if (wme != NULL && (args_has(args, 'X') || count == 0)) {
+		if (wme != NULL && (Xflag || count == 0)) {
 			if (wme->mode->command == NULL) {
 				cmdq_error(item, "not in a mode");
 				return (CMD_RETURN_ERROR);
@@ -201,7 +212,7 @@ cmd_send_keys_exec(struct cmd *self, struct cmdq_item *item)
 		}
 	}
 
-	if (args_has(args, 'X')) {
+	if (Xflag) {
 		if (wme == NULL || wme->mode->command == NULL) {
 			cmdq_error(item, "not in a mode");
 			return (CMD_RETURN_ERROR);
