@@ -3122,6 +3122,13 @@ The following keys may be used in tree mode:
 .It Li "M\-\-" Ta "Collapse all items"
 .It Li "x" Ta "Kill selected item"
 .It Li "X" Ta "Kill tagged items"
+.It Li "s" Ta "Create a session"
+.It Li "w" Ta "Create a window in the selected session"
+.It Li "%" Ta "Split the selected pane left/right"
+.It Li "\[dq]" Ta "Split the selected pane top/bottom"
+.It Li "*" Ta "Create a floating pane in the current window"
+.It Li "p" Ta "Move tagged windows or panes here"
+.It Li "R" Ta "Rename the selected session, window or pane title"
 .It Li "<" Ta "Scroll list of previews left"
 .It Li ">" Ta "Scroll list of previews right"
 .It Li "C\-s" Ta "Search by name"
@@ -3143,6 +3150,39 @@ The following keys may be used in tree mode:
 .It Li "F1 or C\-h" Ta "Display help"
 .It Li "q" Ta "Exit mode"
 .El
+.Pp
+The
+.Ql s
+key prompts for a new session name.
+The
+.Ql w
+key creates a window in the highlighted item's session.
+The split keys use the highlighted pane, or the active pane when a session or
+window is highlighted.
+The
+.Ql *
+key creates a floating pane in the window containing tree mode.
+Creating a pane in the window containing tree mode keeps a tiled chooser
+temporarily zoomed so the tree remains visible.
+After creation, tree mode remains open and expands the relevant branch to select
+the new item.
+Creating a pane shows the panes in its window together in the preview.
+.Pp
+The
+.Ql R
+key prompts with the current name of the highlighted session or window, or the
+current pane title.
+Renaming affects only the highlighted item and leaves tags unchanged.
+.Pp
+The
+.Ql p
+key moves tagged windows to the highlighted session, or tagged panes to the
+highlighted window or pane.
+When a window is highlighted, panes move beside its active pane.
+All tagged items must be windows or all must be panes.
+An invalid group or destination leaves the tags unchanged.
+After a successful move, the moved items are untagged and the destination
+remains highlighted.
 .Pp
 After a session, window or pane is chosen, the first instance of
 .Ql %%

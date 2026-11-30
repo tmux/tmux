@@ -118,12 +118,15 @@ struct window_tree_modedata {
 	int				  squash_groups;
 	int				  hide_preview_this_pane;
 	int				  preview_is_info;
+	int				  preview_pane; /* new pane ID or -1 */
+	struct event			  preview_timer;
 	int				  prompt_flags;
 
 	struct window_tree_itemdata	**item_list;
 	u_int				  item_size;
 
 	const char			 *entered;
+	struct window_tree_move		 *move;
 
 	struct cmd_find_state		  fs;
 	enum window_tree_type		  type;
@@ -135,6 +138,44 @@ struct window_tree_modedata {
 	u_int				  start;
 	u_int				  end;
 	u_int				  each;
+};
+
+enum window_tree_action {
+	WINDOW_TREE_CREATE,
+	WINDOW_TREE_MOVE,
+	WINDOW_TREE_RENAME
+};
+
+/* A command owns this request until its completion callback runs. */
+struct window_tree_request {
+	struct window_tree_modedata	*data;
+	struct cmdq_item			*command;
+	struct events_sink		*created;
+	struct events_sink		*error;
+	enum window_tree_type		 type;		/* result row type */
+	int				 session;	/* session ID or -1 */
+	int				 window;	/* window ID */
+	int				 pane;		/* pane ID */
+	uint64_t			 source;	/* source tree tag */
+	enum window_tree_action		 action;	/* tree operation */
+	int				 failed;	/* command failed */
+};
+
+/* Keep the rename target stable while the prompt is open. */
+struct window_tree_rename {
+	struct window_tree_modedata	*data;
+	enum window_tree_type		 type;
+	int				 session;	/* session ID */
+	int				 window;	/* window ID */
+	int				 pane;		/* pane ID */
+};
+
+/* Temporary state shared by the validation and queuing passes. */
+struct window_tree_move {
+	struct cmd_find_state		 fs;		/* destination */
+	enum window_tree_type		 type;		/* destination type */
+	enum window_tree_type		 sources;	/* common source type */
+	const char			*error;
 };
 
 static enum sort_order window_tree_order_seq[] = {
@@ -677,7 +718,8 @@ window_tree_draw_session(struct window_tree_modedata *data, struct session *s,
 
 static void
 window_tree_draw_window(struct window_tree_modedata *data, struct session *s,
-    struct winlink *wl, struct screen_write_ctx *ctx, u_int sx, u_int sy)
+    struct winlink *wl, struct window_pane *selected,
+    struct screen_write_ctx *ctx, u_int sx, u_int sy)
 {
 	struct window		*w = wl->window;
 	struct window_pane	*wp;
@@ -708,7 +750,7 @@ window_tree_draw_window(struct window_tree_modedata *data, struct session *s,
 	TAILQ_FOREACH(wp, &w->panes, entry) {
 		if (data->hide_preview_this_pane && wp == data->wp)
 			continue;
-		if (wp == w->active)
+		if (wp == selected)
 			break;
 		current++;
 	}
@@ -899,6 +941,16 @@ window_tree_draw_info(struct window_tree_modedata *data, void *itemdata,
 	format_free(ft);
 }
 
+/* Refresh the new pane's preview while its program starts and draws. */
+static void
+window_tree_preview_timer(__unused int fd, __unused short events, void *arg)
+{
+	struct window_tree_modedata	*data = arg;
+
+	mode_tree_draw(data->data);
+	data->wp->flags |= PANE_REDRAW;
+}
+
 static void
 window_tree_draw(void *modedata, void *itemdata, struct screen_write_ctx *ctx,
     u_int sx, u_int sy)
@@ -908,6 +960,7 @@ window_tree_draw(void *modedata, void *itemdata, struct screen_write_ctx *ctx,
 	struct session			*sp;
 	struct winlink			*wl;
 	struct window_pane		*wp;
+	struct timeval			 tv = { .tv_usec = 250000 };
 
 	window_tree_pull_item(item, &sp, &wl, &wp);
 	if (wp == NULL)
@@ -925,10 +978,13 @@ window_tree_draw(void *modedata, void *itemdata, struct screen_write_ctx *ctx,
 		window_tree_draw_session(modedata, sp, ctx, sx, sy);
 		break;
 	case WINDOW_TREE_WINDOW:
-		window_tree_draw_window(modedata, sp, wl, ctx, sx, sy);
+		window_tree_draw_window(data, sp, wl, wp, ctx, sx, sy);
 		break;
 	case WINDOW_TREE_PANE:
-		if (!data->hide_preview_this_pane || wp != data->wp)
+		if (item->pane == data->preview_pane) {
+			window_tree_draw_window(data, sp, wl, wp, ctx, sx, sy);
+			evtimer_add(&data->preview_timer, &tv);
+		} else if (!data->hide_preview_this_pane || wp != data->wp)
 			screen_write_preview(ctx, &wp->base, sx, sy);
 		break;
 	}
@@ -1087,6 +1143,27 @@ window_tree_sort(struct sort_criteria *sort_crit)
 
 static const char* window_tree_help_lines[] = {
 	"#[fg=themelightgrey]"
+	"          s #[#{E:tree-mode-border-style},acs]x#[default] "
+	"Create a session",
+	"#[fg=themelightgrey]"
+	"          w #[#{E:tree-mode-border-style},acs]x#[default] "
+	"Create a window in selected session",
+	"#[fg=themelightgrey]"
+	"          % #[#{E:tree-mode-border-style},acs]x#[default] "
+	"Split selected pane left/right",
+	"#[fg=themelightgrey]"
+	"          \" #[#{E:tree-mode-border-style},acs]x#[default] "
+	"Split selected pane top/bottom",
+	"#[fg=themelightgrey]"
+	"          * #[#{E:tree-mode-border-style},acs]x#[default] "
+	"Create a floating pane in current window",
+	"#[fg=themelightgrey]"
+	"          p #[#{E:tree-mode-border-style},acs]x#[default] "
+	"Move tagged windows or panes here",
+	"#[fg=themelightgrey]"
+	"          R #[#{E:tree-mode-border-style},acs]x#[default] "
+	"Rename selected item or pane title",
+	"#[fg=themelightgrey]"
 	"      Enter #[#{E:tree-mode-border-style},acs]x#[default] Choose selected item",
 	"#[fg=themelightgrey]"
 	"       S-Up #[#{E:tree-mode-border-style},acs]x#[default] Swap current and previous window",
@@ -1135,6 +1212,8 @@ window_tree_init(struct window_mode_entry *wme,
 	wme->data = data = xcalloc(1, sizeof *data);
 	data->wp = wp;
 	data->references = 1;
+	data->preview_pane = -1;
+	evtimer_set(&data->preview_timer, window_tree_preview_timer, data);
 
 	if (args_has(args, 's'))
 		data->type = WINDOW_TREE_SESSION;
@@ -1209,6 +1288,7 @@ window_tree_free(struct window_mode_entry *wme)
 		return;
 
 	data->dead = 1;
+	evtimer_del(&data->preview_timer);
 	mode_tree_free(data->data);
 	window_tree_destroy(data);
 }
@@ -1324,6 +1404,461 @@ window_tree_command_free(void *modedata)
 	struct window_tree_modedata	*data = modedata;
 
 	window_tree_destroy(data);
+}
+
+/* Select a command's result, falling back to a visible parent. */
+static void
+window_tree_select(struct window_tree_request *request)
+{
+	struct window_tree_modedata	*data = request->data;
+	struct session			*s;
+	struct window			*w;
+	struct window_pane		*wp;
+	struct cmd_find_state		 fs;
+
+	s = session_find_by_id(request->session);
+	if (s == NULL)
+		return;
+	mode_tree_set_current(data->data, (uint64_t)s);
+	mode_tree_expand(data->data, (uint64_t)s);
+	if (request->type == WINDOW_TREE_SESSION)
+		return;
+
+	w = window_find_by_id(request->window);
+	if (w == NULL || cmd_find_from_session_window(&fs, s, w, 0) != 0)
+		return;
+	mode_tree_set_current(data->data, (uint64_t)fs.wl);
+	mode_tree_expand(data->data, (uint64_t)fs.wl);
+	if (request->type == WINDOW_TREE_PANE) {
+		wp = window_pane_find_by_id(request->pane);
+		if (wp != NULL && window_has_pane(w, wp))
+			mode_tree_set_current(data->data, (uint64_t)wp);
+	}
+}
+
+/* Record the item created by this command, before user hooks run. */
+static void
+window_tree_created(__unused const char *name, struct event_payload *ep,
+    void *arg)
+{
+	struct window_tree_request	*request = arg;
+	struct cmd_find_state		 fs = { 0 };
+
+	if (event_payload_get_pointer(ep, "_cmdq_item") != request->command)
+		return;
+	if (!event_payload_get_target(ep, &fs))
+		return;
+	request->session = fs.s->id;
+	if (request->type != WINDOW_TREE_SESSION)
+		request->window = fs.w->id;
+	if (request->type == WINDOW_TREE_PANE)
+		request->pane = fs.wp->id;
+	events_remove_sink(request->created);
+	request->created = NULL;
+	events_remove_sink(request->error);
+	request->error = NULL;
+}
+
+/* Preserve tags when the command fails. */
+static void
+window_tree_error(__unused const char *name, struct event_payload *ep,
+    void *arg)
+{
+	struct window_tree_request	*request = arg;
+
+	if (event_payload_get_pointer(ep, "_cmdq_item") == request->command)
+		request->failed = 1;
+}
+
+/* Keep a newly created floating pane behind the chooser. */
+static void
+window_tree_keep_visible(struct window_tree_request *request)
+{
+	struct window_tree_modedata	*data = request->data;
+	struct window			*w;
+	struct window_pane		*wp;
+
+	if (request->failed ||
+	    request->action != WINDOW_TREE_CREATE ||
+	    request->type != WINDOW_TREE_PANE)
+		return;
+	wp = window_pane_find_by_id(request->pane);
+	w = data->wp->window;
+	if (wp == NULL || wp->window != w || !window_pane_is_floating(wp))
+		return;
+	if (!window_pane_is_floating(data->wp))
+		return;
+
+	TAILQ_REMOVE(&w->z_index, wp, zentry);
+	TAILQ_INSERT_AFTER(&w->z_index, data->wp, wp, zentry);
+	redraw_invalidate_scene(w);
+	server_redraw_window(w);
+}
+
+/* Refresh the tree after the command and its hooks have finished. */
+static enum cmd_retval
+window_tree_request_done(struct cmdq_item *item, void *arg)
+{
+	struct window_tree_request	*request = arg;
+	struct window_tree_modedata	*data = request->data;
+	struct client			*c = cmdq_get_client(item);
+
+	events_remove_sink(request->created);
+	events_remove_sink(request->error);
+	if (!data->dead) {
+		if (c != NULL && (c->flags & CLIENT_DEAD))
+			request->failed = 1;
+		if (!request->failed && request->action == WINDOW_TREE_MOVE)
+			mode_tree_untag(data->data, request->source);
+
+		if (!request->failed &&
+		    request->action == WINDOW_TREE_CREATE &&
+		    request->type == WINDOW_TREE_PANE) {
+			data->preview_pane = request->pane;
+			data->offset = 0;
+		}
+		window_tree_keep_visible(request);
+		mode_tree_build(data->data);
+		if (!request->failed)
+			window_tree_select(request);
+		mode_tree_draw(data->data);
+		data->wp->flags |= PANE_REDRAW;
+	}
+	window_tree_destroy(data);
+	free(request);
+	return (CMD_RETURN_NORMAL);
+}
+
+/* Queue a tree operation and retain its state until completion. */
+static void
+window_tree_run(struct window_tree_request *request, struct client *c,
+    struct cmd_find_state *fs, const char *command, const char *event)
+{
+	struct cmd_parse_result	*pr;
+	struct cmdq_state	*state;
+
+	pr = cmd_parse_from_string(command, NULL);
+	if (pr->status != CMD_PARSE_SUCCESS)
+		fatalx("bad tree command: %s", command);
+	state = cmdq_new_state(fs, NULL, 0);
+	request->command = cmdq_get_command(pr->cmdlist, state);
+	cmdq_free_state(state);
+	cmd_list_free(pr->cmdlist);
+	if (event != NULL) {
+		request->created = events_add_sink(event, window_tree_created,
+		    request);
+	}
+	request->error = events_add_sink("command-error", window_tree_error,
+	    request);
+	request->data->references++;
+	cmdq_append(c, request->command);
+	cmdq_append(c, cmdq_get_callback(window_tree_request_done, request));
+}
+
+/* Create a named session without leaving the tree. */
+static enum prompt_result
+window_tree_new_session(struct client *c, void *modedata, const char *s,
+    __unused enum prompt_key_result key)
+{
+	struct window_tree_modedata	*data = modedata;
+	struct window_tree_request	*request;
+	char				*name, *command;
+
+	if (s == NULL || *s == '\0' || data->dead)
+		return (PROMPT_CLOSE);
+
+	request = xcalloc(1, sizeof *request);
+	request->data = data;
+	request->type = WINDOW_TREE_SESSION;
+	request->action = WINDOW_TREE_CREATE;
+	request->session = -1;
+	name = args_escape(s);
+	xasprintf(&command, "new-session -d -s %s", name);
+	window_tree_run(request, c, NULL, command, "after-new-session");
+	free(command);
+	free(name);
+	return (PROMPT_CLOSE);
+}
+
+/* Release the prompt's target and reference to the tree. */
+static void
+window_tree_rename_free(void *arg)
+{
+	struct window_tree_rename	*rename = arg;
+
+	window_tree_destroy(rename->data);
+	free(rename);
+}
+
+/* Rename the captured target using the entered name or title. */
+static enum prompt_result
+window_tree_rename_callback(struct client *c, void *arg, const char *s,
+    __unused enum prompt_key_result key)
+{
+	struct window_tree_rename	*rename = arg;
+	struct window_tree_request	*request;
+	char				*name, *command;
+
+	if (s == NULL || rename->data->dead)
+		return (PROMPT_CLOSE);
+	if (*s == '\0' && rename->type != WINDOW_TREE_PANE)
+		return (PROMPT_CLOSE);
+
+	name = args_escape(s);
+	switch (rename->type) {
+	case WINDOW_TREE_SESSION:
+		xasprintf(&command, "rename-session -t $%u -- %s",
+		    rename->session, name);
+		break;
+	case WINDOW_TREE_WINDOW:
+		xasprintf(&command, "rename-window -t @%u -- %s",
+		    rename->window, name);
+		break;
+	case WINDOW_TREE_PANE:
+		xasprintf(&command, "select-pane -t %%%u -T %s",
+		    rename->pane, name);
+		break;
+	default:
+		fatalx("bad tree rename type");
+	}
+	free(name);
+
+	request = xcalloc(1, sizeof *request);
+	request->data = rename->data;
+	request->action = WINDOW_TREE_RENAME;
+	request->type = rename->type;
+	request->session = rename->session;
+	if (rename->type != WINDOW_TREE_SESSION)
+		request->window = rename->window;
+	if (rename->type == WINDOW_TREE_PANE)
+		request->pane = rename->pane;
+	window_tree_run(request, c, NULL, command, NULL);
+	free(command);
+	return (PROMPT_CLOSE);
+}
+
+/* Prompt to rename the highlighted session, window or pane title. */
+static void
+window_tree_rename(struct window_tree_modedata *data, struct client *c,
+    struct window_tree_itemdata *item)
+{
+	struct window_tree_rename	*rename;
+	struct session			*s;
+	struct winlink			*wl;
+	struct window_pane		*wp;
+	const char			*prompt, *input;
+
+	window_tree_pull_item(item, &s, &wl, &wp);
+	if (wp == NULL)
+		return;
+	switch (item->type) {
+	case WINDOW_TREE_SESSION:
+		prompt = "(session name) ";
+		input = s->name;
+		break;
+	case WINDOW_TREE_WINDOW:
+		prompt = "(window name) ";
+		input = wl->window->name;
+		break;
+	case WINDOW_TREE_PANE:
+		prompt = "(pane title) ";
+		input = wp->base.title;
+		break;
+	default:
+		return;
+	}
+
+	rename = xcalloc(1, sizeof *rename);
+	rename->data = data;
+	rename->type = item->type;
+	rename->session = s->id;
+	if (item->type != WINDOW_TREE_SESSION)
+		rename->window = wl->window->id;
+	if (item->type == WINDOW_TREE_PANE)
+		rename->pane = wp->id;
+	data->references++;
+	mode_tree_set_prompt(data->data, c, prompt, input,
+	    PROMPT_TYPE_COMMAND, PROMPT_NOFORMAT,
+	    window_tree_rename_callback, window_tree_rename_free, rename);
+}
+
+/* Create a window or pane relative to the highlighted item. */
+static void
+window_tree_create(struct window_tree_modedata *data, struct client *c,
+    struct window_tree_itemdata *item, key_code key)
+{
+	struct window_tree_request	*request;
+	struct session			*s;
+	struct winlink			*wl;
+	struct window_pane		*wp;
+	struct cmd_find_state		 fs;
+	char				*command;
+	const char			*event = "after-split-window";
+	const char			*zoom = "";
+
+	if (key == '*') {
+		if (cmd_find_from_pane(&fs, data->wp, 0) != 0)
+			return;
+		s = fs.s;
+		wl = fs.wl;
+		wp = wl->window->active;
+	} else {
+		window_tree_pull_item(item, &s, &wl, &wp);
+		if (wp == NULL)
+			return;
+		cmd_find_from_winlink_pane(&fs, wl, wp, 0);
+	}
+
+	/* Keep edits to this window behind the chooser. */
+	if (key != 'w' &&
+	    wp->window == data->wp->window &&
+	    !window_pane_is_floating(data->wp)) {
+		mode_tree_zoom_pane(data->data);
+		zoom = "Z";
+	}
+
+	request = xcalloc(1, sizeof *request);
+	request->data = data;
+	request->type = WINDOW_TREE_PANE;
+	request->action = WINDOW_TREE_CREATE;
+	request->session = -1;
+	switch (key) {
+	case 'w':
+		request->type = WINDOW_TREE_WINDOW;
+		event = "after-new-window";
+		xasprintf(&command, "new-window -d -t $%u:", s->id);
+		break;
+	case '%':
+		xasprintf(&command, "split-window -dh%s -t %%%u", zoom, wp->id);
+		break;
+	case '"':
+		xasprintf(&command, "split-window -dv%s -t %%%u", zoom, wp->id);
+		break;
+	case '*':
+		xasprintf(&command, "new-pane -d%s -t %%%u", zoom, wp->id);
+		break;
+	default:
+		fatalx("bad tree create key");
+	}
+	window_tree_run(request, c, &fs, command, event);
+	free(command);
+}
+
+/* Validate one tagged source against the common destination. */
+static void
+window_tree_move_check(void *modedata, void *itemdata,
+    __unused struct client *c, __unused key_code key)
+{
+	struct window_tree_modedata	*data = modedata;
+	struct window_tree_itemdata	*item = itemdata;
+	struct window_tree_move		*move = data->move;
+	struct session_group		*sg;
+	struct session			*s;
+	struct winlink			*wl;
+	struct window_pane		*wp;
+
+	if (move->error != NULL)
+		return;
+	window_tree_pull_item(item, &s, &wl, &wp);
+	if (wp == NULL) {
+		move->error = "Tagged item no longer exists";
+		return;
+	}
+	if (item->type != WINDOW_TREE_WINDOW &&
+	    item->type != WINDOW_TREE_PANE) {
+		move->error = "Tag only windows or only panes";
+		return;
+	}
+	if (move->sources != WINDOW_TREE_NONE && move->sources != item->type) {
+		move->error = "Tag only windows or only panes";
+		return;
+	}
+	move->sources = item->type;
+	if (item->type == WINDOW_TREE_WINDOW) {
+		if (move->type != WINDOW_TREE_SESSION) {
+			move->error = "Move windows to a session";
+			return;
+		}
+		sg = session_group_contains(s);
+		if (s == move->fs.s ||
+		    (sg != NULL && sg == session_group_contains(move->fs.s))) {
+			move->error = "Windows already in destination";
+		}
+	} else if (move->type != WINDOW_TREE_WINDOW &&
+	    move->type != WINDOW_TREE_PANE) {
+		move->error = "Move panes to a window or pane";
+	} else if (wp == move->fs.wp)
+		move->error = "Destination pane is tagged";
+}
+
+/* Queue one move using IDs so source renumbering cannot change its target. */
+static void
+window_tree_move_each(void *modedata, void *itemdata, struct client *c,
+    __unused key_code key)
+{
+	struct window_tree_modedata	*data = modedata;
+	struct window_tree_itemdata	*item = itemdata;
+	struct window_tree_move		*move = data->move;
+	struct window_tree_request	*request;
+	struct session			*s;
+	struct winlink			*wl;
+	struct window_pane		*wp;
+	char				*command;
+
+	window_tree_pull_item(item, &s, &wl, &wp);
+	request = xcalloc(1, sizeof *request);
+	request->data = data;
+	request->type = move->type;
+	request->session = move->fs.s->id;
+	if (move->type != WINDOW_TREE_SESSION)
+		request->window = move->fs.w->id;
+	if (move->type == WINDOW_TREE_PANE)
+		request->pane = move->fs.wp->id;
+	request->action = WINDOW_TREE_MOVE;
+	if (item->type == WINDOW_TREE_WINDOW) {
+		request->source = (uint64_t)wl;
+		xasprintf(&command, "move-window -d -s $%u:@%u -t $%u:",
+		    s->id, wl->window->id, move->fs.s->id);
+	} else {
+		request->source = (uint64_t)wp;
+		xasprintf(&command, "move-pane -d -s %%%u -t $%u:@%u.%%%u",
+		    wp->id, move->fs.s->id, move->fs.w->id, move->fs.wp->id);
+	}
+	window_tree_run(request, c, &move->fs, command, NULL);
+	free(command);
+}
+
+/* Move a homogeneous tagged group to the highlighted destination. */
+static void
+window_tree_move_tagged(struct window_tree_modedata *data, struct client *c,
+    struct window_tree_itemdata *item)
+{
+	struct window_tree_move	move = { 0 };
+	struct session		*s;
+	struct winlink		*wl;
+	struct window_pane	*wp;
+
+	if (mode_tree_count_tagged(data->data) == 0)
+		move.error = "No tagged windows or panes";
+	else {
+		window_tree_pull_item(item, &s, &wl, &wp);
+		if (wp == NULL)
+			move.error = "Destination no longer exists";
+		else {
+			cmd_find_from_winlink_pane(&move.fs, wl, wp, 0);
+			move.type = item->type;
+			data->move = &move;
+			mode_tree_each_tagged(data->data,
+			    window_tree_move_check, c, KEYC_NONE, 0);
+			if (move.error == NULL) {
+				mode_tree_each_tagged(data->data,
+				    window_tree_move_each, c, KEYC_NONE, 0);
+			}
+			data->move = NULL;
+		}
+	}
+	if (move.error != NULL && c != NULL)
+		status_message_set(c, -1, 1, 0, 0, "%s", move.error);
 }
 
 static void
@@ -1481,6 +2016,7 @@ again:
 	if (item != (new_item = mode_tree_get_current(data->data))) {
 		item = new_item;
 		data->offset = 0;
+		data->preview_pane = -1;
 	}
 	if (KEYC_IS_MOUSE(key) && m != NULL) {
 		key = window_tree_mouse(data, key, x, item);
@@ -1488,6 +2024,24 @@ again:
 	}
 
 	switch (key) {
+	case 's':
+		data->references++;
+		mode_tree_set_prompt(data->data, c, "(session name) ", "",
+		    PROMPT_TYPE_COMMAND, PROMPT_NOFORMAT,
+		    window_tree_new_session, window_tree_command_free, data);
+		break;
+	case 'w':
+	case '%':
+	case '"':
+	case '*':
+		window_tree_create(data, c, item, key);
+		break;
+	case 'R':
+		window_tree_rename(data, c, item);
+		break;
+	case 'p':
+		window_tree_move_tagged(data, c, item);
+		break;
 	case '<':
 		data->offset--;
 		break;

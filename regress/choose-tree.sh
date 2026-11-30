@@ -288,11 +288,11 @@ exit_mode q
 # --- help and information preview --------------------------------------------
 # The complete tree help is taller than the 24-line test terminal, where the
 # help renderer deliberately leaves the tree unchanged.
-$TMUX2 resize-window -t out:0 -x 80 -y 50 || exit 1
+$TMUX2 resize-window -t out:0 -x 80 -y 60 || exit 1
 i=0
 while [ "$i" -lt 50 ]; do
-	# The inner session has a one-line status, leaving a 49-line window.
-	[ "$($TMUX display-message -p -t aaa:0 '#{window_height}')" -ge 49 ] &&
+	# The inner session has a one-line status, leaving a 59-line window.
+	[ "$($TMUX display-message -p -t aaa:0 '#{window_height}')" -ge 59 ] &&
 		break
 	sleep 0.2
 	i=$((i + 1))

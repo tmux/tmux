@@ -524,6 +524,17 @@ mode_tree_set_current(struct mode_tree_data *mtd, uint64_t tag)
 	return (0);
 }
 
+/* Clear the tag on an item, including one in a collapsed branch. */
+void
+mode_tree_untag(struct mode_tree_data *mtd, uint64_t tag)
+{
+	struct mode_tree_item	*mti;
+
+	mti = mode_tree_find_item(&mtd->children, tag);
+	if (mti != NULL)
+		mti->tagged = 0;
+}
+
 u_int
 mode_tree_count_tagged(struct mode_tree_data *mtd)
 {
@@ -574,6 +585,7 @@ mode_tree_start(struct window_pane *wp, struct args *args,
 
 	mtd = xcalloc(1, sizeof *mtd);
 	mtd->references = 1;
+	mtd->zoomed = -1;
 
 	mtd->wp = wp;
 	mtd->modedata = modedata;
@@ -615,17 +627,23 @@ mode_tree_start(struct window_pane *wp, struct args *args,
 	return (mtd);
 }
 
+/* Zoom the mode pane and restore the previous state when the mode ends. */
 void
-mode_tree_zoom(struct mode_tree_data *mtd, struct args *args)
+mode_tree_zoom_pane(struct mode_tree_data *mtd)
 {
 	struct window_pane	*wp = mtd->wp;
 
-	if (args_has(args, 'Z')) {
+	if (mtd->zoomed == -1)
 		mtd->zoomed = (wp->window->flags & WINDOW_ZOOMED);
-		if (!mtd->zoomed && window_zoom(wp) == 0)
-			server_redraw_window(wp->window);
-	} else
-		mtd->zoomed = -1;
+	if (window_zoom(wp) == 0)
+		server_redraw_window(wp->window);
+}
+
+void
+mode_tree_zoom(struct mode_tree_data *mtd, struct args *args)
+{
+	if (args_has(args, 'Z'))
+		mode_tree_zoom_pane(mtd);
 }
 
 static void
