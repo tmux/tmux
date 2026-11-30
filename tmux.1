@@ -4937,9 +4937,10 @@ Available server options are:
 Set the width of characters with the East Asian Width property Ambiguous, as
 listed in Unicode Standard Annex #11, to 1 (the default) or 2 columns.
 This only changes characters that are otherwise one column wide.
-It should match the setting of the terminals
+The terminals
 .Nm
-is used in.
+is used in must be set to use the same width for these characters, otherwise
+the display will be corrupted.
 Widths set with
 .Ic codepoint\-widths
 take precedence.
