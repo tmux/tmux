@@ -34,8 +34,8 @@ const struct cmd_entry cmd_rename_window_entry = {
 	.description = "Rename a window.",
 	.alias = "renamew",
 
-	.args = { "t:", 1, 1, NULL },
-	.usage = CMD_TARGET_WINDOW_USAGE " new-name",
+	.args = { "lt:", 1, 1, NULL },
+	.usage = "[-l] " CMD_TARGET_WINDOW_USAGE " new-name",
 
 	.target = { 't', CMD_FIND_WINDOW, 0 },
 
@@ -51,7 +51,10 @@ cmd_rename_window_exec(struct cmd *self, struct cmdq_item *item)
 	struct winlink		*wl = target->wl;
 	char			*name;
 
-	name = format_single_from_target(item, args_string(args, 0));
+	if (args_has(args, 'l'))
+		name = xstrdup(args_string(args, 0));
+	else
+		name = format_single_from_target(item, args_string(args, 0));
 	if (!check_name(name)) {
 		cmdq_error(item, "invalid window name: %s", name);
 		free(name);

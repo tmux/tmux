@@ -1397,12 +1397,12 @@ window_tree_rename(struct window_tree_modedata *data, struct client *c,
 	case WINDOW_TREE_SESSION:
 		prompt = "(session name) ";
 		input = s->name;
-		xasprintf(&command, "rename-session -t $%u --", s->id);
+		xasprintf(&command, "rename-session -lt $%u --", s->id);
 		break;
 	case WINDOW_TREE_WINDOW:
 		prompt = "(window name) ";
 		input = wl->window->name;
-		xasprintf(&command, "rename-window -t @%u --", wl->window->id);
+		xasprintf(&command, "rename-window -lt @%u --", wl->window->id);
 		break;
 	case WINDOW_TREE_PANE:
 		prompt = "(pane title) ";

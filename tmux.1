@@ -1596,12 +1596,16 @@ See the
 option.
 .Tg rename
 .It Xo Ic rename\-session
+.Op Fl l
 .Op Fl t Ar target\-session
 .Ar new\-name
 .Xc
 .D1 Pq alias: Ic rename
 Rename the session to
 .Ar new\-name .
+The name is expanded as a format unless
+.Fl l
+is given.
 .It Xo Ic server\-access
 .Op Fl adglrw
 .Op Ar user | group
@@ -3983,6 +3987,7 @@ With
 move to the previous window with an alert.
 .Tg renamew
 .It Xo Ic rename\-window
+.Op Fl l
 .Op Fl t Ar target\-window
 .Ar new\-name
 .Xc
@@ -3991,6 +3996,9 @@ Rename the current window, or the window at
 .Ar target\-window
 if specified, to
 .Ar new\-name .
+The name is expanded as a format unless
+.Fl l
+is given.
 .Tg resizep
 .It Xo Ic resize\-pane
 .Op Fl MTZ

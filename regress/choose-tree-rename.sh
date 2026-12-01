@@ -76,12 +76,15 @@ wait_for_text 'ROW ' capture || fail "tree did not open"
 select_row "S$sid"
 check_selected '(session name) target'
 keys R C-u
-session_name="zeta 'session'; %1"
+session_name="zeta 'session'; %1 #{session_name} #S ##"
 keys -l "$session_name"
 keys Enter
 wait_for_output "$session_name" $TMUX display -p -t "$sid:" \
     '#{session_name}' || fail "session rename failed"
 check_selected "(session name) $session_name"
+keys R Enter
+wait_for_output "$session_name" $TMUX display -p -t "$sid:" \
+    '#{session_name}' || fail "accepting the session name expanded formats"
 wait_for_output host $TMUX display -p -t "$host" '#{session_name}' ||
     fail "renamed the attached session instead"
 
@@ -103,12 +106,15 @@ keys R
 wait_for_text '(window name) target-window' capture ||
     fail "window name was not prefilled"
 keys C-u
-window_name="-window 'name'; %%"
+window_name="-window 'name'; %% #{window_name} #W ##"
 keys -l -- "$window_name"
 keys Enter
 wait_for_output "$window_name" $TMUX display -p -t "$wid" \
     '#{window_name}' || fail "window rename failed"
 check_selected "(window name) $window_name"
+keys R Enter
+wait_for_output "$window_name" $TMUX display -p -t "$wid" \
+    '#{window_name}' || fail "accepting the window name expanded formats"
 wait_for_output off $TMUX show -wqv -t "$wid" automatic-rename ||
     fail "window rename did not disable automatic renaming"
 keys :
