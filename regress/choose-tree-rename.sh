@@ -151,7 +151,31 @@ keys Enter
 wait_for_output window-from-alias $TMUX display -p -t "$wid" \
     '#{window_name}' || fail "choose-window rename failed"
 
+# Moving the window and reusing its index must not change the prompt's target.
+keys R C-u
+$TMUX move-window -d -s "$wid" -t "$sid:7" || exit 1
+other=$($TMUX new-window -d -P -F '#{window_id}' -t "$sid:0" \
+    -n replacement cat) || exit 1
+keys -l window-after-move
+keys Enter
+wait_for_output window-after-move $TMUX display -p -t "$wid" \
+    '#{window_name}' || fail "rename lost the moved window"
+wait_for_output replacement $TMUX display -p -t "$other" \
+    '#{window_name}' || fail "rename affected the replacement window"
+
+# Removing the target while the prompt is open leaves other windows unchanged.
+select_row "W$wid"
+keys R C-u
+$TMUX kill-window -t "$wid" || exit 1
+keys -l missing-window
+keys Enter
+wait_for_text "Can't find window" capture || fail "missing target error"
+$TMUX2 send-keys -t out:0 C-l || exit 1
+wait_for_output replacement $TMUX display -p -t "$other" \
+    '#{window_name}' || fail "failed rename affected another window"
+
 # Closing the mode while a rename prompt is open releases its target safely.
+select_row "W$other"
 keys R
 $TMUX kill-pane -t "$host" || exit 1
 wait_for_clients 0 $TMUX || fail "chooser client did not detach"
