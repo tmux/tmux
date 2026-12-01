@@ -1,4 +1,4 @@
-/* $OpenBSD: server-client.c,v 1.543 2026/11/28 17:20:17 nicm Exp $ */
+/* $OpenBSD: server-client.c,v 1.545 2026/12/01 06:34:26 nicm Exp $ */
 
 /*
  * Copyright (c) 2009 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -927,6 +927,21 @@ not_on_status:
 	return (0);
 }
 
+/* Is this a mouse move event? */
+static int
+server_client_is_mouse_move(struct mouse_event *m)
+{
+	if (m->sgr_type != ' ') {
+		if (!MOUSE_DRAG(m->sgr_b) || !MOUSE_RELEASE(m->sgr_b))
+			return (0);
+		return (1);
+	}
+
+	if (!MOUSE_DRAG(m->b) || !MOUSE_RELEASE(m->b) || !MOUSE_RELEASE(m->lb))
+		return (0);
+	return (1);
+}
+
 /* Check for mouse keys. */
 static key_code
 server_client_check_mouse(struct client *c, struct key_event *event)
@@ -961,13 +976,7 @@ server_client_check_mouse(struct client *c, struct key_event *event)
 		x = m->x, y = m->y, b = m->b;
 		ignore = 1;
 		log_debug("double-click at %u,%u", x, y);
-	} else if ((m->sgr_type != ' ' &&
-	    MOUSE_DRAG(m->sgr_b) &&
-	    MOUSE_RELEASE(m->sgr_b)) ||
-	    (m->sgr_type == ' ' &&
-	    MOUSE_DRAG(m->b) &&
-	    MOUSE_RELEASE(m->b) &&
-	    MOUSE_RELEASE(m->lb))) {
+	} else if (server_client_is_mouse_move(m)) {
 		type = KEYC_TYPE_MOUSEMOVE;
 		x = m->x, y = m->y, b = 0;
 		log_debug("move at %u,%u", x, y);
@@ -1679,20 +1688,13 @@ try_again:
 		goto out;
 	}
 
-	/*
-	 * No match, try the ANY key.
-	 */
+	/* No match, try the ANY key, unless this is a mouse move. */
+	if (KEYC_IS_TYPE(key, KEYC_TYPE_MOUSEMOVE))
+		goto forward_key;
 	if (key0 != KEYC_ANY) {
 		key0 = KEYC_ANY;
 		goto try_again;
 	}
-
-	/*
-	 * Binding movement keys is useless since we only turn them on when the
-	 * application requests, so don't let them exit the prefix table.
-	 */
-	if (KEYC_IS_TYPE(key, KEYC_TYPE_MOUSEMOVE))
-		goto forward_key;
 
 	/*
 	 * No match in this table. If not in the root table or if repeating
@@ -1830,7 +1832,9 @@ server_client_handle_key0(struct client *c, struct key_event *event,
 	 * blocked so they need to be processed immediately rather than queued.
 	 */
 	if (~c->flags & CLIENT_READONLY) {
-		if (c->message_string != NULL) {
+		if (c->message_string != NULL &&
+		    (event->key != KEYC_MOUSE ||
+		    !server_client_is_mouse_move(&event->m))) {
 			if (c->message_ignore_keys)
 				return (0);
 			status_message_clear(c);
