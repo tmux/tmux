@@ -1,4 +1,4 @@
-/* $OpenBSD: server-client.c,v 1.546 2026/12/01 09:36:51 nicm Exp $ */
+/* $OpenBSD: server-client.c,v 1.547 2026/12/01 09:45:30 nicm Exp $ */
 
 /*
  * Copyright (c) 2009 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -658,6 +658,7 @@ server_client_check_mouse_in_pane(struct window_pane *wp, int px, int py,
 {
 	struct window		*w = wp->window;
 	struct window_pane	*fwp;
+	struct style_range	*sr;
 	int			 pane_status, sb_w, sb_pad, separate;
 	int			 pane_status_line, sl_top, sl_bottom;
 	int			 bdr_bottom, bdr_top, bdr_left, bdr_right;
@@ -747,7 +748,7 @@ server_client_check_mouse_in_pane(struct window_pane *wp, int px, int py,
 		    py == wp->yoff - 1 ||
 		    py == wp->yoff + (int)wp->sy)) {
 			/* Floating or separate left, bottom or top border. */
-			return (KEYC_MOUSE_LOCATION_BORDER);
+			goto border;
 		} else {
 			/* Must be inside the pane. */
 			return (KEYC_MOUSE_LOCATION_PANE);
@@ -796,9 +797,16 @@ server_client_check_mouse_in_pane(struct window_pane *wp, int px, int py,
 			}
 		}
 		if (fwp != NULL)
-			return (KEYC_MOUSE_LOCATION_BORDER);
+			goto border;
 	}
 	return (KEYC_MOUSE_LOCATION_NOWHERE);
+
+border:
+	log_debug("mouse on pane %%%u border", wp->id);
+	sr = window_pane_status_get_range(wp, px, py);
+	if (sr != NULL)
+		return (KEYC_MOUSE_LOCATION_CONTROL0 + sr->argument);
+	return (KEYC_MOUSE_LOCATION_BORDER);
 }
 
 /* Check for mouse events on the status lines. */
@@ -981,13 +989,12 @@ server_client_check_mouse(struct client *c, struct key_event *event)
 	struct session			*s = c->session;
 	struct window			*w = s->curw->window;
 	struct window_pane		*wp, *lwp = NULL;
-	u_int				 x, y, px, py, n, sl_mpos = 0;
+	u_int				 x, y, px, py, sl_mpos = 0;
 	u_int				 b, bn;
 	int				 ignore = 0, modal_drag = 0;
 	int				 have_pane_position = 0;
 	key_code			 key;
 	struct timeval			 tv;
-	struct style_range		*sr;
 	enum key_code_type		 type = KEYC_TYPE_NOTYPE;
 	enum key_code_mouse_location	 loc = KEYC_MOUSE_LOCATION_NOWHERE;
 
@@ -1144,13 +1151,6 @@ have_event:
 			if (loc == KEYC_MOUSE_LOCATION_PANE) {
 				log_debug("mouse %u,%u on pane %%%u", x, y,
 				    wp->id);
-			} else if (loc == KEYC_MOUSE_LOCATION_BORDER) {
-				sr = window_pane_status_get_range(wp, px, py);
-				if (sr != NULL) {
-					n = sr->argument;
-					loc = KEYC_MOUSE_LOCATION_CONTROL0 + n;
-				}
-				log_debug("mouse on pane %%%u border", wp->id);
 			} else if (loc == KEYC_MOUSE_LOCATION_SCROLLBAR_UP ||
 			    loc == KEYC_MOUSE_LOCATION_SCROLLBAR_SLIDER ||
 			    loc == KEYC_MOUSE_LOCATION_SCROLLBAR_DOWN) {
