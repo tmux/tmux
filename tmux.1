@@ -1,4 +1,4 @@
-.\" $OpenBSD: tmux.1,v 1.1208 2026/11/27 22:38:14 nicm Exp $
+.\" $OpenBSD: tmux.1,v 1.1209 2026/12/01 05:47:45 nicm Exp $
 .\"
 .\" Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
 .\"
@@ -14,7 +14,7 @@
 .\" IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING
 .\" OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 .\"
-.Dd $Mdocdate: November 27 2026 $
+.Dd $Mdocdate: December 1 2026 $
 .Dt TMUX 1
 .Os
 .Sh NAME
@@ -5139,12 +5139,6 @@ passed through to applications running in
 .Nm .
 Attached clients should be detached and attached again after changing this
 option.
-.It Xo Ic focus\-follows\-mouse
-.Op Cm on | off
-.Xc
-When enabled and
-.Ic mouse
-is on, moving the mouse into a pane selects it.
 .It Xo Ic get\-clipboard
 .Op Cm both | request | buffer | off
 .Xc
@@ -5493,6 +5487,12 @@ indicators are displayed.
 If set to 0, messages and indicators are displayed until a key is pressed.
 .Ar time
 is in milliseconds.
+.It Xo Ic focus\-follows\-mouse
+.Op Cm on | off
+.Xc
+When enabled and
+.Ic mouse
+is on, moving the mouse into a pane selects it.
 .It Ic history\-limit Ar lines
 Set the maximum number of lines held in pane history.
 .It Ic initial\-repeat\-time Ar time
