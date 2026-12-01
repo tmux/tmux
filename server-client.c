@@ -1,4 +1,4 @@
-/* $OpenBSD: server-client.c,v 1.543 2026/11/28 17:20:17 nicm Exp $ */
+/* $OpenBSD: server-client.c,v 1.544 2026/12/01 06:29:29 nicm Exp $ */
 
 /*
  * Copyright (c) 2009 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -1684,20 +1684,13 @@ try_again:
 		goto out;
 	}
 
-	/*
-	 * No match, try the ANY key.
-	 */
+	/* No match, try the ANY key, unless this is a mouse move. */
+	if (KEYC_IS_TYPE(key, KEYC_TYPE_MOUSEMOVE))
+		goto forward_key;
 	if (key0 != KEYC_ANY) {
 		key0 = KEYC_ANY;
 		goto try_again;
 	}
-
-	/*
-	 * Binding movement keys is useless since we only turn them on when the
-	 * application requests, so don't let them exit the prefix table.
-	 */
-	if (KEYC_IS_TYPE(key, KEYC_TYPE_MOUSEMOVE))
-		goto forward_key;
 
 	/*
 	 * No match in this table. If not in the root table or if repeating
