@@ -1,4 +1,4 @@
-/* $OpenBSD: server-client.c,v 1.545 2026/12/01 06:34:26 nicm Exp $ */
+/* $OpenBSD: server-client.c,v 1.546 2026/12/01 09:36:51 nicm Exp $ */
 
 /*
  * Copyright (c) 2009 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -932,6 +932,32 @@ not_on_status:
 	return (0);
 }
 
+/* Convert terminal position to window position. */
+static int
+server_client_mouse_window_pos(struct client *c, struct mouse_event *m, u_int x,
+    u_int y, u_int *px, u_int *py)
+{
+	u_int	sx, sy;
+
+	if (m->sideat == 0 && x >= m->sidewidth)
+		x -= m->sidewidth;
+	else if (m->sideat > 0 && x >= (u_int)m->sideat)
+		x = m->sideat - 1;
+	if (m->statusat == 0 && y >= m->statuslines)
+		y -= m->statuslines;
+	else if (m->statusat > 0 && y >= (u_int)m->statusat)
+		y = m->statusat - 1;
+
+	tty_window_offset(&c->tty, &m->ox, &m->oy, &sx, &sy);
+	log_debug("mouse window @%u at %u,%u (%ux%u)",
+	    c->session->curw->window->id, m->ox, m->oy, sx, sy);
+	if (x > sx || y > sy)
+		return (-1);
+	*px = x + m->ox;
+	*py = y + m->oy;
+	return (0);
+}
+
 /* Is this a mouse move event? */
 static int
 server_client_is_mouse_move(struct mouse_event *m)
@@ -955,7 +981,7 @@ server_client_check_mouse(struct client *c, struct key_event *event)
 	struct session			*s = c->session;
 	struct window			*w = s->curw->window;
 	struct window_pane		*wp, *lwp = NULL;
-	u_int				 x, y, sx, sy, px, py, n, sl_mpos = 0;
+	u_int				 x, y, px, py, n, sl_mpos = 0;
 	u_int				 b, bn;
 	int				 ignore = 0, modal_drag = 0;
 	int				 have_pane_position = 0;
@@ -1062,28 +1088,10 @@ have_event:
 			m->w = lwp->window->id;
 		}
 	} else if (loc == KEYC_MOUSE_LOCATION_NOWHERE) {
-		if (m->sideat == 0 && x >= m->sidewidth)
-			px = x - m->sidewidth;
-		else if (m->sideat > 0 && x >= (u_int)m->sideat)
-			px = m->sideat - 1;
-		else
-			px = x;
-		if (m->statusat == 0 && y >= m->statuslines)
-			py = y - m->statuslines;
-		else if (m->statusat > 0 && y >= (u_int)m->statusat)
-			py = m->statusat - 1;
-		else
-			py = y;
-
-		tty_window_offset(&c->tty, &m->ox, &m->oy, &sx, &sy);
-		log_debug("mouse window @%u at %u,%u (%ux%u)", w->id, m->ox,
-		    m->oy, sx, sy);
-		if (px > sx || py > sy) {
+		if (server_client_mouse_window_pos(c, m, x, y, &px, &py) != 0) {
 			server_client_update_scrollbar_hover(c, type, -1, -1);
 			return (KEYC_UNKNOWN);
 		}
-		px = px + m->ox;
-		py = py + m->oy;
 		have_pane_position = 1;
 		if (w->modal != NULL &&
 		    !window_pane_contains(w->modal, px, py)) {
