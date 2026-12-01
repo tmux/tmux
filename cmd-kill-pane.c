@@ -28,6 +28,8 @@
 
 static enum cmd_retval	cmd_kill_pane_exec(struct cmd *, struct cmdq_item *);
 static enum cmd_retval	cmd_kill_pane_all(struct cmdq_item *, const char *);
+static enum cmd_retval	cmd_kill_pane_stash(struct cmdq_item *, struct args *,
+			    struct cmd_find_state *, const char *);
 static int		cmd_kill_pane_filter(struct cmdq_item *,
 			    struct session *, struct winlink *,
 			    struct window_pane *, const char *);
@@ -37,8 +39,8 @@ const struct cmd_entry cmd_kill_pane_entry = {
 	.description = "Destroy one or more panes.",
 	.alias = "killp",
 
-	.args = { "af:t:", 0, 0, NULL },
-	.usage = "[-a] [-f filter] " CMD_TARGET_PANE_USAGE,
+	.args = { "af:n:St:", 0, 0, NULL },
+	.usage = "[-aS] [-f filter] [-n stash-name] " CMD_TARGET_PANE_USAGE,
 
 	.target = { 't', CMD_FIND_PANE, 0 },
 
@@ -58,6 +60,12 @@ cmd_kill_pane_exec(struct cmd *self, struct cmdq_item *item)
 		cmdq_error(item, "-f only valid with -a");
 		return (CMD_RETURN_ERROR);
 	}
+	if (args_has(args, 'n') && !args_has(args, 'S')) {
+		cmdq_error(item, "-n only valid with -S");
+		return (CMD_RETURN_ERROR);
+	}
+	if (args_has(args, 'S'))
+		return (cmd_kill_pane_stash(item, args, target, filter));
 
 	if (args_has(args, 'a'))
 		return (cmd_kill_pane_all(item, filter));
@@ -66,6 +74,52 @@ cmd_kill_pane_exec(struct cmd *self, struct cmdq_item *item)
 		cmdq_error(item, "no active pane to kill");
 		return (CMD_RETURN_ERROR);
 	}
+	server_kill_pane(wp);
+	return (CMD_RETURN_NORMAL);
+}
+
+static enum cmd_retval
+cmd_kill_pane_stash(struct cmdq_item *item, struct args *args,
+    struct cmd_find_state *target, const char *filter)
+{
+	struct session		*s = target->s;
+	struct window_pane	*wp, *loopwp, *tmpwp;
+	char			*name = NULL;
+	int			 keep;
+
+	if (args_has(args, 'a')) {
+		if (args_has(args, 'n')) {
+			cmdq_error(item, "-n not valid with -a");
+			return (CMD_RETURN_ERROR);
+		}
+		if (s->stash == NULL)
+			return (CMD_RETURN_NORMAL);
+		TAILQ_FOREACH_SAFE(loopwp, &s->stash->panes, entry, tmpwp) {
+			keep = cmd_kill_pane_filter(item, s, NULL, loopwp,
+			    filter);
+			if (!keep)
+				continue;
+			server_client_remove_pane(loopwp);
+			window_remove_pane(s->stash, loopwp);
+		}
+		server_status_session(s);
+		return (CMD_RETURN_NORMAL);
+	}
+
+	if (args_has(args, 'n'))
+		name = format_single_from_target(item, args_get(args, 'n'));
+
+	wp = session_find_stashed_pane(s, name);
+	if (wp == NULL) {
+		if (name != NULL)
+			cmdq_error(item, "can't find stashed pane: %s", name);
+		else
+			cmdq_error(item, "no stashed panes");
+		free(name);
+		return (CMD_RETURN_ERROR);
+	}
+	free(name);
+
 	server_kill_pane(wp);
 	return (CMD_RETURN_NORMAL);
 }

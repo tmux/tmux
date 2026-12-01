@@ -32,11 +32,11 @@ static enum cmd_retval	cmd_break_pane_exec(struct cmd *, struct cmdq_item *);
 
 const struct cmd_entry cmd_break_pane_entry = {
 	.name = "break-pane",
-	.description = "Move a pane into its own window or make it floating.",
+	.description = "Move a pane to a new window, float it, or stash it.",
 	.alias = "breakp",
 
-	.args = { "abdPF:n:s:t:Wx:X:y:Y:", 0, 0, NULL },
-	.usage = "[-abdPW] [-F format] [-n window-name] [-s src-pane] "
+	.args = { "abdPF:n:s:St:Wx:X:y:Y:", 0, 0, NULL },
+	.usage = "[-abdPSW] [-F format] [-n window-name] [-s src-pane] "
 		 "[-t dst-window] [-x width] [-y height] [-X x-position] "
 		 "[-Y y-position]",
 
@@ -46,6 +46,39 @@ const struct cmd_entry cmd_break_pane_entry = {
 	.flags = 0,
 	.exec = cmd_break_pane_exec
 };
+
+static enum cmd_retval
+cmd_break_pane_stash(struct cmdq_item *item, struct args *args,
+    struct session *s, struct winlink *wl, struct window_pane *wp)
+{
+	struct client	*tc = cmdq_get_target_client(item);
+	const char	*template;
+	char		*name = NULL, *cause = NULL, *cp;
+
+	if (args_has(args, 'W')) {
+		cmdq_error(item, "-S and -W cannot be used together");
+		return (CMD_RETURN_ERROR);
+	}
+	if (args_has(args, 'n'))
+		name = format_single(item, args_get(args, 'n'), tc, s, wl, wp);
+
+	if (window_pane_stash(s, wl->window, wp, name, &cause) != 0) {
+		cmdq_error(item, "%s", cause);
+		free(cause);
+		free(name);
+		return (CMD_RETURN_ERROR);
+	}
+	free(name);
+
+	if (args_has(args, 'P')) {
+		if ((template = args_get(args, 'F')) == NULL)
+			template = "#{pane_id}";
+		cp = format_single(item, template, tc, s, NULL, wp);
+		cmdq_print(item, "%s", cp);
+		free(cp);
+	}
+	return (CMD_RETURN_NORMAL);
+}
 
 static enum cmd_retval
 cmd_break_pane_float(struct cmdq_item *item, struct args *args,
@@ -109,6 +142,9 @@ cmd_break_pane_exec(struct cmd *self, struct cmdq_item *item)
 		return (CMD_RETURN_ERROR);
 	}
 
+	if (args_has(args, 'S'))
+		return (cmd_break_pane_stash(item, args, src_s, wl, wp));
+
 	if (args_has(args, 'W'))
 		return (cmd_break_pane_float(item, args, w, wp));
 
@@ -149,6 +185,12 @@ cmd_break_pane_exec(struct cmd *self, struct cmdq_item *item)
 	if (idx != -1 && winlink_find_by_index(&dst_s->windows, idx) != NULL) {
 		cmdq_error(item, "index in use: %d", idx);
 		return (CMD_RETURN_ERROR);
+	}
+
+	if (src_s != dst_s && wp->stash_name != NULL &&
+	    session_find_stash_name(dst_s, wp->stash_name, NULL) != NULL) {
+		free(wp->stash_name);
+		wp->stash_name = NULL;
 	}
 
 	TAILQ_REMOVE(&w->panes, wp, entry);

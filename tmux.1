@@ -2843,7 +2843,7 @@ Commands related to windows and panes are as follows:
 .Bl -tag -width Ds
 .Tg breakp
 .It Xo Ic break\-pane
-.Op Fl abdPW
+.Op Fl abdPSW
 .Op Fl F Ar format
 .Op Fl n Ar window\-name
 .Op Fl s Ar src\-pane
@@ -2917,6 +2917,28 @@ If
 is given, the active pane is not changed.
 The pane must not already be floating or hidden, and the window must not
 be zoomed.
+.Pp
+If the
+.Fl S
+option is given, the floating
+.Ar src\-pane
+is detached from its window and moved to the session stash while its process
+continues running.
+If
+.Fl n
+is given, the pane is assigned a stash name.
+The pane must be floating, not modal and not the only pane in its window.
+Stashed panes are excluded from window pane lists until restored with
+.Ic join\-pane
+.Fl S
+or
+.Ic new\-pane .
+With
+.Fl P ,
+information about the stashed pane is printed using
+.Ql #{pane_id}
+or the format given with
+.Fl F .
 .Tg capturep
 .It Xo Ic capture\-pane
 .Op Fl aeFHILpPRqCJMNT
@@ -3422,8 +3444,9 @@ The
 command works only if at least one client is attached.
 .Tg joinp
 .It Xo Ic join\-pane
-.Op Fl bdfhv
+.Op Fl bdfhSv
 .Op Fl l Ar size
+.Op Fl n Ar stash\-name
 .Op Fl s Ar src\-pane
 .Op Fl t Ar dst\-pane
 .Xc
@@ -3459,10 +3482,22 @@ is either unspecified or equal to
 .Ar src\-pane ,
 .Ar src\-pane
 is returned to its previous position in the layout.
+.Pp
+If
+.Fl S
+is given, a stashed pane in the target session is restored as a floating pane
+in the window containing
+.Ar dst\-pane ,
+adjusted to fit the window if needed.
+The
+.Fl n
+option selects a stashed pane by stash name or pane ID;
+if omitted, the most recently stashed pane is restored.
 .Tg killp
 .It Xo Ic kill\-pane
-.Op Fl a
+.Op Fl aS
 .Op Fl f Ar filter
+.Op Fl n Ar stash\-name
 .Op Fl t Ar target\-pane
 .Xc
 .D1 Pq alias: Ic killp
@@ -3478,6 +3513,19 @@ is given,
 .Fl f
 specifies a filter.
 Only panes for which the filter is true are killed.
+.Pp
+If
+.Fl S
+is given, destroy a stashed pane in the target session instead.
+The
+.Fl n
+option selects the stashed pane by stash name or pane ID;
+if omitted, the most recently stashed pane is destroyed.
+With
+.Fl a ,
+all stashed panes in the target session (matching
+.Fl f
+if given) are destroyed.
 .Tg killw
 .It Xo Ic kill\-window
 .Op Fl a
@@ -3551,7 +3599,7 @@ If
 is given, the newly linked window is not selected.
 .Tg lsp
 .It Xo Ic list\-panes
-.Op Fl ars
+.Op Fl arsS
 .Op Fl F Ar format
 .Op Fl f Ar filter
 .Op Fl O Ar sort\-order
@@ -3559,6 +3607,11 @@ is given, the newly linked window is not selected.
 .Xc
 .D1 Pq alias: Ic lsp
 If
+.Fl S
+is given, list stashed panes in the target session (or across all sessions if
+.Fl a
+is also given).
+Otherwise, if
 .Fl a
 is given,
 .Ar target
@@ -3629,10 +3682,11 @@ or
 reverses the sort order.
 .Tg movep
 .It Xo Ic move\-pane
-.Op Fl bdfhMv
+.Op Fl bdfhMSv
 .Op Fl D Op Ar lines
 .Op Fl l Ar size
 .Op Fl L Op Ar columns
+.Op Fl n Ar stash\-name
 .Op Fl P Ar position
 .Op Fl R Op Ar columns
 .Op Fl s Ar src\-pane
@@ -3821,13 +3875,14 @@ but a different format may be specified with
 .Fl F .
 .Tg newp
 .It Xo Ic new\-pane
-.Op Fl AbCDdEfhIkKLMOPvWZ
+.Op Fl AbCDdEfghIkKLMOPvWZ
 .Op Fl B Ar border\-lines
 .Op Fl c Ar start\-directory
 .Op Fl e Ar environment
 .Op Fl F Ar format
 .Op Fl l Ar size
 .Op Fl m Ar message
+.Op Fl n Ar stash\-name
 .Op Fl p Ar percentage
 .Op Fl R Ar inactive\-border\-style
 .Op Fl s Ar style
@@ -3890,6 +3945,31 @@ the modal pane is closed when
 or
 .Ql C-c
 is pressed.
+.Pp
+.Fl n
+assigns a stash name to the floating pane.
+If a stashed pane with that name exists in the session, it is restored in the
+target window;
+if it is floating in another window, it is moved to the target window;
+if it is already in the target window, it is raised and selected unless
+.Fl d
+is given.
+When restoring or moving a pane,
+.Fl x ,
+.Fl y ,
+.Fl X
+and
+.Fl Y
+override its saved size and position;
+otherwise they are adjusted to fit the target window.
+.Fl g
+toggles the floating pane:
+if the named pane (or the target floating pane without
+.Fl n )
+is in the target window, it is stashed;
+otherwise a matching stashed pane (or the most recently stashed pane without
+.Fl n )
+is restored, or a new floating pane is created if none exists.
 .Pp
 The
 .Fl L
@@ -6811,8 +6891,12 @@ Run when the terminal clipboard is set using the
 escape sequence.
 .It pane\-shell\-prompt
 Run when an OSC 133 shell prompt starts in a pane.
+.It pane\-stashed
+Run when a floating pane is stashed.
 .It pane\-title\-changed
 Run when a pane title is changed.
+.It pane\-unstashed
+Run when a stashed pane is restored to a window.
 .It session\-closed
 Run when a session is closed.
 .It session\-created
@@ -7744,6 +7828,8 @@ The following variables are available, where appropriate:
 .It Li "pane_start_command" Ta "" Ta "Command pane started with"
 .It Li "pane_start_command_list" Ta "" Ta "Command pane started with, quoted"
 .It Li "pane_start_path" Ta "" Ta "Path pane started with"
+.It Li "pane_stash_name" Ta "" Ta "Stash name of pane, if any"
+.It Li "pane_stashed_flag" Ta "" Ta "1 if pane is stashed"
 .It Li "pane_synchronized" Ta "" Ta "1 if pane is synchronized"
 .It Li "pane_tabs" Ta "" Ta "Pane tab positions"
 .It Li "pane_title" Ta "#T" Ta "Title of pane (can be set by application)"
@@ -7803,6 +7889,7 @@ The following variables are available, where appropriate:
 .It Li "session_path" Ta "" Ta "Working directory of session"
 .It Li "session_silence_flag" Ta "" Ta "1 if any window in session has silence alert"
 .It Li "session_stack" Ta "" Ta "Window indexes in most recent order"
+.It Li "session_stashed_panes" Ta "" Ta "Number of stashed panes in session"
 .It Li "session_windows" Ta "" Ta "Number of windows in session"
 .It Li "socket_path" Ta "" Ta "Server socket path"
 .It Li "start_time" Ta "" Ta "Server start time"

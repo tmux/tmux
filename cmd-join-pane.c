@@ -39,8 +39,8 @@ const struct cmd_entry cmd_join_pane_entry = {
 	.description = "Move a pane into another window.",
 	.alias = "joinp",
 
-	.args = { "bdfhvp:l:s:t:", 0, 0, NULL },
-	.usage = "[-bdfhv] [-l size] " CMD_SRCDST_PANE_USAGE,
+	.args = { "bdfhvn:p:l:s:St:", 0, 0, NULL },
+	.usage = "[-bdfhSv] [-l size] [-n stash-name] " CMD_SRCDST_PANE_USAGE,
 
 	.source = { 's', CMD_FIND_PANE, CMD_FIND_DEFAULT_MARKED },
 	.target = { 't', CMD_FIND_PANE, 0 },
@@ -54,10 +54,11 @@ const struct cmd_entry cmd_move_pane_entry = {
 	.description = "Move a pane or reposition a floating pane.",
 	.alias = "movep",
 
-	.args = { "bdD::fhMvl:L::P:R::s:t:U::X:Y:z:", 0, 0, NULL },
-	.usage = "[-bdfhMv] [-D lines] [-l size] [-L columns] [-P position] "
-	         "[-R columns] " CMD_SRCDST_PANE_USAGE " [-U lines] "
-	         "[-X x-position] [-Y y-position] [-z z-index]",
+	.args = { "bdD::fhMvn:l:L::P:R::s:St:U::X:Y:z:", 0, 0, NULL },
+	.usage = "[-bdfhMSv] [-D lines] [-l size] [-L columns] "
+	         "[-n stash-name] [-P position] [-R columns] "
+	         CMD_SRCDST_PANE_USAGE " [-U lines] [-X x-position] "
+	         "[-Y y-position] [-z z-index]",
 
 	.source = { 's', CMD_FIND_PANE, CMD_FIND_DEFAULT_MARKED },
 	.target = { 't', CMD_FIND_PANE, 0 },
@@ -65,6 +66,42 @@ const struct cmd_entry cmd_move_pane_entry = {
 	.flags = 0,
 	.exec = cmd_join_pane_exec
 };
+
+static enum cmd_retval
+cmd_join_pane_unstash(struct cmdq_item *item, struct args *args,
+    struct cmd_find_state *current, struct cmd_find_state *target)
+{
+	struct session		*s = target->s;
+	struct winlink		*wl = target->wl;
+	struct window		*w = wl->window;
+	struct window_pane	*wp;
+	char			*name = NULL, *cause = NULL;
+	int			 detached = args_has(args, 'd'), ret;
+
+	if (args_has(args, 'n'))
+		name = format_single_from_target(item, args_get(args, 'n'));
+
+	wp = session_find_stashed_pane(s, name);
+	if (wp == NULL) {
+		if (name != NULL)
+			cmdq_error(item, "can't find stashed pane: %s", name);
+		else
+			cmdq_error(item, "no stashed panes");
+		free(name);
+		return (CMD_RETURN_ERROR);
+	}
+	free(name);
+
+	ret = window_pane_unstash(s, wl, wp, NULL, detached, 1, &cause);
+	if (ret != 0) {
+		cmdq_error(item, "%s", cause);
+		free(cause);
+		return (CMD_RETURN_ERROR);
+	}
+	if (!detached && w->modal == NULL)
+		cmd_find_from_winlink_pane(current, wl, wp, 0);
+	return (CMD_RETURN_NORMAL);
+}
 
 static enum cmd_retval
 cmd_join_pane_place(struct cmdq_item *item, struct winlink *wl,
@@ -454,6 +491,13 @@ cmd_join_pane_exec(struct cmd *self, struct cmdq_item *item)
 	dst_w = dst_wl->window;
 	dst_idx = dst_wl->idx;
 
+	if (args_has(args, 'S'))
+		return (cmd_join_pane_unstash(item, args, current, target));
+	if (args_has(args, 'n')) {
+		cmdq_error(item, "-n only valid with -S");
+		return (CMD_RETURN_ERROR);
+	}
+
 	if (cmd_get_entry(self) == &cmd_move_pane_entry) {
 		if (args_has(args, 'M'))
 			return (cmd_join_pane_mouse_update(item));
@@ -517,6 +561,12 @@ cmd_join_pane_exec(struct cmd *self, struct cmdq_item *item)
 		window_lost_pane(src_w, src_wp);
 	TAILQ_REMOVE(&src_w->panes, src_wp, entry);
 	TAILQ_REMOVE(&src_w->z_index, src_wp, zentry);
+
+	if (source->s != dst_s && src_wp->stash_name != NULL &&
+	    session_find_stash_name(dst_s, src_wp->stash_name, NULL) != NULL) {
+		free(src_wp->stash_name);
+		src_wp->stash_name = NULL;
+	}
 
 	src_wp->window = dst_w;
 	options_set_parent(src_wp->options, dst_w->options);

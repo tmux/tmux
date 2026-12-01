@@ -33,6 +33,12 @@
 #define SPLIT_WINDOW_TEMPLATE "#{session_name}:#{window_index}.#{pane_index}"
 
 static enum cmd_retval	cmd_split_window_exec(struct cmd *, struct cmdq_item *);
+static int		cmd_split_window_stash(struct cmdq_item *,
+			    struct args *, const char *);
+static void		cmd_split_window_print(struct cmdq_item *,
+			    struct args *, struct client *, struct session *,
+			    struct winlink *, struct window_pane *,
+			    const char *);
 static void		cmd_split_window_mouse_resize(struct client *,
 			    struct mouse_event *);
 
@@ -41,11 +47,12 @@ const struct cmd_entry cmd_new_pane_entry = {
 	.description = "Create a floating pane.",
 	.alias = "newp",
 
-	.args = { "AbB:Cc:Dde:EfF:hIkl:KLMm:Op:PR:s:S:t:T:vWx:X:y:Y:Z", 0, -1, NULL },
-	.usage = "[-AbCDdEfhIkKLMOPvWZ] [-B border-lines] "
+	.args = { "AbB:Cc:Dde:EfF:ghIkl:KLMm:n:Op:PR:s:S:t:T:vWx:X:y:Y:Z", 0,
+	    -1, NULL },
+	.usage = "[-AbCDdEfghIkKLMOPvWZ] [-B border-lines] "
 		 "[-c start-directory] [-e environment] "
-		 "[-F format] [-l size] [-m message] [-p percentage] "
-		 "[-s style] [-S active-border-style] "
+		 "[-F format] [-l size] [-m message] [-n stash-name] "
+		 "[-p percentage] [-s style] [-S active-border-style] "
 		 "[-R inactive-border-style] [-T title] [-x width] [-y height] "
 		 "[-X x-position] [-Y y-position] " CMD_TARGET_PANE_USAGE " "
 		 "[shell-command [argument ...]]",
@@ -74,6 +81,151 @@ const struct cmd_entry cmd_split_window_entry = {
 	.exec = cmd_split_window_exec
 };
 
+static void
+cmd_split_window_print(struct cmdq_item *item, struct args *args,
+    struct client *tc, struct session *s, struct winlink *wl,
+    struct window_pane *wp, const char *def)
+{
+	const char	*template;
+	char		*cp;
+
+	if (!args_has(args, 'P'))
+		return;
+	if ((template = args_get(args, 'F')) == NULL)
+		template = def;
+	cp = format_single(item, template, tc, s, wl, wp);
+	cmdq_print(item, "%s", cp);
+	free(cp);
+}
+
+static int
+cmd_split_window_stash(struct cmdq_item *item, struct args *args,
+    const char *name)
+{
+	struct cmd_find_state	*current = cmdq_get_current(item);
+	struct cmd_find_state	*target = cmdq_get_target(item);
+	struct client		*tc = cmdq_get_target_client(item);
+	struct session		*s = target->s;
+	struct winlink		*wl = target->wl, *src_wl = NULL;
+	struct window		*w = wl->window;
+	struct window_pane	*wp = target->wp, *ewp = NULL;
+	struct layout_cell	*lc;
+	struct layout_geometry	 lg;
+	enum pane_lines		 lines;
+	char			*cause = NULL;
+	int			 has_geom, clamp, detached, old_flags, ret;
+
+	if (name != NULL)
+		ewp = session_find_stash_name(s, name, &src_wl);
+	else if (args_has(args, 'g')) {
+		if (window_pane_floating_cell(wp) != NULL &&
+		    wp != w->modal && window_count_panes(w, 1) > 1) {
+			ewp = wp;
+			src_wl = wl;
+		} else
+			ewp = session_find_stashed_pane(s, NULL);
+	}
+	if (ewp == NULL)
+		return (0);
+
+	detached = args_has(args, 'd');
+
+	if (src_wl != NULL && src_wl->window == w) {
+		if (args_has(args, 'g')) {
+			ret = window_pane_stash(s, w, ewp, NULL, &cause);
+			if (ret != 0) {
+				cmdq_error(item, "%s", cause);
+				free(cause);
+				return (-1);
+			}
+			cmd_split_window_print(item, args, tc, s, NULL, ewp,
+			    "#{pane_id}");
+			return (1);
+		}
+		if (window_pane_floating_cell(ewp) == NULL) {
+			cmdq_error(item, "pane is not floating");
+			return (-1);
+		}
+		if (args_has(args, 'A'))
+			ewp->flags |= PANE_FLOATOVERZOOM;
+		if ((w->flags & WINDOW_ZOOMED) &&
+		    !window_pane_is_visible(ewp)) {
+			if (ewp->flags & PANE_FLOATOVERZOOM) {
+				window_push_zoom(w, 0, 1);
+				window_pop_zoom(w);
+			} else
+				window_unzoom(w, 1);
+		}
+		if (window_pane_is_floating(ewp)) {
+			TAILQ_REMOVE(&w->z_index, ewp, zentry);
+			if (w->modal != NULL) {
+				TAILQ_INSERT_AFTER(&w->z_index, w->modal, ewp,
+				    zentry);
+			} else
+				TAILQ_INSERT_HEAD(&w->z_index, ewp, zentry);
+		}
+		if (!detached && w->modal == NULL) {
+			window_redraw_active_switch(w, ewp);
+			window_set_active_pane(w, ewp, 1);
+			cmd_find_from_winlink_pane(current, wl, ewp, 0);
+		}
+		redraw_invalidate_scene(w);
+		server_redraw_window(w);
+		cmd_split_window_print(item, args, tc, s, wl, ewp,
+		    SPLIT_WINDOW_TEMPLATE);
+		return (1);
+	}
+
+	has_geom = args_has(args, 'x') || args_has(args, 'y') ||
+	    args_has(args, 'X') || args_has(args, 'Y');
+	clamp = !args_has(args, 'X') && !args_has(args, 'Y');
+
+	if (src_wl == NULL)
+		memcpy(&lg, &ewp->stash_geom, sizeof lg);
+	else {
+		if ((lc = window_pane_floating_cell(ewp)) == NULL) {
+			cmdq_error(item, "pane is not floating");
+			return (-1);
+		}
+		memcpy(&lg, &lc->g, sizeof lg);
+	}
+
+	if (has_geom) {
+		lines = window_pane_get_pane_lines(ewp);
+		ret = layout_floating_args_parse(item, args, lines, w, &lg,
+		    &cause);
+		if (ret != 0) {
+			cmdq_error(item, "%s", cause);
+			free(cause);
+			return (-1);
+		}
+	}
+
+	old_flags = ewp->flags;
+	if (args_has(args, 'A'))
+		ewp->flags |= PANE_FLOATOVERZOOM;
+
+	if (src_wl == NULL) {
+		ret = window_pane_unstash(s, wl, ewp, &lg, detached, clamp,
+		    &cause);
+	} else {
+		ret = window_pane_move_floating(s, src_wl, ewp, wl, &lg,
+		    detached, clamp, &cause);
+	}
+	if (ret != 0) {
+		ewp->flags = old_flags;
+		cmdq_error(item, "%s", cause);
+		free(cause);
+		return (-1);
+	}
+
+	if (!detached && w->modal == NULL)
+		cmd_find_from_winlink_pane(current, wl, ewp, 0);
+	cmd_split_window_print(item, args, tc, s, wl, ewp,
+	    SPLIT_WINDOW_TEMPLATE);
+	return (1);
+}
+
 static enum cmd_retval
 cmd_split_window_exec(struct cmd *self, struct cmdq_item *item)
 {
@@ -91,9 +243,9 @@ cmd_split_window_exec(struct cmd *self, struct cmdq_item *item)
 	struct cmd_find_state	 fs;
 	struct key_event	*event = cmdq_get_event(item);
 	int			 input, empty, is_floating, flags = 0;
-	int			 restore_zoom = 0;
-	const char		*template, *style, *value;
-	char			*cause = NULL, *cp, *title;
+	int			 restore_zoom = 0, stashed;
+	const char		*style, *value;
+	char			*cause = NULL, *title, *stash_name = NULL;
 	const struct options_table_entry *oe;
 	struct args_value	*av;
 	enum pane_lines		 lines;
@@ -124,9 +276,32 @@ cmd_split_window_exec(struct cmd *self, struct cmdq_item *item)
 		}
 	}
 
+	if (args_has(args, 'g') || args_has(args, 'n')) {
+		if (!is_floating) {
+			cmdq_error(item, "stashed pane must be floating");
+			return (CMD_RETURN_ERROR);
+		}
+		if (args_has(args, 'O')) {
+			cmdq_error(item, "modal pane cannot be stashed");
+			return (CMD_RETURN_ERROR);
+		}
+		if (args_has(args, 'n')) {
+			stash_name = format_single_from_target(item,
+			    args_get(args, 'n'));
+			if (*stash_name == '\0' || !check_name(stash_name)) {
+				cmdq_error(item, "invalid stash name: %s",
+				    stash_name);
+				free(stash_name);
+				return (CMD_RETURN_ERROR);
+			}
+		}
+	}
+
 	if (args_has(args, 'M') && is_floating) {
-		if (event == NULL || !event->m.valid || tc == NULL)
+		if (event == NULL || !event->m.valid || tc == NULL) {
+			free(stash_name);
 			return (CMD_RETURN_NORMAL);
+		}
 	}
 
 	if (is_floating)
@@ -157,6 +332,7 @@ cmd_split_window_exec(struct cmd *self, struct cmdq_item *item)
 	    count != 0 &&
 	    (count != 1 || *args_string(args, 0) != '\0')) {
 		cmdq_error(item, "command cannot be given for empty pane");
+		free(stash_name);
 		return (CMD_RETURN_ERROR);
 	}
 	if (empty)
@@ -170,7 +346,18 @@ cmd_split_window_exec(struct cmd *self, struct cmdq_item *item)
 		if (cause != NULL) {
 			cmdq_error(item, "pane-border-lines %s", cause);
 			free(cause);
+			free(stash_name);
 			return (CMD_RETURN_ERROR);
+		}
+	}
+
+	if (args_has(args, 'g') || stash_name != NULL) {
+		stashed = cmd_split_window_stash(item, args, stash_name);
+		if (stashed != 0) {
+			free(stash_name);
+			if (stashed < 0)
+				return (CMD_RETURN_ERROR);
+			return (CMD_RETURN_NORMAL);
 		}
 	}
 
@@ -182,6 +369,7 @@ cmd_split_window_exec(struct cmd *self, struct cmdq_item *item)
 	if (cause != NULL) {
 		cmdq_error(item, "%s", cause);
 		free(cause);
+		free(stash_name);
 		if (restore_zoom)
 			window_pop_zoom(w);
 		return (CMD_RETURN_ERROR);
@@ -223,6 +411,10 @@ cmd_split_window_exec(struct cmd *self, struct cmdq_item *item)
 		new_wp->flags |= PANE_CLOSEONCLICK;
 	if (args_has(args, 'D') && args_has(args, 'O'))
 		new_wp->flags |= PANE_CLOSEONCANCEL;
+	if (stash_name != NULL) {
+		new_wp->stash_name = stash_name;
+		stash_name = NULL;
+	}
 
 	style = args_get(args, 's');
 	if (style != NULL) {
@@ -300,13 +492,8 @@ cmd_split_window_exec(struct cmd *self, struct cmdq_item *item)
 		cmd_split_window_mouse_resize(tc, &event->m);
 	}
 
-	if (args_has(args, 'P')) {
-		if ((template = args_get(args, 'F')) == NULL)
-			template = SPLIT_WINDOW_TEMPLATE;
-		cp = format_single(item, template, tc, s, wl, new_wp);
-		cmdq_print(item, "%s", cp);
-		free(cp);
-	}
+	cmd_split_window_print(item, args, tc, s, wl, new_wp,
+	    SPLIT_WINDOW_TEMPLATE);
 
 	cmd_find_from_winlink_pane(&fs, wl, new_wp, 0);
 	cmdq_insert_hook(s, item, &fs, "after-split-window");
@@ -341,6 +528,7 @@ fail:
 		window_remove_pane(wp->window, new_wp);
 	}
 	window_pop_zoom(w);
+	free(stash_name);
 	if (sc.argv != NULL)
 		cmd_free_argv(sc.argc, sc.argv);
 	environ_free(sc.environ);
