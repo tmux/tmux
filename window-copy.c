@@ -1,4 +1,4 @@
-/* $OpenBSD: window-copy.c,v 1.455 2026/11/30 07:59:45 nicm Exp $ */
+/* $OpenBSD: window-copy.c,v 1.456 2026/12/02 12:09:48 nicm Exp $ */
 
 /*
  * Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -65,10 +65,9 @@ static int	window_copy_line_number_is_absolute(struct window_mode_entry *);
 static int	window_copy_line_numbers_active(struct window_mode_entry *);
 static int	window_copy_cursor_line_active(struct window_mode_entry *);
 static u_int	window_copy_line_number_width(struct window_mode_entry *);
-static u_int	window_copy_cursor_offset(struct window_mode_entry *, u_int,
-		    u_int);
-static u_int	window_copy_cursor_unoffset(struct window_mode_entry *, u_int,
-		    u_int);
+static int	window_copy_update_view(struct window_mode_entry *);
+static u_int	window_copy_cursor_offset(struct window_mode_entry *, u_int);
+static u_int	window_copy_cursor_unoffset(struct window_mode_entry *, u_int);
 static void	window_copy_write_line(struct window_mode_entry *,
 		    struct screen_write_ctx *, u_int);
 static void	window_copy_write_lines(struct window_mode_entry *,
@@ -295,7 +294,9 @@ struct window_copy_mode_data {
 
 	int		 viewmode;	/* view mode entered */
 
+	u_int		 ox;		/* first visible backing column */
 	u_int		 oy;		/* number of lines scrolled up */
+	u_int		 line_width;	/* visible line number gutter width */
 
 	u_int		 selx;		/* beginning of selection */
 	u_int		 sely;
@@ -665,8 +666,8 @@ window_copy_init(struct window_mode_entry *wme,
 		hyperlinks_free(data->screen.hyperlinks);
 		data->screen.hyperlinks = hyperlinks_copy(base->hyperlinks);
 	}
-	data->screen.cx = window_copy_cursor_offset(wme, data->cx,
-	    screen_size_x(&data->screen));
+	window_copy_update_view(wme);
+	data->screen.cx = window_copy_cursor_offset(wme, data->cx);
 	data->screen.cy = data->cy;
 	data->mx = data->cx;
 	data->my = screen_hsize(data->backing) + data->cy - data->oy;
@@ -675,8 +676,8 @@ window_copy_init(struct window_mode_entry *wme,
 	screen_write_start(&ctx, &data->screen);
 	for (i = 0; i < screen_size_y(&data->screen); i++)
 		window_copy_write_line(wme, &ctx, i);
-	screen_write_cursormove(&ctx, window_copy_cursor_offset(wme, data->cx,
-	    screen_size_x(&data->screen)), data->cy, 0);
+	screen_write_cursormove(&ctx, window_copy_cursor_offset(wme, data->cx),
+	    data->cy, 0);
 	screen_write_stop(&ctx);
 
 	data->recentre_state = RECENTRE_MIDDLE;
@@ -1083,6 +1084,9 @@ window_copy_get_word(struct window_pane *wp, u_int x, u_int y)
 	struct window_copy_mode_data	*data = wme->data;
 	struct grid			*gd = data->backing->grid;
 
+	if (x < data->line_width)
+		return (NULL);
+	x = window_copy_cursor_unoffset(wme, x);
 	return (format_grid_word(gd, x, gd->hsize + y - data->oy));
 }
 
@@ -1116,7 +1120,7 @@ window_copy_cursor_hyperlink_cb(struct format_tree *ft)
 	struct grid			*gd = s->grid;
 	u_int				 x;
 
-	x = window_copy_cursor_offset(wme, data->cx, screen_size_x(s));
+	x = window_copy_cursor_offset(wme, data->cx);
 	return (format_grid_hyperlink(gd, x, gd->hsize + data->cy, s));
 }
 
@@ -1126,8 +1130,9 @@ window_copy_cursor_word_cb(struct format_tree *ft)
 	struct window_pane		*wp = format_get_pane(ft);
 	struct window_mode_entry	*wme = TAILQ_FIRST(&wp->modes);
 	struct window_copy_mode_data	*data = wme->data;
+	struct grid			*gd = data->backing->grid;
 
-	return (window_copy_get_word(wp, data->cx, data->cy));
+	return (format_grid_word(gd, data->cx, gd->hsize + data->cy - data->oy));
 }
 
 static void *
@@ -1248,9 +1253,10 @@ window_copy_size_changed(struct window_mode_entry *wme)
 	int				 search = (data->searchmark != NULL);
 	int				 searchindex = data->searchindex;
 
-	window_copy_clear_selection(wme);
 	window_copy_clear_marks(wme);
 	data->searchindex = searchindex;
+	window_copy_clear_selection(wme);
+	window_copy_update_view(wme);
 
 	if (search && !data->timeout)
 		window_copy_search_marks(wme, NULL, data->searchregex, 0);
@@ -5707,19 +5713,19 @@ window_copy_write_one(struct window_mode_entry *wme,
 	struct window_copy_mode_data	*data = wme->data;
 	struct grid			*gd = data->backing->grid;
 	struct grid_cell		 gc;
-	u_int		 		 fx, i, width;
+	u_int				 fx, end = data->ox + nx, x, i, width;
 
 	screen_write_cursormove(ctx, px, py, 0);
-	for (fx = 0; fx < nx; fx++) {
+	for (fx = data->ox; fx < end; fx++) {
+		x = px + fx - data->ox;
 		grid_get_cell(gd, fx, fy, &gc);
-		if (fx + gc.data.width <= nx) {
+		if (fx + gc.data.width <= end) {
 			window_copy_update_style(wme, fx, fy, &gc, mgc, cgc,
 			    mkgc, clgc);
 			if (gc.flags & GRID_FLAG_PADDING) {
-				if (ctx->s->cy == py && ctx->s->cx <= px + fx) {
+				if (ctx->s->cy == py && ctx->s->cx <= x) {
 					gc.flags &= ~GRID_FLAG_PADDING;
-					screen_write_cursormove(ctx, px + fx,
-					    py, 0);
+					screen_write_cursormove(ctx, x, py, 0);
 					screen_write_putc(ctx, &gc, ' ');
 				}
 			} else if (gc.flags & GRID_FLAG_TAB) {
@@ -5799,44 +5805,88 @@ window_copy_line_number_width(struct window_mode_entry *wme)
 	}
 	if (digits < 3)
 		digits = 3;
+	if (screen_size_x(&data->screen) < digits + 3)
+		return (0);
 	return (digits + 1);
 }
 
-static u_int
-window_copy_cursor_offset(struct window_mode_entry *wme, u_int cx, u_int sx)
+/* Pan the numbered view to keep the cursor and its search match visible. */
+static int
+window_copy_update_view(struct window_mode_entry *wme)
 {
-	u_int	width = window_copy_line_number_width(wme);
-	u_int	content;
+	struct window_copy_mode_data	*data = wme->data;
+	struct grid			*gd = data->backing->grid;
+	struct grid_cell		 gc;
+	u_int				 sx = screen_size_x(&data->screen);
+	u_int				 width, ox, cx, py, right, at, first, last;
 
-	if (width == 0)
-		return (cx);
-	if (width >= sx)
-		content = 1;
-	else
-		content = sx - width;
-	if (cx >= content)
-		return (sx - 1);
-	return (width + cx);
+	width = window_copy_line_number_width(wme);
+	ox = 0;
+	if (width != 0) {
+		cx = data->cx;
+		py = gd->hsize - data->oy + data->cy;
+		grid_get_cell(gd, cx, py, &gc);
+		while (cx > 0 && (gc.flags & GRID_FLAG_PADDING))
+			grid_get_cell(gd, --cx, py, &gc);
+		right = cx + gc.data.width;
+		if (right == cx)
+			right++;
+		if (data->searchmark != NULL &&
+		    window_copy_search_mark_at(data, data->cx, py, &at) == 0 &&
+		    data->searchmark[at] != 0) {
+			window_copy_match_start_end(data, at, &first, &last);
+			last = data->cx + last - at + 1;
+			if (last > gd->sx)
+				last = gd->sx;
+			if (right < last)
+				right = last;
+		}
+
+		/* Show the right edge until the cursor moves off the left. */
+		ox = data->ox;
+		if (ox > width)
+			ox = width;
+		if (cx < ox)
+			ox = 0;
+		if (right > ox + sx - width) {
+			ox = width;
+			if (ox > cx)
+				ox = cx;
+		}
+	}
+	if (ox == data->ox && width == data->line_width)
+		return (0);
+
+	data->ox = ox;
+	data->line_width = width;
+	screen_set_selection_offset(&data->screen, width, ox);
+	return (1);
 }
 
 static u_int
-window_copy_cursor_unoffset(struct window_mode_entry *wme, u_int vx, u_int sx)
+window_copy_cursor_offset(struct window_mode_entry *wme, u_int cx)
 {
-	u_int	width = window_copy_line_number_width(wme);
-	u_int	content;
+	struct window_copy_mode_data	*data = wme->data;
+	u_int				 sx = screen_size_x(&data->screen);
 
-	if (width == 0)
-		return (vx);
-	if (width >= sx)
-		content = 1;
-	else
-		content = sx - width;
-	if (vx < width)
-		return (0);
-	vx -= width;
-	if (vx >= content)
-		return (content - 1);
-	return (vx);
+	if (data->line_width == 0)
+		return (cx);
+	if (cx < data->ox)
+		return (data->line_width);
+	cx += data->line_width - data->ox;
+	if (cx >= sx)
+		return (sx - 1);
+	return (cx);
+}
+
+static u_int
+window_copy_cursor_unoffset(struct window_mode_entry *wme, u_int vx)
+{
+	struct window_copy_mode_data	*data = wme->data;
+
+	if (vx < data->line_width)
+		return (data->ox);
+	return (data->ox + vx - data->line_width);
 }
 
 void
@@ -5902,20 +5952,12 @@ window_copy_write_line(struct window_mode_entry *wme,
 	struct grid_cell		 cur_ln_gc;
 	u_int				 sx = screen_size_x(s);
 	u_int				 hsize = screen_hsize(data->backing);
-	u_int				 width;
-	u_int				 absolute, line_number, content_sx;
+	u_int				 width = data->line_width;
+	u_int				 absolute, line_number, content_sx = sx - width;
 	const char			*value;
 	char				*expanded;
 	struct format_tree		*ft;
 	int				 current, mode;
-
-	width  = window_copy_line_number_width(wme);
-	if (width >= sx)
-		content_sx = 1;
-	else if (width != 0)
-		content_sx = sx - width;
-	else
-		content_sx = sx;
 
 	screen_write_cursormove(ctx, 0, py, 0);
 
@@ -5974,9 +6016,8 @@ window_copy_write_line(struct window_mode_entry *wme,
 		}
 	}
 
-	if (py == data->cy && data->cx >= content_sx) {
-		screen_write_cursormove(ctx, window_copy_cursor_offset(wme,
-		    data->cx, screen_size_x(s)), py, 0);
+	if (width == 0 && py == data->cy && data->cx >= sx) {
+		screen_write_cursormove(ctx, sx - 1, py, 0);
 		screen_write_putc(ctx, &grid_default_cell, '$');
 	}
 
@@ -6018,31 +6059,25 @@ window_copy_redraw_lines(struct window_mode_entry *wme, u_int py, u_int ny)
 	struct window_copy_mode_data	*data = wme->data;
 	struct screen			*s = &data->screen;
 	struct screen_write_ctx 	 ctx;
-	u_int				 i, off;
 
-	if (window_copy_line_number_width(wme) != 0) {
-		screen_write_start(&ctx, &data->screen);
-		for (i = py; i < py + ny; i++)
-			window_copy_write_line(wme, &ctx, i);
-		screen_write_cursormove(&ctx,
-		    window_copy_cursor_offset(wme, data->cx, screen_size_x(s)),
-		    data->cy, 0);
-		screen_write_stop(&ctx);
-		wp->flags |= (PANE_REDRAW|PANE_REDRAWSCROLLBAR);
-		return;
+	if (window_copy_update_view(wme)) {
+		py = 0;
+		ny = screen_size_y(s);
 	}
 
-	if (window_pane_scrollbar_overlay_visible(wp))
-		screen_write_start(&ctx, &data->screen);
+	if (data->line_width != 0 || window_pane_scrollbar_overlay_visible(wp))
+		screen_write_start(&ctx, s);
 	else
 		screen_write_start_pane(&ctx, wp, NULL);
-	for (i = py; i < py + ny; i++)
-		window_copy_write_line(wme, &ctx, i);
-	off = window_copy_cursor_offset(wme, data->cx, screen_size_x(s));
-	screen_write_cursormove(&ctx, off, data->cy, 0);
+	window_copy_write_lines(wme, &ctx, py, ny);
+	screen_write_cursormove(&ctx, window_copy_cursor_offset(wme, data->cx),
+	    data->cy, 0);
 	screen_write_stop(&ctx);
 
-	window_pane_scrollbar_redraw(wp);
+	if (data->line_width != 0)
+		wp->flags |= (PANE_REDRAW|PANE_REDRAWSCROLLBAR);
+	else
+		window_pane_scrollbar_redraw(wp);
 }
 
 static void
@@ -6160,8 +6195,7 @@ window_copy_update_cursor(struct window_mode_entry *wme, u_int cx, u_int cy,
 	struct window_copy_mode_data	*data = wme->data;
 	struct screen			*s = &data->screen;
 	struct screen_write_ctx		 ctx;
-	u_int				 old_cx, old_cy, py, width, content_sx;
-	u_int				 maxx;
+	u_int				 old_cx, old_cy, py, maxx;
 	int				 allow_onemore;
 
 	/*
@@ -6178,46 +6212,34 @@ window_copy_update_cursor(struct window_mode_entry *wme, u_int cx, u_int cy,
 
 	old_cx = data->cx; old_cy = data->cy;
 	data->cx = cx; data->cy = cy;
-	if (window_copy_line_numbers_active(wme)) {
-		width = window_copy_line_number_width(wme);
-
+	if (window_copy_update_view(wme)) {
+		window_copy_redraw_screen(wme);
+		return;
+	}
+	if (data->line_width != 0) {
 		if (s->sel != NULL ||
 		    data->lineflag != LINE_SEL_NONE ||
 		    old_cy != data->cy) {
 			window_copy_redraw_screen(wme);
 			return;
 		}
-		if (width >= screen_size_x(s))
-			content_sx = 1;
-		else
-			content_sx = screen_size_x(s) - width;
-		if (old_cx >= content_sx || data->cx >= content_sx) {
-			window_copy_redraw_screen(wme);
+	} else {
+		if (old_cy != data->cy && window_copy_cursor_line_active(wme)) {
+			window_copy_redraw_lines(wme, old_cy, 1);
+			window_copy_redraw_lines(wme, data->cy, 1);
 			return;
 		}
-		screen_write_start_pane(&ctx, wp, NULL);
-		screen_write_cursormove(&ctx,
-		    window_copy_cursor_offset(wme, data->cx, screen_size_x(s)),
-		    data->cy, 0);
-		screen_write_stop(&ctx);
-		return;
+		if (old_cx == screen_size_x(s))
+			window_copy_redraw_lines(wme, old_cy, 1);
+		if (data->cx == screen_size_x(s)) {
+			window_copy_redraw_lines(wme, data->cy, 1);
+			return;
+		}
 	}
-	if (old_cy != data->cy && window_copy_cursor_line_active(wme)) {
-		window_copy_redraw_lines(wme, old_cy, 1);
-		window_copy_redraw_lines(wme, data->cy, 1);
-		return;
-	}
-	if (old_cx == screen_size_x(s))
-		window_copy_redraw_lines(wme, old_cy, 1);
-	if (data->cx == screen_size_x(s))
-		window_copy_redraw_lines(wme, data->cy, 1);
-	else {
-		screen_write_start_pane(&ctx, wp, NULL);
-		screen_write_cursormove(&ctx,
-		    window_copy_cursor_offset(wme, data->cx, screen_size_x(s)),
-		    data->cy, 0);
-		screen_write_stop(&ctx);
-	}
+	screen_write_start_pane(&ctx, wp, NULL);
+	screen_write_cursormove(&ctx, window_copy_cursor_offset(wme, data->cx),
+	    data->cy, 0);
+	screen_write_stop(&ctx);
 }
 
 static void
@@ -6248,7 +6270,7 @@ window_copy_mouse_in_selection(struct window_mode_entry *wme, u_int x, u_int y,
 	u_int				 sx = screen_size_x(&data->screen);
 	u_int				 sy = screen_size_y(&data->screen);
 	u_int				 hsize, screeny;
-	u_int				 mx, my, selx, sely, endselx, endsely;
+	u_int				 mx, my, sely, endsely;
 	u_int				 cursorx, cursory;
 	long long			 mpos, spos, epos, dstart, dend;
 
@@ -6261,26 +6283,29 @@ window_copy_mouse_in_selection(struct window_mode_entry *wme, u_int x, u_int y,
 
 	hsize = screen_hsize(data->backing);
 	screeny = hsize - data->oy;
+	mx = window_copy_cursor_unoffset(wme, x);
 
-	selx = window_copy_cursor_offset(wme, data->selx, sx);
 	sely = data->sely - screeny;
-	if (data->sely >= screeny && sely < sy && x == selx && y == sely) {
+	if (data->sely >= screeny &&
+	    sely < sy &&
+	    x >= data->line_width &&
+	    mx == data->selx && y == sely) {
 		if (on_start != NULL)
 			*on_start = 1;
 		return (1);
 	}
 
-	endselx = window_copy_cursor_offset(wme, data->endselx, sx);
 	endsely = data->endsely - screeny;
 	if (data->endsely >= screeny &&
 	    endsely < sy &&
-	    x == endselx && y == endsely) {
+	    x >= data->line_width &&
+	    mx == data->endselx && y == endsely) {
 		if (on_end != NULL)
 			*on_end = 1;
 		return (1);
 	}
 
-	cursorx = window_copy_cursor_offset(wme, data->cx, sx);
+	cursorx = window_copy_cursor_offset(wme, data->cx);
 	cursory = data->cy;
 	if (x != cursorx || y != cursory) {
 		if (!screen_check_selection(&data->screen, x, y))
@@ -6288,7 +6313,6 @@ window_copy_mouse_in_selection(struct window_mode_entry *wme, u_int x, u_int y,
 	}
 
 	if (on_start != NULL || on_end != NULL) {
-		mx = window_copy_cursor_unoffset(wme, x, sx);
 		my = screeny + y;
 		mpos = (long long)my * (sx + 1) + mx;
 		spos = (long long)data->sely * (sx + 1) + data->selx;
@@ -6393,7 +6417,7 @@ window_copy_set_selection(struct window_mode_entry *wme, int may_redraw,
 	struct screen			*s = &data->screen;
 	struct options			*oo = wp->window->options;
 	struct grid_cell		 gc;
-	u_int				 sx, sy, cy, endsx, endsy, clipx;
+	u_int				 sx, sy, cy, endsx, endsy;
 	int				 startrelpos, endrelpos;
 	struct format_tree		*ft;
 
@@ -6421,15 +6445,9 @@ window_copy_set_selection(struct window_mode_entry *wme, int may_redraw,
 	style_apply(&gc, oo, "copy-mode-selection-style", ft);
 	gc.flags |= GRID_FLAG_NOPALETTE;
 	format_free(ft);
-	clipx = window_copy_line_number_width(wme);
-	if (clipx >= screen_size_x(s))
-		clipx = screen_size_x(s) - 1;
-	if (window_copy_line_numbers_active(wme)) {
-		sx = window_copy_cursor_offset(wme, sx, screen_size_x(s));
-		endsx = window_copy_cursor_offset(wme, endsx, screen_size_x(s));
-	}
 	screen_set_selection(s, sx, sy, endsx, endsy, data->rectflag,
-	    clipx, data->modekeys, &gc);
+	    data->modekeys, &gc);
+	screen_set_selection_offset(s, data->line_width, data->ox);
 
 	if (data->rectflag && may_redraw) {
 		/*
@@ -7497,11 +7515,11 @@ window_copy_scroll_up(struct window_mode_entry *wme, u_int ny)
 	if (data->searchmark != NULL && !data->timeout)
 		window_copy_search_marks(wme, NULL, data->searchregex, 1);
 	window_copy_update_selection_view(wme, 0, 0);
-	if (window_copy_cursor_line_active(wme)) {
+	if (window_copy_update_view(wme) || window_copy_cursor_line_active(wme)) {
 		window_copy_redraw_screen(wme);
 		return;
 	}
-	if (window_copy_line_numbers_active(wme)) {
+	if (data->line_width != 0) {
 		if (window_copy_line_number_mode(wme) !=
 		    WINDOW_COPY_LINE_NUMBERS_ABSOLUTE) {
 			window_copy_redraw_screen(wme);
@@ -7519,7 +7537,7 @@ window_copy_scroll_up(struct window_mode_entry *wme, u_int ny)
 		if (s->sel != NULL && screen_size_y(s) > ny)
 			window_copy_write_line(wme, &ctx, screen_size_y(s) - ny - 1);
 		screen_write_cursormove(&ctx,
-		    window_copy_cursor_offset(wme, data->cx, screen_size_x(s)),
+		    window_copy_cursor_offset(wme, data->cx),
 		    data->cy, 0);
 		screen_write_stop(&ctx);
 		wp->flags |= (PANE_REDRAW|PANE_REDRAWSCROLLBAR);
@@ -7541,8 +7559,7 @@ window_copy_scroll_up(struct window_mode_entry *wme, u_int ny)
 	if (s->sel != NULL && screen_size_y(s) > ny)
 		window_copy_write_line(wme, &ctx, screen_size_y(s) - ny - 1);
 	screen_write_cursormove(&ctx,
-	    window_copy_cursor_offset(wme, data->cx, screen_size_x(s)), data->cy,
-	    0);
+	    window_copy_cursor_offset(wme, data->cx), data->cy, 0);
 	screen_write_stop(&ctx);
 	window_pane_scrollbar_redraw(wp);
 }
@@ -7568,11 +7585,11 @@ window_copy_scroll_down(struct window_mode_entry *wme, u_int ny)
 	if (data->searchmark != NULL && !data->timeout)
 		window_copy_search_marks(wme, NULL, data->searchregex, 1);
 	window_copy_update_selection_view(wme, 0, 0);
-	if (window_copy_cursor_line_active(wme)) {
+	if (window_copy_update_view(wme) || window_copy_cursor_line_active(wme)) {
 		window_copy_redraw_screen(wme);
 		return;
 	}
-	if (window_copy_line_numbers_active(wme)) {
+	if (data->line_width != 0) {
 		if (window_copy_line_number_mode(wme) !=
 		    WINDOW_COPY_LINE_NUMBERS_ABSOLUTE) {
 			window_copy_redraw_screen(wme);
@@ -7587,7 +7604,7 @@ window_copy_scroll_down(struct window_mode_entry *wme, u_int ny)
 		else if (ny == 1)
 			window_copy_write_line(wme, &ctx, 1);
 		screen_write_cursormove(&ctx,
-		    window_copy_cursor_offset(wme, data->cx, screen_size_x(s)),
+		    window_copy_cursor_offset(wme, data->cx),
 		    data->cy, 0);
 		screen_write_stop(&ctx);
 		wp->flags |= (PANE_REDRAW|PANE_REDRAWSCROLLBAR);
@@ -7605,8 +7622,8 @@ window_copy_scroll_down(struct window_mode_entry *wme, u_int ny)
 		window_copy_write_line(wme, &ctx, ny);
 	else if (ny == 1) /* nuke position */
 		window_copy_write_line(wme, &ctx, 1);
-	screen_write_cursormove(&ctx, window_copy_cursor_offset(wme, data->cx,
-	    screen_size_x(s)), data->cy, 0);
+	screen_write_cursormove(&ctx, window_copy_cursor_offset(wme, data->cx),
+	    data->cy, 0);
 	screen_write_stop(&ctx);
 	window_pane_scrollbar_redraw(wp);
 }
@@ -7649,7 +7666,6 @@ window_copy_move_mouse(struct mouse_event *m)
 	struct window_pane		*wp;
 	struct window_mode_entry	*wme;
 	u_int				 x, y;
-	struct window_copy_mode_data	*data;
 
 	wp = cmd_mouse_pane(m, NULL, NULL);
 	if (wp == NULL)
@@ -7663,8 +7679,7 @@ window_copy_move_mouse(struct mouse_event *m)
 	if (cmd_mouse_at(wp, m, &x, &y, 0) != 0)
 		return;
 
-	data = wme->data;
-	x = window_copy_cursor_unoffset(wme, x, screen_size_x(&data->screen));
+	x = window_copy_cursor_unoffset(wme, x);
 	window_copy_update_cursor(wme, x, y, 0);
 }
 
@@ -7698,7 +7713,7 @@ window_copy_start_drag(struct client *c, struct mouse_event *m)
 	data = wme->data;
 	inside_selection = window_copy_mouse_in_selection(wme, x, y,
 	    &on_start, &on_end);
-	x = window_copy_cursor_unoffset(wme, x, screen_size_x(&data->screen));
+	x = window_copy_cursor_unoffset(wme, x);
 	yg = screen_hsize(data->backing) + y - data->oy;
 
 	/* Keep word or line selection when dragging from its original range. */
@@ -7771,7 +7786,7 @@ window_copy_drag_update(struct client *c, struct mouse_event *m)
 
 	if (cmd_mouse_at(wp, m, &x, &y, 0) != 0)
 		return;
-	x = window_copy_cursor_unoffset(wme, x, screen_size_x(&data->screen));
+	x = window_copy_cursor_unoffset(wme, x);
 	old_cx = data->cx;
 	old_cy = data->cy;
 

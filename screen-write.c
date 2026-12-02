@@ -1,4 +1,4 @@
-/* $OpenBSD: screen-write.c,v 1.326 2026/11/30 08:28:46 nicm Exp $ */
+/* $OpenBSD: screen-write.c,v 1.327 2026/12/02 12:09:48 nicm Exp $ */
 
 /*
  * Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -525,7 +525,7 @@ screen_write_start_batch(struct window_pane *wp)
 }
 
 /* Flush before operations which cannot be collected. */
-static void
+void
 screen_write_flush(struct screen_write_ctx *ctx)
 {
 	screen_write_collect_end(ctx);

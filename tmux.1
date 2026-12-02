@@ -1,4 +1,4 @@
-.\" $OpenBSD: tmux.1,v 1.1209 2026/12/01 05:47:45 nicm Exp $
+.\" $OpenBSD: tmux.1,v 1.1210 2026/12/02 12:09:48 nicm Exp $
 .\"
 .\" Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
 .\"
@@ -14,7 +14,7 @@
 .\" IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING
 .\" OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 .\"
-.Dd $Mdocdate: December 1 2026 $
+.Dd $Mdocdate: December 2 2026 $
 .Dt TMUX 1
 .Os
 .Sh NAME
@@ -6924,7 +6924,7 @@ is used for each hook.
 .Sh MOUSE SUPPORT
 If the
 .Ic mouse
-option is on (the default is off),
+option is on,
 .Nm
 allows mouse events to be bound as keys.
 The name of each key is made up of a mouse event (such as
@@ -7592,7 +7592,7 @@ The following variables are available, where appropriate:
 .It Li "copy_cursor_word" Ta "" Ta "Word under cursor in copy mode"
 .It Li "copy_cursor_x" Ta "" Ta "Cursor X position in copy mode"
 .It Li "copy_cursor_y" Ta "" Ta "Cursor Y position in copy mode"
-.It Li "copy_line_numbers" Ta "" Ta "1 if line numbers are shown in copy mode"
+.It Li "copy_line_numbers" Ta "" Ta "1 if line numbers are enabled in copy mode"
 .It Li "copy_position" Ta "" Ta "Position shown in the copy mode indicator"
 .It Li "copy_position_limit" Ta "" Ta "Limit shown in the copy mode indicator"
 .It Li "current_file" Ta "" Ta "Current configuration file"

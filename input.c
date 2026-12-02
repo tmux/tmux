@@ -1,4 +1,4 @@
-/* $OpenBSD: input.c,v 1.296 2026/11/26 19:54:42 nicm Exp $ */
+/* $OpenBSD: input.c,v 1.297 2026/12/02 12:09:48 nicm Exp $ */
 
 /*
  * Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -1228,7 +1228,7 @@ input_send_reply(struct input_ctx *ictx, const char *reply)
 }
 
 /* Reply to terminal query. */
-static void printflike(3, 4)
+void printflike(3, 4)
 input_reply(struct input_ctx *ictx, int add, const char *fmt, ...)
 {
 	struct input_request	*ir;
