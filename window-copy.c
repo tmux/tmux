@@ -1,4 +1,4 @@
-/* $OpenBSD: window-copy.c,v 1.456 2026/12/02 12:09:48 nicm Exp $ */
+/* $OpenBSD: window-copy.c,v 1.457 2026/12/02 13:04:29 nicm Exp $ */
 
 /*
  * Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -1271,7 +1271,7 @@ window_copy_resize(struct window_mode_entry *wme, u_int sx, u_int sy)
 	struct window_copy_mode_data	*data = wme->data;
 	struct screen			*s = &data->screen;
 	struct grid			*gd = data->backing->grid;
-	u_int				 cx, cy, wx, wy;
+	u_int				 cx, cy, wx, wy, mwx, mwy;
 	int				 reflow;
 
 	if (screen_size_x(s) == sx && screen_size_y(s) == sy)
@@ -1283,11 +1283,18 @@ window_copy_resize(struct window_mode_entry *wme, u_int sx, u_int sy)
 		data->oy = gd->hsize + data->cy;
 	cy = gd->hsize + data->cy - data->oy;
 	reflow = (gd->sx != sx);
-	if (reflow)
+	if (reflow) {
+		/* A refresh can shorten history. */
+		if (data->my >= gd->hsize + gd->sy)
+			data->my = gd->hsize + gd->sy - 1;
 		grid_wrap_position(gd, cx, cy, &wx, &wy);
+		grid_wrap_position(gd, data->mx, data->my, &mwx, &mwy);
+	}
 	screen_resize_cursor(data->backing, sx, sy, 1, 0, 0);
-	if (reflow)
+	if (reflow) {
 		grid_unwrap_position(gd, &cx, &cy, wx, wy);
+		grid_unwrap_position(gd, &data->mx, &data->my, mwx, mwy);
+	}
 
 	data->cx = cx;
 	if (cy < gd->hsize) {
