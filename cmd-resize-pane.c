@@ -168,8 +168,7 @@ cmd_resize_pane_exec(struct cmd *self, struct cmdq_item *item)
 			type = LAYOUT_LEFTRIGHT;
 
 		if (window_pane_is_floating(wp)) {
-			if (flag == 'L' || flag == 'U')
-				opposite = 1;
+			opposite = (flag == 'L' || flag == 'U');
 
 			if (layout_resize_floating_pane(wp, type, adjust,
 			    opposite, &cause) != 0) {
