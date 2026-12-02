@@ -709,7 +709,7 @@ spawn_editor(struct client *c, const char *buf, size_t len,
 	struct spawn_editor_state	*es;
 	struct spawn_context		 sc = { 0 };
 	struct session			*s = c->session;
-	struct winlink			*wl = s->curw;
+	struct winlink			*wl = active_get_effective_winlink(c, s);
 	struct window			*w = wl->window;
 	struct window_pane		*wp;
 	struct layout_cell		*lc;

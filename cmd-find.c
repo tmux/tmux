@@ -36,12 +36,14 @@ static const char *cmd_find_map_table(const char *[][2], const char *);
 
 static void	cmd_find_log_state(const char *, struct cmd_find_state *);
 static int	cmd_find_get_session(struct cmd_find_state *, const char *);
-static int	cmd_find_get_window(struct cmd_find_state *, const char *, int);
+static int	cmd_find_get_window(struct cmd_find_state *, const char *, int,
+		    struct client *);
 static int	cmd_find_get_window_with_session(struct cmd_find_state *,
-		    const char *);
-static int	cmd_find_get_pane(struct cmd_find_state *, const char *, int);
+		    const char *, struct client *);
+static int	cmd_find_get_pane(struct cmd_find_state *, const char *, int,
+		    struct client *);
 static int	cmd_find_get_pane_with_session(struct cmd_find_state *,
-		    const char *);
+		    const char *, struct client *);
 static int	cmd_find_get_pane_with_window(struct cmd_find_state *,
 		    const char *);
 
@@ -324,9 +326,21 @@ cmd_find_get_session(struct cmd_find_state *fs, const char *session)
 	return (-1);
 }
 
+/* Resolve the current window without losing the queue's target context. */
+static struct winlink *
+cmd_find_current_winlink(struct cmd_find_state *fs, struct client *c)
+{
+	if (!active_is_local_window(c, fs->s))
+		return (fs->s->curw);
+	if (fs->current != NULL && fs->current->s == fs->s)
+		return (fs->current->wl);
+	return (active_get_effective_winlink(c, fs->s));
+}
+
 /* Find window from string. Fills in s, wl, w. */
 static int
-cmd_find_get_window(struct cmd_find_state *fs, const char *window, int only)
+cmd_find_get_window(struct cmd_find_state *fs, const char *window, int only,
+    struct client *c)
 {
 	log_debug("%s: %s", __func__, window);
 
@@ -345,12 +359,12 @@ cmd_find_get_window(struct cmd_find_state *fs, const char *window, int only)
 	fs->s = fs->current->s;
 
 	/* We now only need to find the winlink in this session. */
-	if (cmd_find_get_window_with_session(fs, window) == 0)
+	if (cmd_find_get_window_with_session(fs, window, c) == 0)
 		return (0);
 
 	/* Otherwise try as a session itself. */
 	if (!only && cmd_find_get_session(fs, window) == 0) {
-		fs->wl = fs->s->curw;
+		fs->wl = cmd_find_current_winlink(fs, c);
 		fs->w = fs->wl->window;
 		if (~fs->flags & CMD_FIND_WINDOW_INDEX)
 			fs->idx = fs->wl->idx;
@@ -365,7 +379,8 @@ cmd_find_get_window(struct cmd_find_state *fs, const char *window, int only)
  * wl and w.
  */
 static int
-cmd_find_get_window_with_session(struct cmd_find_state *fs, const char *window)
+cmd_find_get_window_with_session(struct cmd_find_state *fs, const char *window,
+    struct client *c)
 {
 	struct winlink	*wl;
 	const char	*errstr;
@@ -379,7 +394,7 @@ cmd_find_get_window_with_session(struct cmd_find_state *fs, const char *window)
 	 * Start with the current window as the default. So if only an index is
 	 * found, the window will be the current.
 	 */
-	fs->wl = fs->s->curw;
+	fs->wl = cmd_find_current_winlink(fs, c);
 	fs->w = fs->wl->window;
 
 	/*
@@ -410,20 +425,20 @@ cmd_find_get_window_with_session(struct cmd_find_state *fs, const char *window)
 		s = fs->s;
 		if (fs->flags & CMD_FIND_WINDOW_INDEX) {
 			if (window[0] == '+') {
-				if (INT_MAX - s->curw->idx < n)
+				if (INT_MAX - fs->wl->idx < n)
 					return (-1);
-				fs->idx = s->curw->idx + n;
+				fs->idx = fs->wl->idx + n;
 			} else {
-				if (n > s->curw->idx)
+				if (n > fs->wl->idx)
 					return (-1);
-				fs->idx = s->curw->idx - n;
+				fs->idx = fs->wl->idx - n;
 			}
 			return (0);
 		}
 		if (window[0] == '+')
-			fs->wl = winlink_next_by_number(s->curw, s, n);
+			fs->wl = winlink_next_by_number(fs->wl, s, n);
 		else
-			fs->wl = winlink_previous_by_number(s->curw, s, n);
+			fs->wl = winlink_previous_by_number(fs->wl, s, n);
 		if (fs->wl != NULL) {
 			fs->idx = fs->wl->idx;
 			fs->w = fs->wl->window;
@@ -434,7 +449,7 @@ cmd_find_get_window_with_session(struct cmd_find_state *fs, const char *window)
 	/* Try special characters. */
 	if (!exact) {
 		if (strcmp(window, "!") == 0) {
-			fs->wl = TAILQ_FIRST(&fs->s->lastw);
+			fs->wl = active_get_last_winlink(c, fs->s);
 			if (fs->wl == NULL)
 				return (-1);
 			fs->idx = fs->wl->idx;
@@ -528,7 +543,8 @@ cmd_find_get_window_with_session(struct cmd_find_state *fs, const char *window)
 
 /* Find pane from string. Fills in s, wl, w, wp. */
 static int
-cmd_find_get_pane(struct cmd_find_state *fs, const char *pane, int only)
+cmd_find_get_pane(struct cmd_find_state *fs, const char *pane, int only,
+    struct client *c)
 {
 	log_debug("%s: %s", __func__, pane);
 
@@ -552,7 +568,7 @@ cmd_find_get_pane(struct cmd_find_state *fs, const char *pane, int only)
 		return (0);
 
 	/* Otherwise try as a window itself (this will also try as session). */
-	if (!only && cmd_find_get_window(fs, pane, 0) == 0) {
+	if (!only && cmd_find_get_window(fs, pane, 0, c) == 0) {
 		fs->wp = fs->w->active;
 		return (0);
 	}
@@ -565,7 +581,8 @@ cmd_find_get_pane(struct cmd_find_state *fs, const char *pane, int only)
  * and w and wp.
  */
 static int
-cmd_find_get_pane_with_session(struct cmd_find_state *fs, const char *pane)
+cmd_find_get_pane_with_session(struct cmd_find_state *fs, const char *pane,
+    struct client *c)
 {
 	log_debug("%s: %s", __func__, pane);
 
@@ -579,7 +596,7 @@ cmd_find_get_pane_with_session(struct cmd_find_state *fs, const char *pane)
 	}
 
 	/* Otherwise use the current window. */
-	fs->wl = fs->s->curw;
+	fs->wl = cmd_find_current_winlink(fs, c);
 	fs->idx = fs->wl->idx;
 	fs->w = fs->wl->window;
 
@@ -1007,7 +1024,7 @@ int
 cmd_find_target(struct cmd_find_state *fs, struct cmdq_item *item,
     const char *target, enum cmd_find_type type, int flags)
 {
-	struct client		*c;
+	struct client		*c = cmdq_get_client(item);
 	struct cmd_find_state	 current;
 	char			*colon, *period, *copy = NULL, tmp[256];
 	const char		*session, *window, *pane, *s;
@@ -1212,7 +1229,7 @@ cmd_find_target(struct cmd_find_state *fs, struct cmdq_item *item,
 
 		/* If window and pane are NULL, use that session's current. */
 		if (window == NULL && pane == NULL) {
-			fs->wl = fs->s->curw;
+			fs->wl = cmd_find_current_winlink(fs, c);
 			fs->idx = -1;
 			fs->w = fs->wl->window;
 			fs->wp = fs->w->active;
@@ -1222,7 +1239,7 @@ cmd_find_target(struct cmd_find_state *fs, struct cmdq_item *item,
 		/* If window is present but pane not, find window in session. */
 		if (window != NULL && pane == NULL) {
 			/* This will fill in winlink and window. */
-			if (cmd_find_get_window_with_session(fs, window) != 0)
+			if (cmd_find_get_window_with_session(fs, window, c) != 0)
 				goto no_window;
 			if (fs->wl != NULL) /* can be NULL if index only */
 				fs->wp = fs->wl->window->active;
@@ -1232,7 +1249,7 @@ cmd_find_target(struct cmd_find_state *fs, struct cmdq_item *item,
 		/* If pane is present but window not, find pane. */
 		if (window == NULL && pane != NULL) {
 			/* This will fill in winlink and window and pane. */
-			if (cmd_find_get_pane_with_session(fs, pane) != 0)
+			if (cmd_find_get_pane_with_session(fs, pane, c) != 0)
 				goto no_pane;
 			goto found;
 		}
@@ -1241,7 +1258,7 @@ cmd_find_target(struct cmd_find_state *fs, struct cmdq_item *item,
 		 * If window and pane are present, find both in session. This
 		 * will fill in winlink and window.
 		 */
-		if (cmd_find_get_window_with_session(fs, window) != 0)
+		if (cmd_find_get_window_with_session(fs, window, c) != 0)
 			goto no_window;
 		/* This will fill in pane. */
 		if (cmd_find_get_pane_with_window(fs, pane) != 0)
@@ -1252,7 +1269,7 @@ cmd_find_target(struct cmd_find_state *fs, struct cmdq_item *item,
 	/* No session. If window and pane, try them. */
 	if (window != NULL && pane != NULL) {
 		/* This will fill in session, winlink and window. */
-		if (cmd_find_get_window(fs, window, window_only) != 0)
+		if (cmd_find_get_window(fs, window, window_only, c) != 0)
 			goto no_window;
 		/* This will fill in pane. */
 		if (cmd_find_get_pane_with_window(fs, pane) != 0)
@@ -1263,7 +1280,7 @@ cmd_find_target(struct cmd_find_state *fs, struct cmdq_item *item,
 	/* If just window is present, try it. */
 	if (window != NULL && pane == NULL) {
 		/* This will fill in session, winlink and window. */
-		if (cmd_find_get_window(fs, window, window_only) != 0)
+		if (cmd_find_get_window(fs, window, window_only, c) != 0)
 			goto no_window;
 		if (fs->wl != NULL) /* can be NULL if index only */
 			fs->wp = fs->wl->window->active;
@@ -1273,7 +1290,7 @@ cmd_find_target(struct cmd_find_state *fs, struct cmdq_item *item,
 	/* If just pane is present, try it. */
 	if (window == NULL && pane != NULL) {
 		/* This will fill in session, winlink, window and pane. */
-		if (cmd_find_get_pane(fs, pane, pane_only) != 0)
+		if (cmd_find_get_pane(fs, pane, pane_only, c) != 0)
 			goto no_pane;
 		goto found;
 	}

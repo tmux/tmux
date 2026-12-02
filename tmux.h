@@ -2947,6 +2947,7 @@ void		 active_set_local_window(struct client *, struct session *,
 		     enum active_window_mode);
 struct winlink	*active_get_effective_winlink(struct client *,
 		     struct session *);
+struct winlink	*active_get_last_winlink(struct client *, struct session *);
 struct window	*active_get_effective_window(struct client *,
 		     struct session *);
 int		 active_select_window(struct client *, struct session *,

@@ -2034,16 +2034,17 @@ server_client_loop(void)
 static void
 server_client_check_window_resize(struct window *w)
 {
-	struct winlink	*wl;
+	struct client	*c;
 
 	if (~w->flags & WINDOW_RESIZE)
 		return;
 
-	TAILQ_FOREACH(wl, &w->winlinks, wentry) {
-		if (wl->session->attached != 0 && wl->session->curw == wl)
+	TAILQ_FOREACH(c, &clients, entry) {
+		if (c->session != NULL &&
+		    active_get_effective_window(c, c->session) == w)
 			break;
 	}
-	if (wl == NULL)
+	if (c == NULL)
 		return;
 
 	log_debug("%s: resizing window @%u", __func__, w->id);

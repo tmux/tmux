@@ -3426,7 +3426,7 @@ static void *
 format_cb_window_last_flag(struct format_tree *ft)
 {
 	if (ft->wl != NULL) {
-		if (ft->wl == TAILQ_FIRST(&ft->wl->session->lastw))
+		if (active_is_last_window(ft->c, ft->wl->session, ft->wl))
 			return (xstrdup("1"));
 		return (xstrdup("0"));
 	}

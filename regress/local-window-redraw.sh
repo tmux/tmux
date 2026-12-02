@@ -56,6 +56,25 @@ sleep 0.2
 wait_for_output working $TMUX display-message -pt "$first" '#{pane_program_state}' || exit 1
 wait_for_output '' $TMUX display-message -pt "$second" '#{pane_program_state}' || exit 1
 
+# Deferred resizes must be applied even when no session has this as curw.
+$TMUX2 set -w -t local:1 aggressive-resize on || exit 1
+$TMUX resize-window -t "$first" -x60 -y16 || exit 1
+wait_for_output 60x16 $TMUX2 display-message -pt local:1 \
+    '#{window_width}x#{window_height}' || exit 1
+
+# The copy-mode editor belongs to the local window, not the shared window.
+printf '#!/bin/sh\nexec sleep 100\n' >"$TMP/editor" || exit 1
+chmod +x "$TMP/editor" || exit 1
+$TMUX2 set -g editor "$TMP/editor" || exit 1
+$TMUX2 bind -n F2 'copy-mode ; send-keys -X open-output -a' || exit 1
+$TMUX send-keys -t "$first" F2 || exit 1
+wait_for_output 2 $TMUX2 display-message -pt local:1 '#{window_panes}' || exit 1
+wait_for_output 1 $TMUX2 display-message -pt local:0 '#{window_panes}' || exit 1
+editor=$($TMUX2 display-message -pt local:1 '#{window_modal_pane}') || exit 1
+[ -n "$editor" ] || exit 1
+$TMUX2 kill-pane -t "$editor" || exit 1
+$TMUX2 send-keys -t local:1.0 -X cancel || exit 1
+
 # Losing the local client must send focus out for its displayed window.
 $TMUX2 set-hook -g pane-focus-out 'set -g @local-focus-out yes' || exit 1
 $TMUX kill-pane -t "$first" || exit 1

@@ -160,4 +160,30 @@ check_server 'aw:' '#{window_name}' 'w1'
 send1 'display-message -p -t "{current}" "C1_CURRENT #{window_name}"'
 wait_for "$OUT1" 'C1_CURRENT w3'
 
+# Relative targets and last-window formats use client-local selection/history.
+send1 'select-window -t :1'
+send1 'select-window -t :2'
+send1 'display-message -p -t :+ "C1_NEXT_TARGET #{window_name}"'
+send1 'display-message -p -t :- "C1_PREVIOUS_TARGET #{window_name}"'
+send1 'display-message -p -t :! "C1_LAST_TARGET #{window_name}"'
+send1 'display-message -p -t aw:! "C1_SESSION_LAST #{window_name}"'
+send1 'display-message -p -t aw: "C1_SESSION_CURRENT #{window_name}"'
+send1 'display-message -p -t :1 "C1_LOCAL_LAST_FLAG #{window_last_flag}"'
+send1 'display-message -p -t :0 "C1_SHARED_LAST_FLAG #{window_last_flag}"'
+send2 'display-message -p -t :0 "C2_SHARED_LAST_FLAG #{window_last_flag}"'
+wait_for "$OUT1" 'C1_NEXT_TARGET w0'
+wait_for "$OUT1" 'C1_PREVIOUS_TARGET w1'
+wait_for "$OUT1" 'C1_LAST_TARGET w1'
+wait_for "$OUT1" 'C1_SESSION_LAST w1'
+wait_for "$OUT1" 'C1_SESSION_CURRENT w3'
+wait_for "$OUT1" 'C1_LOCAL_LAST_FLAG 1'
+wait_for "$OUT1" 'C1_SHARED_LAST_FLAG 0'
+wait_for "$OUT2" 'C2_SHARED_LAST_FLAG 1'
+
+# Index offsets for window creation start at the local current window too.
+send1 'new-window -d -t :+1 -n relative'
+send1 'display-message -p -t relative "C1_RELATIVE_INDEX #{window_index}"'
+wait_for "$OUT1" 'C1_RELATIVE_INDEX 3'
+check_server 'aw:' '#{window_name}' 'w1'
+
 exit 0

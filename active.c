@@ -361,9 +361,9 @@ active_previous_window(struct client *c, struct session *s, int alert)
 	return (-1);
 }
 
-/* Select the last window. */
-int
-active_last_window(struct client *c, struct session *s)
+/* Return the last effective winlink for a client and session. */
+struct winlink *
+active_get_last_winlink(struct client *c, struct session *s)
 {
 	struct active_window	*aw;
 	struct winlink		*wl;
@@ -371,16 +371,25 @@ active_last_window(struct client *c, struct session *s)
 
 	aw = active_get(c, s);
 	if (aw == NULL)
-		return (session_last(s));
+		return (TAILQ_FIRST(&s->lastw));
 	while (!TAILQ_EMPTY(&aw->lastw)) {
 		window = TAILQ_FIRST(&aw->lastw)->window;
-
 		wl = winlink_find_by_window_id(&s->windows, window);
 		if (wl != NULL)
-			return (active_select_window(c, s, wl));
+			return (wl);
 		active_stack_remove(&aw->lastw, window);
 	}
-	return (-1);
+	return (NULL);
+}
+
+/* Select the last window. */
+int
+active_last_window(struct client *c, struct session *s)
+{
+	struct winlink	*wl;
+
+	wl = active_get_last_winlink(c, s);
+	return (active_select_window(c, s, wl));
 }
 
 /* Remove all state for a client. */
