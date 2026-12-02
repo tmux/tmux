@@ -1,4 +1,4 @@
-/* $OpenBSD: window-tree.c,v 1.102 2026/11/21 12:52:38 nicm Exp $ */
+/* $OpenBSD: window-tree.c,v 1.103 2026/12/02 15:08:43 nicm Exp $ */
 
 /*
  * Copyright (c) 2017 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -135,6 +135,12 @@ struct window_tree_modedata {
 	u_int				  start;
 	u_int				  end;
 	u_int				  each;
+};
+
+struct window_tree_rename {
+	struct window_tree_modedata	*data;
+	enum window_tree_type		 type;
+	char				*command;
 };
 
 static enum sort_order window_tree_order_seq[] = {
@@ -1087,6 +1093,9 @@ window_tree_sort(struct sort_criteria *sort_crit)
 
 static const char* window_tree_help_lines[] = {
 	"#[fg=themelightgrey]"
+	"          R #[#{E:tree-mode-border-style},acs]x#[default] "
+	"Rename selected item or pane title",
+	"#[fg=themelightgrey]"
 	"      Enter #[#{E:tree-mode-border-style},acs]x#[default] Choose selected item",
 	"#[fg=themelightgrey]"
 	"       S-Up #[#{E:tree-mode-border-style},acs]x#[default] Swap current and previous window",
@@ -1327,6 +1336,90 @@ window_tree_command_free(void *modedata)
 }
 
 static void
+window_tree_rename_free(void *arg)
+{
+	struct window_tree_rename	*rename = arg;
+
+	window_tree_destroy(rename->data);
+	free(rename->command);
+	free(rename);
+}
+
+static enum prompt_result
+window_tree_rename_callback(struct client *c, void *arg, const char *s,
+    __unused enum prompt_key_result key)
+{
+	struct window_tree_rename	*rename = arg;
+	struct window_tree_modedata	*data = rename->data;
+	char				*name, *command, *error;
+	enum cmd_parse_status		 status;
+
+	if (s == NULL ||
+	    data->dead ||
+	    (*s == '\0' && rename->type != WINDOW_TREE_PANE)) {
+		return (PROMPT_CLOSE);
+	}
+
+	name = args_escape(s);
+	xasprintf(&command, "%s %s", rename->command, name);
+	free(name);
+	status = cmd_parse_and_append(command, NULL, c, NULL, &error);
+	free(command);
+	if (status == CMD_PARSE_ERROR) {
+		cmdq_append(c, cmdq_get_error(error));
+		free(error);
+	}
+
+	data->references++;
+	cmdq_append(c, cmdq_get_callback(window_tree_command_done, data));
+	return (PROMPT_CLOSE);
+}
+
+static void
+window_tree_rename(struct window_tree_modedata *data, struct client *c,
+    struct window_tree_itemdata *item)
+{
+	struct window_tree_rename	*rename;
+	struct session			*s;
+	struct winlink			*wl;
+	struct window_pane		*wp;
+	const char			*prompt, *input;
+	char				*command;
+
+	window_tree_pull_item(item, &s, &wl, &wp);
+	if (wp == NULL)
+		return;
+	switch (item->type) {
+	case WINDOW_TREE_SESSION:
+		prompt = "(session name) ";
+		input = s->name;
+		xasprintf(&command, "rename-session -nt $%u --", s->id);
+		break;
+	case WINDOW_TREE_WINDOW:
+		prompt = "(window name) ";
+		input = wl->window->name;
+		xasprintf(&command, "rename-window -nt @%u --", wl->window->id);
+		break;
+	case WINDOW_TREE_PANE:
+		prompt = "(pane title) ";
+		input = wp->base.title;
+		xasprintf(&command, "select-pane -nt %%%u -T", wp->id);
+		break;
+	default:
+		return;
+	}
+
+	rename = xmalloc(sizeof *rename);
+	rename->data = data;
+	rename->type = item->type;
+	rename->command = command;
+	data->references++;
+	mode_tree_set_prompt(data->data, c, prompt, input,
+	    PROMPT_TYPE_COMMAND, PROMPT_NOFORMAT,
+	    window_tree_rename_callback, window_tree_rename_free, rename);
+}
+
+static void
 window_tree_kill_each(__unused void *modedata, void *itemdata,
     __unused struct client *c, __unused key_code key)
 {
@@ -1488,6 +1581,9 @@ again:
 	}
 
 	switch (key) {
+	case 'R':
+		window_tree_rename(data, c, item);
+		break;
 	case '<':
 		data->offset--;
 		break;
