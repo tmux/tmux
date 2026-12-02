@@ -97,9 +97,16 @@ for command in back-to-indentation bottom-line top-line middle-line \
 	x "$command"
 done
 x goto-line 15
+
+x search-backward-text ree
 x set-mark
 x cursor-down
+$TMUX resize-window -t copy:0 -x10 || exit 1
 x jump-to-mark
+mark=$($TMUX display-message -p -t copy:0 \
+    '#{copy_cursor_x}:#{copy_cursor_line}') || exit 1
+[ "$mark" = '2:three' ] || fail "mark after resize: '$mark'"
+$TMUX resize-window -t copy:0 -x40 || exit 1
 
 # OSC 133 prompt and output markers support shell-integration navigation.
 x history-top
