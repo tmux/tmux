@@ -5743,10 +5743,9 @@ window_copy_write_one(struct window_mode_entry *wme,
 #ifdef ENABLE_IMAGES
 			if (image_grid_area_has_images(gd, fx, fy,
 			    gc.data.width, 1)) {
-				grid_view_set_cell(ctx->s->grid, px + fx, py,
-				    &gc);
-				screen_write_cursormove(ctx,
-				    px + fx + gc.data.width, py, 0);
+				grid_view_set_cell(ctx->s->grid, x, py, &gc);
+				screen_write_cursormove(ctx, x + gc.data.width,
+				    py, 0);
 				continue;
 			}
 #endif
@@ -5890,6 +5889,9 @@ window_copy_update_view(struct window_mode_entry *wme)
 	data->ox = ox;
 	data->line_width = width;
 	screen_set_selection_offset(&data->screen, width, ox);
+#ifdef ENABLE_IMAGES
+	data->image_base_set = 0;
+#endif
 	return (1);
 }
 
@@ -6039,7 +6041,7 @@ window_copy_write_line(struct window_mode_entry *wme,
 #ifdef ENABLE_IMAGES
 	image_grid_free_line(s->grid, &s->grid->linedata[s->grid->hsize + py]);
 	image_grid_copy_area(s->grid, width, s->grid->hsize + py,
-	    data->backing->grid, 0, hsize - data->oy + py, content_sx, 1);
+	    data->backing->grid, data->ox, hsize - data->oy + py, content_sx, 1);
 	if (data->image_refresh)
 		image_redraw_area(ctx, width, py, content_sx, 1);
 	flags = ctx->flags;
@@ -6134,14 +6136,13 @@ window_copy_redraw_lines(struct window_mode_entry *wme, u_int py, u_int ny)
 	struct screen			*s = &data->screen;
 	struct screen_write_ctx 	 ctx;
 
-#ifdef ENABLE_IMAGES
-	window_copy_update_image_refresh(data);
-#endif
-
 	if (window_copy_update_view(wme)) {
 		py = 0;
 		ny = screen_size_y(s);
 	}
+#ifdef ENABLE_IMAGES
+	window_copy_update_image_refresh(data);
+#endif
 
 	if (data->line_width != 0 || window_pane_scrollbar_overlay_visible(wp))
 		screen_write_start(&ctx, s);
