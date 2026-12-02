@@ -1,4 +1,4 @@
-/* $OpenBSD: grid.c,v 1.176 2026/12/02 11:46:31 nicm Exp $ */
+/* $OpenBSD: grid.c,v 1.177 2026/12/02 15:11:57 nicm Exp $ */
 
 /*
  * Copyright (c) 2008 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -1040,6 +1040,8 @@ grid_move_cells(struct grid *gd, u_int dx, u_int px, u_int py, u_int nx,
 #ifdef ENABLE_IMAGES
 	image_grid_move_cells(gd, dx, px, py, nx);
 #endif
+	if (gl->extdsize != 0)
+		gl->flags |= GRID_LINE_NEEDS_COMPACT;
 	memmove(&gl->celldata[dx], &gl->celldata[px],
 	    nx * sizeof *gl->celldata);
 	if (dx + nx > gl->cellused)

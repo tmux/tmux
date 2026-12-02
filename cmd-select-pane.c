@@ -1,4 +1,4 @@
-/* $OpenBSD: cmd-select-pane.c,v 1.79 2026/10/09 13:12:14 nicm Exp $ */
+/* $OpenBSD: cmd-select-pane.c,v 1.80 2026/12/02 15:08:43 nicm Exp $ */
 
 /*
  * Copyright (c) 2009 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -34,8 +34,8 @@ const struct cmd_entry cmd_select_pane_entry = {
 	.description = "Select or mark a pane.",
 	.alias = "selectp",
 
-	.args = { "DdegLlMmP:RT:t:UZ", 0, 0, NULL }, /* -P and -g deprecated */
-	.usage = "[-DdeLlMmRUZ] [-T title] " CMD_TARGET_PANE_USAGE,
+	.args = { "DdegLlMmnP:RT:t:UZ", 0, 0, NULL }, /* -P and -g deprecated */
+	.usage = "[-DdeLlMmnRUZ] [-T title] " CMD_TARGET_PANE_USAGE,
 
 	.target = { 't', CMD_FIND_PANE, 0 },
 
@@ -160,7 +160,7 @@ cmd_select_pane_exec(struct cmd *self, struct cmdq_item *item)
 	struct window_pane	*wp = target->wp, *lastwp;
 	struct options		*oo = wp->options;
 	char			*title;
-	const char		*style;
+	const char		*style, *Tflag;
 	struct options_entry	*o;
 	int			 visible, Zflag = args_has(args, 'Z');
 
@@ -256,8 +256,12 @@ cmd_select_pane_exec(struct cmd *self, struct cmdq_item *item)
 		return (CMD_RETURN_NORMAL);
 	}
 
-	if (args_has(args, 'T')) {
-		title = format_single_from_target(item, args_get(args, 'T'));
+	Tflag = args_get(args, 'T');
+	if (Tflag != NULL) {
+		if (args_has(args, 'n'))
+			title = xstrdup(Tflag);
+		else
+			title = format_single_from_target(item, Tflag);
 		if (screen_set_title(&wp->base, title, 0)) {
 			ep = event_payload_create();
 			cmd_find_from_pane(&fs, wp, 0);

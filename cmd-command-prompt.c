@@ -1,4 +1,4 @@
-/* $OpenBSD: cmd-command-prompt.c,v 1.78 2026/10/27 13:00:14 nicm Exp $ */
+/* $OpenBSD: cmd-command-prompt.c,v 1.79 2026/12/02 15:08:43 nicm Exp $ */
 
 /*
  * Copyright (c) 2008 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -86,6 +86,7 @@ cmd_command_prompt_exec(struct cmd *self, struct cmdq_item *item)
 	struct args			*args = cmd_get_args(self);
 	struct client			*tc = cmdq_get_target_client(item);
 	struct cmd_find_state		*target = cmdq_get_target(item);
+	struct cmd_find_state		*current = cmdq_get_current(item);
 	const char			*type, *s, *input;
 	struct cmd_command_prompt_cdata *cdata;
 	char				*tmp, *prompts, *prompt, *next_prompt;
@@ -184,6 +185,10 @@ cmd_command_prompt_exec(struct cmd *self, struct cmdq_item *item)
 		    cmd_command_prompt_free, cdata, cdata->flags,
 		    cdata->prompt_type);
 	} else {
+		if (args_has(args, 'I') &&
+		    !args_has(args, 't') &&
+		    cmd_find_valid_state(current))
+			target = current;
 		status_prompt_set(tc, target, cdata->prompts[0].prompt,
 		    cdata->prompts[0].input, cmd_command_prompt_callback,
 		    cmd_command_prompt_free, cdata, cdata->flags,
