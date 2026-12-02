@@ -1,4 +1,4 @@
-/* $OpenBSD: screen.c,v 1.114 2026/11/28 17:37:24 nicm Exp $ */
+/* $OpenBSD: screen.c,v 1.115 2026/12/02 12:09:48 nicm Exp $ */
 
 /*
  * Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -37,6 +37,7 @@ struct screen_sel {
 	u_int		 ey;
 
 	u_int		 clipx;
+	u_int		 offx;
 
 	struct grid_cell cell;
 };
@@ -508,9 +509,8 @@ screen_resize_y(struct screen *s, u_int sy, int eat_empty, u_int *cy)
 
 /* Set selection. */
 void
-screen_set_selection(struct screen *s, u_int sx, u_int sy,
-    u_int ex, u_int ey, u_int rectangle, u_int clipx, int modekeys,
-    struct grid_cell *gc)
+screen_set_selection(struct screen *s, u_int sx, u_int sy, u_int ex, u_int ey,
+    u_int rectangle, int modekeys, struct grid_cell *gc)
 {
 	if (s->sel == NULL)
 		s->sel = xcalloc(1, sizeof *s->sel);
@@ -524,7 +524,16 @@ screen_set_selection(struct screen *s, u_int sx, u_int sy,
 	s->sel->sy = sy;
 	s->sel->ex = ex;
 	s->sel->ey = ey;
-	s->sel->clipx = clipx;
+}
+
+/* Translate visible columns to selection coordinates. */
+void
+screen_set_selection_offset(struct screen *s, u_int clipx, u_int offx)
+{
+	if (s->sel != NULL) {
+		s->sel->clipx = clipx;
+		s->sel->offx = offx;
+	}
 }
 
 /* Clear selection. */
@@ -554,6 +563,7 @@ screen_check_selection(struct screen *s, u_int px, u_int py)
 		return (0);
 	if (px < sel->clipx)
 		return (0);
+	px = px - sel->clipx + sel->offx;
 
 	if (sel->rectangle) {
 		if (sel->sy < sel->ey) {

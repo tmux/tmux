@@ -1,4 +1,4 @@
-/* $OpenBSD: tmux.h,v 1.1511 2026/11/30 07:35:19 nicm Exp $ */
+/* $OpenBSD: tmux.h,v 1.1513 2026/12/02 12:09:48 nicm Exp $ */
 
 /*
  * Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -894,6 +894,7 @@ struct colour_palette {
 #define GRID_LINE_END_OUTPUT 0x80
 #define GRID_LINE_HYPERLINK 0x100
 #define GRID_LINE_END_OUTPUT_STATUS 0x200
+#define GRID_LINE_NEEDS_COMPACT 0x400
 
 /* All OSC 133 flags. */
 #define GRID_LINE_OSC133_FLAGS	  \
@@ -3854,7 +3855,8 @@ void	 screen_set_progress_bar(struct screen *, enum progress_bar_state, int);
 void	 screen_resize(struct screen *, u_int, u_int, int);
 void	 screen_resize_cursor(struct screen *, u_int, u_int, int, int, int);
 void	 screen_set_selection(struct screen *, u_int, u_int, u_int, u_int,
-	     u_int, u_int, int, struct grid_cell *);
+	     u_int, int, struct grid_cell *);
+void	 screen_set_selection_offset(struct screen *, u_int, u_int);
 void	 screen_clear_selection(struct screen *);
 void	 screen_hide_selection(struct screen *);
 int	 screen_check_selection(struct screen *, u_int, u_int);
