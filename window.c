@@ -1,4 +1,4 @@
-/* $OpenBSD: window.c,v 1.399 2026/11/26 08:00:21 nicm Exp $ */
+/* $OpenBSD: window.c,v 1.400 2026/12/02 13:07:21 nicm Exp $ */
 
 /*
  * Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -1826,6 +1826,8 @@ window_pane_set_mode(struct window_pane *wp, struct window_pane *swp,
 	wp->screen = wme->screen;
 
 	wp->flags |= (PANE_REDRAW|PANE_REDRAWSCROLLBAR|PANE_CHANGED);
+	if (mode == &window_copy_mode)
+		mode->resize(wme, wp->sx, wp->sy);
 	layout_fix_panes(w, NULL);
 
 	server_redraw_window_borders(wp->window);
