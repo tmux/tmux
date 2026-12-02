@@ -1,4 +1,4 @@
-/* $OpenBSD: grid.c,v 1.175 2026/11/30 08:28:46 nicm Exp $ */
+/* $OpenBSD: grid.c,v 1.176 2026/12/02 11:46:31 nicm Exp $ */
 
 /*
  * Copyright (c) 2008 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -205,14 +205,24 @@ grid_compact_line(struct grid_line *gl)
 	if (gl->extdsize == 0)
 		return;
 
-	for (px = 0; px < gl->cellsize; px++) {
-		gce = &gl->celldata[px];
-		if (gce->flags & GRID_FLAG_EXTENDED)
-			new_extdsize++;
-	}
+	if (gl->flags & GRID_LINE_NEEDS_COMPACT) {
+		for (px = 0; px < gl->cellsize; px++) {
+			gce = &gl->celldata[px];
+			if (gce->flags & GRID_FLAG_EXTENDED)
+				new_extdsize++;
+		}
+	} else
+		new_extdsize = gl->extdsize;
+	gl->flags &= ~GRID_LINE_NEEDS_COMPACT;
 
-	if (new_extdsize == gl->extdsize && gl->extdalloc == gl->extdsize)
+	if (new_extdsize == gl->extdsize) {
+		if (gl->extdalloc != new_extdsize) {
+			gl->extddata = xreallocarray(gl->extddata, new_extdsize,
+			    sizeof *gl->extddata);
+			gl->extdalloc = new_extdsize;
+		}
 		return;
+	}
 	if (new_extdsize == 0) {
 		free(gl->extddata);
 		gl->extddata = NULL;
@@ -1718,6 +1728,8 @@ grid_reflow_split(struct grid *target, struct grid *gd, u_int sx, u_int yy,
 	/* The first line keeps only the markers within its first at cells. */
 	memcpy(first, gl, sizeof *first);
 	first->cellsize = first->cellused = at;
+	if (first->extdsize != 0)
+		first->flags |= GRID_LINE_NEEDS_COMPACT;
 	first->flags &= ~GRID_LINE_OSC133_FLAGS;
 	first->flags |= GRID_LINE_WRAPPED;
 	memset(&first->osc133_data, 0, sizeof first->osc133_data);
@@ -1984,6 +1996,8 @@ grid_line_flags_string(int flags)
 		strlcat(s, "WRAPPED,", sizeof s);
 	if (flags & GRID_LINE_EXTENDED)
 		strlcat(s, "EXTENDED,", sizeof s);
+	if (flags & GRID_LINE_NEEDS_COMPACT)
+		strlcat(s, "NEEDS_COMPACT,", sizeof s);
 	if (flags & GRID_LINE_DEAD)
 		strlcat(s, "DEAD,", sizeof s);
 	if (flags & GRID_LINE_START_PROMPT)

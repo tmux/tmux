@@ -1,4 +1,4 @@
-/* $OpenBSD: tmux.h,v 1.1511 2026/11/30 07:35:19 nicm Exp $ */
+/* $OpenBSD: tmux.h,v 1.1512 2026/12/02 11:46:31 nicm Exp $ */
 
 /*
  * Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -887,6 +887,7 @@ struct colour_palette {
 #define GRID_LINE_END_OUTPUT 0x80
 #define GRID_LINE_HYPERLINK 0x100
 #define GRID_LINE_END_OUTPUT_STATUS 0x200
+#define GRID_LINE_NEEDS_COMPACT 0x400
 
 /* All OSC 133 flags. */
 #define GRID_LINE_OSC133_FLAGS	  \
