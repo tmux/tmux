@@ -631,7 +631,7 @@ window_has_floating_panes(struct window *w)
 	struct window_pane	*wp;
 
 	TAILQ_FOREACH(wp, &w->panes, entry) {
-		if (window_pane_is_floating(wp))
+		if (window_pane_is_floating_with_hidden(wp))
 			return (1);
 	}
 	return (0);

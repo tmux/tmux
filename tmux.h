@@ -4129,6 +4129,7 @@ typedef void (*mode_tree_sort_cb)(struct sort_criteria *);
 typedef void (*mode_tree_each_cb)(void *, void *, struct client *, key_code);
 typedef const char** (*mode_tree_help_cb)(u_int *, const char**);
 u_int	 mode_tree_count_tagged(struct mode_tree_data *);
+void	 mode_tree_untag(struct mode_tree_data *, uint64_t);
 void	*mode_tree_get_current(struct mode_tree_data *);
 const char *mode_tree_get_current_name(struct mode_tree_data *);
 void	 mode_tree_select_top(struct mode_tree_data *);
@@ -4146,6 +4147,7 @@ struct mode_tree_data *mode_tree_start(struct window_pane *, struct args *,
              mode_tree_swap_cb, mode_tree_sort_cb, mode_tree_help_cb, void *,
 	     const struct menu_item *, struct screen **);
 void	 mode_tree_zoom(struct mode_tree_data *, struct args *);
+void	 mode_tree_zoom_pane(struct mode_tree_data *);
 void	 mode_tree_build(struct mode_tree_data *);
 void	 mode_tree_free(struct mode_tree_data *);
 void	 mode_tree_resize(struct mode_tree_data *, u_int, u_int);
