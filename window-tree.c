@@ -35,6 +35,10 @@ static void		 window_tree_key(struct window_mode_entry *,
 			     struct client *, struct session *,
 			     struct winlink *, key_code, struct mouse_event *);
 
+static void		 window_tree_created(const char *,
+			     struct event_payload *, void *);
+static enum cmd_retval	 window_tree_create_done(struct cmdq_item *, void *);
+
 #define WINDOW_TREE_DEFAULT_COMMAND "switch-client -Zt '%%'"
 
 #define WINDOW_TREE_DEFAULT_FORMAT \
@@ -144,10 +148,9 @@ struct window_tree_rename {
 	char				*command;
 };
 
-/* Retain a creation command and its result until the tree is refreshed. */
 struct window_tree_create {
 	struct window_tree_modedata	*data;
-	struct cmdq_item			*command;
+	struct cmdq_item		*command;
 	struct events_sink		*created;
 	enum window_tree_type		 type;
 	int				 session;
@@ -1361,6 +1364,85 @@ window_tree_command_free(void *modedata)
 	window_tree_destroy(data);
 }
 
+/* Create a detached session or a window in the highlighted item's session. */
+static void
+window_tree_create(struct window_tree_modedata *data, struct client *c,
+    struct window_tree_itemdata *item, key_code key)
+{
+	struct window_tree_create	*create;
+	struct session			*s;
+	struct winlink			*wl;
+	struct window_pane		*wp;
+	struct cmd_find_state		 fs, *fsp = NULL;
+	struct cmd_parse_result		*pr;
+	struct cmdq_state		*state;
+	enum window_tree_type		 type;
+	const char			*event;
+	char				*command;
+
+	switch (key) {
+	case 's':
+		command = xstrdup("new-session -d");
+		event = "after-new-session";
+		type = WINDOW_TREE_SESSION;
+		break;
+	case 'w':
+		window_tree_pull_item(item, &s, &wl, &wp);
+		if (wp == NULL)
+			return;
+		cmd_find_from_winlink_pane(&fs, wl, wp, 0);
+		fsp = &fs;
+		xasprintf(&command, "new-window -d -t $%u:", s->id);
+		event = "after-new-window";
+		type = WINDOW_TREE_WINDOW;
+		break;
+	default:
+		return;
+	}
+
+	pr = cmd_parse_from_string(command, NULL);
+	if (pr->status != CMD_PARSE_SUCCESS)
+		fatalx("bad tree command: %s", command);
+	free(command);
+	state = cmdq_new_state(fsp, NULL, 0);
+	create = xcalloc(1, sizeof *create);
+	create->data = data;
+	create->command = cmdq_get_command(pr->cmdlist, state);
+	create->type = type;
+	create->session = -1;
+	create->window = -1;
+
+	/* Run the command, window_tree_created called on success. */
+	create->created = events_add_sink(event, window_tree_created, create);
+	cmdq_free_state(state);
+	cmd_list_free(pr->cmdlist);
+
+	data->references++;
+	cmdq_append(c, create->command);
+
+	/* Complete cleanup even if creation fails and no event is fired. */
+	cmdq_append(c, cmdq_get_callback(window_tree_create_done, create));
+}
+
+/* Capture this command's result before hooks can create other items. */
+static void
+window_tree_created(__unused const char *name, struct event_payload *ep,
+    void *arg)
+{
+	struct window_tree_create	*create = arg;
+	struct cmd_find_state		 fs;
+
+	if (event_payload_get_pointer(ep, "_cmdq_item") != create->command ||
+	    !event_payload_get_target(ep, &fs)) {
+		return;
+	}
+	create->session = fs.s->id;
+	if (create->type == WINDOW_TREE_WINDOW)
+		create->window = fs.w->id;
+	events_remove_sink(create->created);
+	create->created = NULL;
+}
+
 /* Refresh and select the created item after the command and its hooks. */
 static enum cmd_retval
 window_tree_create_done(__unused struct cmdq_item *item, void *arg)
@@ -1395,76 +1477,6 @@ window_tree_create_done(__unused struct cmdq_item *item, void *arg)
 	window_tree_destroy(data);
 	free(create);
 	return (CMD_RETURN_NORMAL);
-}
-
-/* Capture this command's result before hooks can create other items. */
-static void
-window_tree_created(__unused const char *name, struct event_payload *ep,
-    void *arg)
-{
-	struct window_tree_create	*create = arg;
-	struct cmd_find_state		 fs;
-
-	if (event_payload_get_pointer(ep, "_cmdq_item") != create->command ||
-	    !event_payload_get_target(ep, &fs)) {
-		return;
-	}
-	create->session = fs.s->id;
-	if (create->type == WINDOW_TREE_WINDOW)
-		create->window = fs.w->id;
-	events_remove_sink(create->created);
-	create->created = NULL;
-}
-
-/* Create a detached session or a window in the highlighted item's session. */
-static void
-window_tree_create(struct window_tree_modedata *data, struct client *c,
-    struct window_tree_itemdata *item, key_code key)
-{
-	struct window_tree_create	*create;
-	struct session			*s;
-	struct winlink			*wl;
-	struct window_pane		*wp;
-	struct cmd_find_state		 fs, *fsp = NULL;
-	struct cmd_parse_result		*pr;
-	struct cmdq_state		*state;
-	const char			*event;
-	char				*command;
-
-	if (key == 'w') {
-		window_tree_pull_item(item, &s, &wl, &wp);
-		if (wp == NULL)
-			return;
-		cmd_find_from_winlink_pane(&fs, wl, wp, 0);
-		fsp = &fs;
-		xasprintf(&command, "new-window -d -t $%u:", s->id);
-		event = "after-new-window";
-	} else {
-		command = xstrdup("new-session -d");
-		event = "after-new-session";
-	}
-
-	pr = cmd_parse_from_string(command, NULL);
-	if (pr->status != CMD_PARSE_SUCCESS)
-		fatalx("bad tree command: %s", command);
-	free(command);
-	state = cmdq_new_state(fsp, NULL, 0);
-	create = xcalloc(1, sizeof *create);
-	create->data = data;
-	create->command = cmdq_get_command(pr->cmdlist, state);
-	if (key == 'w')
-		create->type = WINDOW_TREE_WINDOW;
-	else
-		create->type = WINDOW_TREE_SESSION;
-	create->session = -1;
-	create->window = -1;
-	create->created = events_add_sink(event, window_tree_created, create);
-	cmdq_free_state(state);
-	cmd_list_free(pr->cmdlist);
-
-	data->references++;
-	cmdq_append(c, create->command);
-	cmdq_append(c, cmdq_get_callback(window_tree_create_done, create));
 }
 
 static void
