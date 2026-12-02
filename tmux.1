@@ -3137,6 +3137,8 @@ The following keys may be used in tree mode:
 .It Li "M\-\-" Ta "Collapse all items"
 .It Li "x" Ta "Kill selected item"
 .It Li "X" Ta "Kill tagged items"
+.It Li "s" Ta "Create a new session"
+.It Li "w" Ta "Create a window in the selected item's session"
 .It Li "R" Ta "Rename the selected session, window or pane title"
 .It Li "<" Ta "Scroll list of previews left"
 .It Li ">" Ta "Scroll list of previews right"
@@ -3159,6 +3161,13 @@ The following keys may be used in tree mode:
 .It Li "F1 or C\-h" Ta "Display help"
 .It Li "q" Ta "Exit mode"
 .El
+.Pp
+The
+.Ql s
+and
+.Ql w
+keys create an item with its default name without leaving tree mode.
+The new item's branch is expanded and the item is selected.
 .Pp
 After a session, window or pane is chosen, the first instance of
 .Ql %%
