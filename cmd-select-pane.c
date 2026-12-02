@@ -34,8 +34,8 @@ const struct cmd_entry cmd_select_pane_entry = {
 	.description = "Select or mark a pane.",
 	.alias = "selectp",
 
-	.args = { "DdegLlMmP:RT:t:UZ", 0, 0, NULL }, /* -P and -g deprecated */
-	.usage = "[-DdeLlMmRUZ] [-T title] " CMD_TARGET_PANE_USAGE,
+	.args = { "DdegLlMmnP:RT:t:UZ", 0, 0, NULL }, /* -P and -g deprecated */
+	.usage = "[-DdeLlMmnRUZ] [-T title] " CMD_TARGET_PANE_USAGE,
 
 	.target = { 't', CMD_FIND_PANE, 0 },
 
@@ -257,7 +257,12 @@ cmd_select_pane_exec(struct cmd *self, struct cmdq_item *item)
 	}
 
 	if (args_has(args, 'T')) {
-		title = format_single_from_target(item, args_get(args, 'T'));
+		if (args_has(args, 'n'))
+			title = xstrdup(args_get(args, 'T'));
+		else {
+			title = format_single_from_target(item,
+			    args_get(args, 'T'));
+		}
 		if (screen_set_title(&wp->base, title, 0)) {
 			ep = event_payload_create();
 			cmd_find_from_pane(&fs, wp, 0);

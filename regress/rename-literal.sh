@@ -46,24 +46,40 @@ prompt_closed()
 $TMUX new -d -s original -n original -x 100 -y 30 cat || exit 1
 sid=$($TMUX display -p '#{session_id}')
 wid=$($TMUX display -p '#{window_id}')
+pane=$($TMUX display -p '#{pane_id}')
 
-# Commands without -l retain their existing format expansion.
+# Commands without -n retain their existing format expansion.
 $TMUX rename-session -t "$sid" 'expanded-#{session_name}' || exit 1
 wait_for_output expanded-original $TMUX display -p -t "$sid:" \
     '#{session_name}' || fail "session name format was not expanded"
 $TMUX rename-window -t "$wid" 'expanded-#{window_name}' || exit 1
 wait_for_output expanded-original $TMUX display -p -t "$wid" \
     '#{window_name}' || fail "window name format was not expanded"
+$TMUX select-pane -t "$pane" -T original || exit 1
+$TMUX select-pane -t "$pane" -T 'expanded-#{pane_title}' || exit 1
+wait_for_output expanded-original $TMUX display -p -t "$pane" \
+    '#{pane_title}' || fail "pane title format was not expanded"
 
 # Literal arguments preserve both long and short formats and escaped hashes.
 session_name='session #{session_name} #S ## %1'
 window_name='window #{window_name} #W ## %1'
-$TMUX rename-session -lt "$sid" -- "$session_name" || exit 1
+pane_title='pane #{pane_title} #T ## %1'
+$TMUX rename-session -nt "$sid" -- "$session_name" || exit 1
 wait_for_output "$session_name" $TMUX display -p -t "$sid:" \
     '#{session_name}' || fail "literal session name was expanded"
-$TMUX rename-window -lt "$wid" -- "$window_name" || exit 1
+$TMUX rename-window -nt "$wid" -- "$window_name" || exit 1
 wait_for_output "$window_name" $TMUX display -p -t "$wid" \
     '#{window_name}' || fail "literal window name was expanded"
+$TMUX select-pane -nt "$pane" -T "$pane_title" || exit 1
+wait_for_output "$pane_title" $TMUX display -p -t "$pane" \
+    '#{pane_title}' || fail "literal pane title was expanded"
+
+# The existing -l flag continues to select the previous pane.
+other=$($TMUX split-window -d -P -F '#{pane_id}' -t "$pane" cat) || exit 1
+$TMUX select-pane -t "$other" || exit 1
+$TMUX select-pane -lt "$pane" || exit 1
+wait_for_output "$pane" $TMUX display -p -t "$wid" '#{pane_id}' ||
+    fail "select-pane -l did not select the previous pane"
 
 $TMUX2 new -d -s out -x 100 -y 30 "$TMUX attach" || exit 1
 wait_for_clients 1 $TMUX || fail "client did not attach"
@@ -86,5 +102,45 @@ wait_until prompt_closed '(rename-window)' ||
     fail "window rename prompt did not close"
 wait_for_output "$window_name" $TMUX display -p -t "$wid" \
     '#{window_name}' || fail "default window binding expanded formats"
+
+keys C-b T
+wait_for_text "(select-pane) $pane_title" capture ||
+    fail "pane title prompt was not prefilled"
+keys Enter
+wait_until prompt_closed '(select-pane)' ||
+    fail "pane title prompt did not close"
+wait_for_output "$pane_title" $TMUX display -p -t "$pane" \
+    '#{pane_title}' || fail "default pane title binding expanded formats"
+
+# The window menu uses the same literal rename behavior.
+keys C-b '<'
+wait_for_text Rename capture || fail "window menu did not open"
+keys n
+wait_for_text "(rename-window) $window_name" capture ||
+    fail "window menu rename prompt was not prefilled"
+keys Enter
+wait_until prompt_closed '(rename-window)' ||
+    fail "window menu rename prompt did not close"
+wait_for_output "$window_name" $TMUX display -p -t "$wid" \
+    '#{window_name}' || fail "window menu rename expanded formats"
+
+# Open the session menu with a right click on the status-left area.
+$TMUX set -g mouse on || exit 1
+$TMUX set -g status-left SESSION || exit 1
+wait_for_text SESSION capture || fail "status-left did not update"
+row=$($TMUX list-clients -F '#{client_height}')
+seq=$(printf '\033[<2;1;%sM' "$row")
+keys -l "$seq"
+wait_for_text Rename capture || fail "session menu did not open"
+keys r
+seq=$(printf '\033[<2;1;%sm' "$row")
+keys -l "$seq"
+wait_for_text "(rename-session) $session_name" capture ||
+    fail "session menu rename prompt was not prefilled"
+keys Enter
+wait_until prompt_closed '(rename-session)' ||
+    fail "session menu rename prompt did not close"
+wait_for_output "$session_name" $TMUX display -p -t "$sid:" \
+    '#{session_name}' || fail "session menu rename expanded formats"
 
 exit 0

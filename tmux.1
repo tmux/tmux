@@ -1596,7 +1596,7 @@ See the
 option.
 .Tg rename
 .It Xo Ic rename\-session
-.Op Fl l
+.Op Fl n
 .Op Fl t Ar target\-session
 .Ar new\-name
 .Xc
@@ -1604,7 +1604,7 @@ option.
 Rename the session to
 .Ar new\-name .
 The name is expanded as a format unless
-.Fl l
+.Fl n
 is given.
 .It Xo Ic server\-access
 .Op Fl adglrw
@@ -3987,7 +3987,7 @@ With
 move to the previous window with an alert.
 .Tg renamew
 .It Xo Ic rename\-window
-.Op Fl l
+.Op Fl n
 .Op Fl t Ar target\-window
 .Ar new\-name
 .Xc
@@ -3997,7 +3997,7 @@ Rename the current window, or the window at
 if specified, to
 .Ar new\-name .
 The name is expanded as a format unless
-.Fl l
+.Fl n
 is given.
 .Tg resizep
 .It Xo Ic resize\-pane
@@ -4186,7 +4186,7 @@ applies the last set layout if possible (undoes the most recent layout change).
 spreads the current pane and any panes next to it out evenly.
 .Tg selectp
 .It Xo Ic select\-pane
-.Op Fl DdeLlMmRUZ
+.Op Fl DdeLlMmnRUZ
 .Op Fl T Ar title
 .Op Fl t Ar target\-pane
 .Xc
@@ -4214,6 +4214,9 @@ enables or
 disables input to the pane.
 .Fl T
 sets the pane title.
+The title is expanded as a format unless
+.Fl n
+is given.
 .Pp
 .Fl m
 and

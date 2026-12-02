@@ -127,12 +127,15 @@ keys R
 wait_for_text '(pane title) old pane title' capture ||
     fail "pane title was not prefilled"
 keys C-u
-pane_title="pane 'title'; %1"
+pane_title="pane 'title'; %1 #{pane_title} #T ##"
 keys -l "$pane_title"
 keys Enter
 wait_for_output "$pane_title" $TMUX display -p -t "$pane" \
     '#{pane_title}' || fail "pane title rename failed"
 check_selected "(pane title) $pane_title"
+keys R Enter
+wait_for_output "$pane_title" $TMUX display -p -t "$pane" \
+    '#{pane_title}' || fail "accepting the pane title expanded formats"
 wait_for_output "$window_name" $TMUX display -p -t "$wid" \
     '#{window_name}' || fail "pane rename changed the window name"
 

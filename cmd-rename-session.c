@@ -35,8 +35,8 @@ const struct cmd_entry cmd_rename_session_entry = {
 	.description = "Rename a session.",
 	.alias = "rename",
 
-	.args = { "lt:", 1, 1, NULL },
-	.usage = "[-l] " CMD_TARGET_SESSION_USAGE " new-name",
+	.args = { "nt:", 1, 1, NULL },
+	.usage = "[-n] " CMD_TARGET_SESSION_USAGE " new-name",
 
 	.target = { 't', CMD_FIND_SESSION, 0 },
 
@@ -54,7 +54,7 @@ cmd_rename_session_exec(struct cmd *self, struct cmdq_item *item)
 	struct cmd_find_state	 fs;
 	char			*newname, *tmp;
 
-	if (args_has(args, 'l'))
+	if (args_has(args, 'n'))
 		tmp = xstrdup(args_string(args, 0));
 	else
 		tmp = format_single_from_target(item, args_string(args, 0));
