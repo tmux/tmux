@@ -1,4 +1,4 @@
-/* $OpenBSD: alerts.c,v 1.35 2026/07/10 13:38:45 nicm Exp $ */
+/* $OpenBSD: alerts.c,v 1.36 2026/12/03 06:25:16 nicm Exp $ */
 
 /*
  * Copyright (c) 2015 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -27,7 +27,6 @@ static int	alerts_fired;
 static void	alerts_timer(int, short, void *);
 static int	alerts_enabled(struct window *, int);
 static void	alerts_callback(int, short, void *);
-static void	alerts_reset(struct window *);
 
 static int	alerts_action_applies(struct winlink *, const char *);
 static int	alerts_check_all(struct window *);
@@ -127,15 +126,6 @@ alerts_enabled(struct window *w, int flags)
 }
 
 void
-alerts_reset_all(void)
-{
-	struct window	*w;
-
-	RB_FOREACH(w, windows, &windows)
-		alerts_reset(w);
-}
-
-static void
 alerts_reset(struct window *w)
 {
 	struct timeval	tv;
