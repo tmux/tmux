@@ -107,7 +107,7 @@ check_key()
 
 	: >"$OUT"
 	$TMUX respawn-pane -k -t: \
-	    "stty raw -echo; printf '\033[>%su' '$flags'; dd bs=1 count=$count 2>/dev/null | od -An -v -t x1 >'$OUT'; sleep 5" || exit 1
+	    "stty raw -echo; printf '${4}\033[>%su' '$flags'; dd bs=1 count=$count 2>/dev/null | od -An -v -t x1 >'$OUT'; sleep 5" || exit 1
 	wait_for_mode "Kitty $flags" || exit 1
 	$TMUX send-keys -t: "$key" || exit 1
 	wait_for_capture || exit 1
@@ -136,6 +136,16 @@ check_key 1 C-A 1b5b39373b3675
 check_key 1 M-Z 1b5b3132323b3475
 check_key 1 C-é 1b5b3233333b3575
 check_key 1 C-😀 1b5b3132383531323b3575
+
+# Function keys use canonical CSI sequences under flag 1 as well.
+check_key 1 F1 1b5b50
+check_key 1 F2 1b5b51
+check_key 1 F3 1b5b31337e
+check_key 1 F4 1b5b53
+check_key 1 Home 1b5b48
+check_key 1 End 1b5b46
+check_key 1 Up 1b5b41 '\033[?1h'
+check_key 1 Down 1b5b42 '\033[?1h'
 
 # Modified F3 must be distinct from a cursor position report under flag 1.
 check_key 1 S-F3 1b5b31333b327e

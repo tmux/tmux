@@ -3240,7 +3240,6 @@ int	tty_open(struct tty *, char **);
 void	tty_close(struct tty *);
 void	tty_free(struct tty *);
 void	tty_update_features(struct tty *);
-void	tty_update_kitty(struct tty *, struct screen *);
 void	tty_set_selection(struct tty *, const char *, const char *, size_t);
 void	tty_write(void (*)(struct tty *, const struct tty_ctx *),
 	    struct tty_ctx *);
@@ -3319,6 +3318,7 @@ int		tty_keys_colours(struct tty *, const char *, size_t, size_t *,
 		     int *, int *);
 
 /* tty-kitty.c */
+void		tty_update_kitty(struct tty *, struct screen *);
 int		tty_keys_kitty(struct tty *, const char *, size_t, size_t *,
 		     key_code *);
 int		tty_keys_kitty_query(struct tty *, const char *, size_t,
@@ -3510,6 +3510,7 @@ struct key_table *key_bindings_first_table(void);
 struct key_table *key_bindings_next_table(struct key_table *);
 void	 key_bindings_unref_table(struct key_table *);
 struct key_binding *key_bindings_get(struct key_table *, key_code);
+struct key_binding *key_bindings_get_for_key(struct key_table *, key_code);
 struct key_binding *key_bindings_get_default(struct key_table *, key_code);
 struct key_binding *key_bindings_first(struct key_table *);
 struct key_binding *key_bindings_next(struct key_table *, struct key_binding *);
@@ -3729,6 +3730,7 @@ void	 input_cancel_requests(struct client *);
 
 /* input-key.c */
 void	 input_key_build(void);
+key_code input_key_keypad_to_standard(key_code);
 int	 input_key_pane(struct window_pane *, key_code, struct mouse_event *);
 int	 input_key(struct screen *, struct bufferevent *, key_code);
 int	 input_key_get_mouse(struct screen *, struct mouse_event *, u_int,

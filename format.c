@@ -1673,9 +1673,9 @@ format_cb_client_key_mode(struct format_tree *ft)
 
 	/* This mirrors the choice made in tty_update_features(). */
 	kitty = (c->tty.term->flags & TERM_KITTYKEYS) != 0;
-	eks = options_get_number(global_options, "extended-keys") != 0;
-	if (kitty)
-		eks = 0;
+	eks = 0;
+	if (!kitty)
+		eks = options_get_number(global_options, "extended-keys") != 0;
 	if (eks && tty_term_has(c->tty.term, TTYC_ENEKS))
 		mode = "Ext";
 	else

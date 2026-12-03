@@ -318,7 +318,6 @@ enum input_csi_type {
 	INPUT_CSI_XDA
 };
 
-
 /* Input transition. */
 struct input_transition {
 	int				first;

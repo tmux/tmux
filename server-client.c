@@ -1620,7 +1620,7 @@ try_again:
 	if (c->flags & CLIENT_REPEAT)
 		log_debug("currently repeating");
 
-	bd = key_bindings_get(table, key0);
+	bd = key_bindings_get_for_key(table, key0);
 
 	/*
 	 * If prefix-timeout is enabled and we're in the prefix table, see if

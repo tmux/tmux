@@ -63,6 +63,7 @@ fi
 # Modifiers, including the Kitty-only Super and Hyper.
 assert_key 'Escape [97;2u' 'A'
 assert_key 'Escape [97;3u' 'M-a'
+assert_key 'Escape [97;4u' 'M-A'
 assert_key 'Escape [97;5u' 'C-a'
 assert_key 'Escape [97;6u' 'C-S-a'
 assert_key 'Escape [97;7u' 'C-M-a'

@@ -155,7 +155,8 @@ input_kitty_reset(struct screen *s)
 void
 input_kitty_alternate_on(struct screen *s)
 {
-	s->saved_kitty_keys = s->kitty_keys;
+	memcpy(&s->saved_kitty_keys, &s->kitty_keys,
+	    sizeof s->saved_kitty_keys);
 	input_kitty_reset(s);
 }
 
@@ -163,7 +164,7 @@ input_kitty_alternate_on(struct screen *s)
 void
 input_kitty_alternate_off(struct screen *s)
 {
-	s->kitty_keys = s->saved_kitty_keys;
+	memcpy(&s->kitty_keys, &s->saved_kitty_keys, sizeof s->kitty_keys);
 	memset(&s->saved_kitty_keys, 0, sizeof s->saved_kitty_keys);
 }
 
@@ -258,21 +259,12 @@ input_key_kitty(struct screen *s, struct bufferevent *bev, key_code key)
 	    (KEYC_SHIFT|KEYC_META|KEYC_CTRL|KEYC_SUPER|KEYC_HYPER);
 	ikk = input_kitty_lookup(key);
 	if (ikk != NULL) {
-		if ((flags & KITTY_KEY_REPORT_ALL) == 0) {
-			/* Keep unmodified keys usable after a crash. */
-			if (modifiers == 0 &&
-			    (ikk->key == C0_CR || ikk->key == C0_HT ||
-			     ikk->key == KEYC_BSPACE)) {
-				return (-1);
-			}
-
-			/* Distinguish modified F3 from cursor reports. */
-			if (ikk->final != 'u' &&
-			    (~key & KEYC_KEYPAD) &&
-			    (modifiers & (KEYC_SUPER|KEYC_HYPER)) == 0 &&
-			    (ikk->key != KEYC_F3 || modifiers == 0)) {
-				return (-1);
-			}
+		/* Keep unmodified keys usable after a crash. */
+		if ((flags & KITTY_KEY_REPORT_ALL) == 0 &&
+		    modifiers == 0 &&
+		    (ikk->key == C0_CR || ikk->key == C0_HT ||
+		     ikk->key == KEYC_BSPACE)) {
+			return (-1);
 		}
 		number = ikk->number;
 		modifier = input_kitty_modifiers(key);

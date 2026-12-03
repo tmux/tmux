@@ -60,8 +60,10 @@ for case in ("detect", "enable-later", "disabled", "forced"):
     try:
         run("new-session", "-d", "-s", "keyboard", "-x", "80", "-y", "24",
             "sleep 60")
-        run("set-option", "-s", "extended-keys",
-            "off" if case == "enable-later" else "on")
+        extended_keys = "on"
+        if case == "enable-later":
+            extended_keys = "off"
+        run("set-option", "-s", "extended-keys", extended_keys)
         run("set-option", "-as", "terminal-features", ",*:extkeys")
         if case in ("disabled", "forced"):
             feature = "kittykeys@" if case == "disabled" else "kittykeys"

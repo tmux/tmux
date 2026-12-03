@@ -436,7 +436,7 @@ tty_keys_kitty(struct tty *tty, const char *buf, size_t len, size_t *size,
 		nkey = KEYC_BTAB|(nkey & ~KEYC_MASK_KEY & ~KEYC_SHIFT);
 
 	/* Match shifted ASCII letters to ordinary tmux key bindings. */
-	if ((nkey & KEYC_MASK_MODIFIERS) == KEYC_SHIFT) {
+	if ((nkey & (KEYC_MASK_MODIFIERS & ~KEYC_META)) == KEYC_SHIFT) {
 		if (onlykey >= 'a' && onlykey <= 'z') {
 			nkey &= ~(KEYC_MASK_KEY|KEYC_SHIFT);
 			nkey |= onlykey - 'a' + 'A';

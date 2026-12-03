@@ -245,6 +245,9 @@ static struct input_key_entry input_key_defaults[] = {
 	{ .key = KEYC_KP_PERIOD,
 	  .data = "."
 	},
+	{ .key = KEYC_KP_BEGIN,
+	  .data = "\033[E"
+	},
 
 	/* Keys with an embedded modifier. */
 	{ .key = KEYC_F1|KEYC_BUILD_MODIFIERS,
@@ -294,6 +297,9 @@ static struct input_key_entry input_key_defaults[] = {
 	},
 	{ .key = KEYC_LEFT|KEYC_BUILD_MODIFIERS,
 	  .data = "\033[1;_D"
+	},
+	{ .key = KEYC_KP_BEGIN|KEYC_BUILD_MODIFIERS,
+	  .data = "\033[1;_E"
 	},
 	{ .key = KEYC_HOME|KEYC_BUILD_MODIFIERS,
 	  .data = "\033[1;_H"
@@ -573,6 +579,43 @@ input_key_mode1(struct bufferevent *bev, key_code key)
 	return (-1);
 }
 
+/* Convert extended keypad keys to their ordinary equivalents. */
+key_code
+input_key_keypad_to_standard(key_code key)
+{
+	static const struct {
+		key_code	key;
+		key_code	standard;
+	} keys[] = {
+		{ KEYC_KP_EQUAL, '=' },
+		{ KEYC_KP_SEPARATOR, ',' },
+		{ KEYC_KP_LEFT, KEYC_LEFT|KEYC_CURSOR },
+		{ KEYC_KP_RIGHT, KEYC_RIGHT|KEYC_CURSOR },
+		{ KEYC_KP_UP, KEYC_UP|KEYC_CURSOR },
+		{ KEYC_KP_DOWN, KEYC_DOWN|KEYC_CURSOR },
+		{ KEYC_KP_PPAGE, KEYC_PPAGE },
+		{ KEYC_KP_NPAGE, KEYC_NPAGE },
+		{ KEYC_KP_HOME, KEYC_HOME },
+		{ KEYC_KP_END, KEYC_END },
+		{ KEYC_KP_IC, KEYC_IC },
+		{ KEYC_KP_DC, KEYC_DC }
+	};
+	key_code	onlykey;
+	u_int		i;
+
+	onlykey = key & KEYC_MASK_KEY;
+	if (onlykey < KEYC_KP_EQUAL || onlykey > KEYC_KP_DC)
+		return (key);
+	for (i = 0; i < nitems(keys); i++) {
+		if (keys[i].key == onlykey) {
+			key &= ~(KEYC_MASK_KEY|KEYC_KEYPAD);
+			key |= keys[i].standard;
+			break;
+		}
+	}
+	return (key);
+}
+
 /* Translate a key code into an output key sequence. */
 int
 input_key(struct screen *s, struct bufferevent *bev, key_code key)
@@ -599,6 +642,7 @@ input_key(struct screen *s, struct bufferevent *bev, key_code key)
 	/* Kitty keys take precedence if the application asked for them. */
 	if (input_key_kitty(s, bev, key) == 0)
 		return (0);
+	key = input_key_keypad_to_standard(key);
 
 	/* Is this backspace? */
 	if ((key & KEYC_MASK_KEY) == KEYC_BSPACE) {
