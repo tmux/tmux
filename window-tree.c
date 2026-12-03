@@ -1408,6 +1408,7 @@ window_tree_create(struct window_tree_modedata *data, struct client *c,
 	cmdq_free_state(state);
 	cmd_list_free(pr->cmdlist);
 
+	/* Keep the tree state alive until creation cleanup completes. */
 	data->references++;
 
 	/* Keep creation ahead of later keys; injected keys may have no item. */
