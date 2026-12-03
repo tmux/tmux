@@ -1,4 +1,4 @@
-/* $OpenBSD: tmux.h,v 1.1510 2026/11/28 17:37:24 nicm Exp $ */
+/* $OpenBSD: tmux.h,v 1.1513 2026/12/02 12:09:48 nicm Exp $ */
 
 /*
  * Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -79,7 +79,6 @@ struct screen_write_citem;
 struct screen_write_cline;
 struct screen_write_ctx;
 struct session;
-
 struct tty_ctx;
 struct tty_code;
 struct tty_key;
@@ -873,7 +872,7 @@ struct colour_palette {
 	 GRID_ATTR_ITALICS| \
 	 GRID_ATTR_STRIKETHROUGH)
 
-/* Grid flags. */
+/* Grid flags. Anything above 0xff is stored in an extended cell. */
 #define GRID_FLAG_FG256 0x1
 #define GRID_FLAG_BG256 0x2
 #define GRID_FLAG_PADDING 0x4
@@ -882,6 +881,7 @@ struct colour_palette {
 #define GRID_FLAG_NOPALETTE 0x20
 #define GRID_FLAG_CLEARED 0x40
 #define GRID_FLAG_TAB 0x80
+#define GRID_FLAG_NOERASE 0x100
 
 /* Grid line flags. */
 #define GRID_LINE_WRAPPED 0x1
@@ -894,6 +894,7 @@ struct colour_palette {
 #define GRID_LINE_END_OUTPUT 0x80
 #define GRID_LINE_HYPERLINK 0x100
 #define GRID_LINE_END_OUTPUT_STATUS 0x200
+#define GRID_LINE_NEEDS_COMPACT 0x400
 
 /* All OSC 133 flags. */
 #define GRID_LINE_OSC133_FLAGS	  \
@@ -939,7 +940,7 @@ struct colour_palette {
 struct grid_cell {
 	struct utf8_data	data;
 	u_short			attr;
-	u_char			flags;
+	u_short			flags;
 	int			fg;
 	int			bg;
 	int			us;
@@ -950,7 +951,7 @@ struct grid_cell {
 struct grid_extd_entry {
 	utf8_char		data;
 	u_short			attr;
-	u_char			flags;
+	u_short			flags;
 	int			fg;
 	int			bg;
 	int			us;
@@ -1895,7 +1896,6 @@ struct tty {
 
 	u_int		 sx;
 	u_int		 sy;
-        /* Cell size in pixels. */
 	u_int		 xpixel;
 	u_int		 ypixel;
 
@@ -1904,8 +1904,6 @@ struct tty {
 	enum screen_cursor_style cstyle;
 	int		 ccolour;
 
-        /* Properties of the area being drawn on. */
-        /* When true, the drawing area is bigger than the terminal. */
 	int		 oflag;
 	u_int		 oox;
 	u_int		 ooy;
@@ -2031,7 +2029,6 @@ struct tty_ctx {
 			const char	*data;
 			size_t		 size;
 		} sel;
-
 	};
 
 	/*
@@ -3656,7 +3653,6 @@ bitstr_t	*fuzzy_match(const char *, const char *, u_int, u_int *);
 
 /* grid.c */
 extern const struct grid_cell grid_default_cell;
-void	 grid_check_is_clear(struct grid *);
 void	 grid_empty_line(struct grid *, u_int, u_int);
 void	 grid_set_tab(struct grid_cell *, u_int);
 int	 grid_cells_equal(const struct grid_cell *, const struct grid_cell *);
@@ -3859,7 +3855,8 @@ void	 screen_set_progress_bar(struct screen *, enum progress_bar_state, int);
 void	 screen_resize(struct screen *, u_int, u_int, int);
 void	 screen_resize_cursor(struct screen *, u_int, u_int, int, int, int);
 void	 screen_set_selection(struct screen *, u_int, u_int, u_int, u_int,
-	     u_int, u_int, int, struct grid_cell *);
+	     u_int, int, struct grid_cell *);
+void	 screen_set_selection_offset(struct screen *, u_int, u_int);
 void	 screen_clear_selection(struct screen *);
 void	 screen_hide_selection(struct screen *);
 int	 screen_check_selection(struct screen *, u_int, u_int);

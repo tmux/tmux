@@ -1,4 +1,4 @@
-/* $OpenBSD: cmd-confirm-before.c,v 1.63 2026/10/27 13:00:14 nicm Exp $ */
+/* $OpenBSD: cmd-confirm-before.c,v 1.64 2026/11/30 07:58:37 nicm Exp $ */
 
 /*
  * Copyright (c) 2009 Tiago Cunha <me@tiagocunha.org>
@@ -71,6 +71,7 @@ cmd_confirm_before_exec(struct cmd *self, struct cmdq_item *item)
 	struct cmd_confirm_before_data	*cdata;
 	struct client			*tc = cmdq_get_target_client(item);
 	struct cmd_find_state		*target = cmdq_get_target(item);
+	struct cmd			*first;
 	char				*new_prompt;
 	const char			*confirm_key, *prompt, *cmd;
 	int				 wait = !args_has(args, 'b');
@@ -87,9 +88,9 @@ cmd_confirm_before_exec(struct cmd *self, struct cmdq_item *item)
 
 	cdata->default_yes = args_has(args, 'y');
 	if ((confirm_key = args_get(args, 'c')) != NULL) {
-		if (confirm_key[1] == '\0' &&
-		    confirm_key[0] > 31 &&
-		    confirm_key[0] < 127)
+		if (confirm_key[0] > 31 &&
+		    confirm_key[0] < 127 &&
+		    confirm_key[1] == '\0')
 			cdata->confirm_key = confirm_key[0];
 		else {
 			cmdq_error(item, "invalid confirm key");
@@ -103,8 +104,10 @@ cmd_confirm_before_exec(struct cmd *self, struct cmdq_item *item)
 
 	if ((prompt = args_get(args, 'p')) != NULL)
 		xasprintf(&new_prompt, "%s ", prompt);
+	else if ((first = cmd_list_first(cdata->cmdlist)) == NULL)
+		xasprintf(&new_prompt, "Confirm? (%c/n) ", cdata->confirm_key);
 	else {
-		cmd = cmd_get_entry(cmd_list_first(cdata->cmdlist))->name;
+		cmd = cmd_get_entry(first)->name;
 		xasprintf(&new_prompt, "Confirm '%s'? (%c/n) ", cmd,
 		    cdata->confirm_key);
 	}

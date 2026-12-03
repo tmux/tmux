@@ -1,4 +1,4 @@
-/* $OpenBSD: cmd-rename-session.c,v 1.40 2026/10/09 13:12:14 nicm Exp $ */
+/* $OpenBSD: cmd-rename-session.c,v 1.41 2026/12/02 15:08:43 nicm Exp $ */
 
 /*
  * Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -35,8 +35,8 @@ const struct cmd_entry cmd_rename_session_entry = {
 	.description = "Rename a session.",
 	.alias = "rename",
 
-	.args = { "t:", 1, 1, NULL },
-	.usage = CMD_TARGET_SESSION_USAGE " new-name",
+	.args = { "nt:", 1, 1, NULL },
+	.usage = "[-n] " CMD_TARGET_SESSION_USAGE " new-name",
 
 	.target = { 't', CMD_FIND_SESSION, 0 },
 
@@ -54,7 +54,10 @@ cmd_rename_session_exec(struct cmd *self, struct cmdq_item *item)
 	struct cmd_find_state	 fs;
 	char			*newname, *tmp;
 
-	tmp = format_single_from_target(item, args_string(args, 0));
+	if (args_has(args, 'n'))
+		tmp = xstrdup(args_string(args, 0));
+	else
+		tmp = format_single_from_target(item, args_string(args, 0));
 	if (!check_name(tmp)) {
 		cmdq_error(item, "invalid session name: %s", tmp);
 		free(tmp);

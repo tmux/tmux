@@ -1,4 +1,4 @@
-.\" $OpenBSD: tmux.1,v 1.1208 2026/11/27 22:38:14 nicm Exp $
+.\" $OpenBSD: tmux.1,v 1.1211 2026/12/02 15:08:43 nicm Exp $
 .\"
 .\" Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
 .\"
@@ -14,7 +14,7 @@
 .\" IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING
 .\" OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 .\"
-.Dd $Mdocdate: November 27 2026 $
+.Dd $Mdocdate: December 2 2026 $
 .Dt TMUX 1
 .Os
 .Sh NAME
@@ -1596,12 +1596,16 @@ See the
 option.
 .Tg rename
 .It Xo Ic rename\-session
+.Op Fl n
 .Op Fl t Ar target\-session
 .Ar new\-name
 .Xc
 .D1 Pq alias: Ic rename
 Rename the session to
 .Ar new\-name .
+The name is expanded as a format unless
+.Fl n
+is given.
 .It Xo Ic server\-access
 .Op Fl adglrw
 .Op Ar user | group
@@ -3169,6 +3173,7 @@ The following keys may be used in tree mode:
 .It Li "M\-\-" Ta "Collapse all items"
 .It Li "x" Ta "Kill selected item"
 .It Li "X" Ta "Kill tagged items"
+.It Li "R" Ta "Rename the selected session, window or pane title"
 .It Li "<" Ta "Scroll list of previews left"
 .It Li ">" Ta "Scroll list of previews right"
 .It Li "C\-s" Ta "Search by name"
@@ -4029,6 +4034,7 @@ With
 move to the previous window with an alert.
 .Tg renamew
 .It Xo Ic rename\-window
+.Op Fl n
 .Op Fl t Ar target\-window
 .Ar new\-name
 .Xc
@@ -4037,6 +4043,9 @@ Rename the current window, or the window at
 .Ar target\-window
 if specified, to
 .Ar new\-name .
+The name is expanded as a format unless
+.Fl n
+is given.
 .Tg resizep
 .It Xo Ic resize\-pane
 .Op Fl MTZ
@@ -4224,7 +4233,7 @@ applies the last set layout if possible (undoes the most recent layout change).
 spreads the current pane and any panes next to it out evenly.
 .Tg selectp
 .It Xo Ic select\-pane
-.Op Fl DdeLlMmRUZ
+.Op Fl DdeLlMmnRUZ
 .Op Fl T Ar title
 .Op Fl t Ar target\-pane
 .Xc
@@ -4252,6 +4261,9 @@ enables or
 disables input to the pane.
 .Fl T
 sets the pane title.
+The title is expanded as a format unless
+.Fl n
+is given.
 .Pp
 .Fl m
 and
@@ -5188,12 +5200,6 @@ passed through to applications running in
 .Nm .
 Attached clients should be detached and attached again after changing this
 option.
-.It Xo Ic focus\-follows\-mouse
-.Op Cm on | off
-.Xc
-When enabled and
-.Ic mouse
-is on, moving the mouse into a pane selects it.
 .It Xo Ic get\-clipboard
 .Op Cm both | request | buffer | off
 .Xc
@@ -5558,6 +5564,12 @@ indicators are displayed.
 If set to 0, messages and indicators are displayed until a key is pressed.
 .Ar time
 is in milliseconds.
+.It Xo Ic focus\-follows\-mouse
+.Op Cm on | off
+.Xc
+When enabled and
+.Ic mouse
+is on, moving the mouse into a pane selects it.
 .It Ic history\-limit Ar lines
 Set the maximum number of lines held in pane history.
 .It Ic initial\-repeat\-time Ar time
@@ -7679,7 +7691,7 @@ The following variables are available, where appropriate:
 .It Li "copy_cursor_x" Ta "" Ta "Cursor X position in copy mode"
 .It Li "copy_cursor_y" Ta "" Ta "Cursor Y position in copy mode"
 .It Li "copy_fold_view" Ta "" Ta "1 if OSC 133 output controls are shown"
-.It Li "copy_line_numbers" Ta "" Ta "1 if line numbers are shown in copy mode"
+.It Li "copy_line_numbers" Ta "" Ta "1 if line numbers are enabled in copy mode"
 .It Li "copy_position" Ta "" Ta "Position shown in the copy mode indicator"
 .It Li "copy_position_limit" Ta "" Ta "Limit shown in the copy mode indicator"
 .It Li "current_file" Ta "" Ta "Current configuration file"

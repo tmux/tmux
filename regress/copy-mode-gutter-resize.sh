@@ -63,13 +63,13 @@ fi
 $INNER display -p '#{copy_cursor_y}' | \
 	awk '$1 < 12 { found = 1 } END { exit !found }' || exit 1
 
-# Line numbers must also fit when the gutter leaves no room for them.
+# Hide line numbers when the pane is too narrow for them.
 $INNER send -X line-numbers-on || exit 1
 for width in 3 1; do
 	$INNER resize-window -x "$width" || exit 1
 	$INNER send -X history-top || exit 1
 	if [ "$width" = 3 ]; then
-		wait_until capture_matches '^1 p' || exit 1
+		wait_until capture_matches '^+ p' || exit 1
 	else
 		wait_until capture_matches '^p' || exit 1
 	fi
