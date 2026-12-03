@@ -1411,12 +1411,14 @@ window_tree_create(struct window_tree_modedata *data, struct client *c,
 	/* Keep the tree state alive until creation cleanup completes. */
 	data->references++;
 
-	/* Keep creation ahead of later keys; injected keys may have no item. */
+	/* Run creation and cleanup before later queued key events. */
 	after = cmdq_running(c);
 	if (after != NULL)
 		after = cmdq_insert_after(after, create->command);
-	else
+	else {
+		/* Injected mode keys may have no running queue item. */
 		after = cmdq_append(c, create->command);
+	}
 
 	/* Complete cleanup even if creation fails and no event is fired. */
 	cmdq_insert_after(after, cmdq_get_callback(window_tree_create_done,
