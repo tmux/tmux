@@ -1366,6 +1366,7 @@ window_tree_create(struct window_tree_modedata *data, struct client *c,
 	struct cmd_find_state		 fs, *fsp = NULL;
 	struct cmd_parse_result		*pr;
 	struct cmdq_state		*state;
+	struct cmdq_item			*after;
 	enum window_tree_type		 type;
 	const char			*event;
 	char				*command;
@@ -1408,10 +1409,17 @@ window_tree_create(struct window_tree_modedata *data, struct client *c,
 	cmd_list_free(pr->cmdlist);
 
 	data->references++;
-	cmdq_append(c, create->command);
+
+	/* Keep creation ahead of later keys; injected keys may have no item. */
+	after = cmdq_running(c);
+	if (after != NULL)
+		after = cmdq_insert_after(after, create->command);
+	else
+		after = cmdq_append(c, create->command);
 
 	/* Complete cleanup even if creation fails and no event is fired. */
-	cmdq_append(c, cmdq_get_callback(window_tree_create_done, create));
+	cmdq_insert_after(after, cmdq_get_callback(window_tree_create_done,
+	    create));
 }
 
 /* Capture this command's result before hooks can create other items. */
