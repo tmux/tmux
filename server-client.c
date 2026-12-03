@@ -1732,9 +1732,9 @@ try_again:
 	}
 
 forward_key:
-	if (server_client_handle_dead_key(wp, key))
-		goto out;
 	if (c->flags & CLIENT_READONLY)
+		goto out;
+	if (server_client_handle_dead_key(wp, key))
 		goto out;
 	if (wp != NULL)
 		window_pane_key(wp, c, s, wl, key, m);
