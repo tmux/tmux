@@ -1475,7 +1475,8 @@ options_push_changes(struct options *oo, const char *name)
 		RB_FOREACH(wp, window_pane_tree, &all_window_panes)
 			wp->flags |= (PANE_STYLECHANGED|PANE_THEMECHANGED);
 	}
-	if (*name == '@') {
+	/* Redraw panes so copy mode picks up the changed gutter format. */
+	if (*name == '@' || strcmp(name, "copy-mode-exit-status-format") == 0) {
 		RB_FOREACH(wp, window_pane_tree, &all_window_panes)
 			wp->flags |= PANE_STYLECHANGED;
 	}
