@@ -2058,8 +2058,8 @@ void
 tty_cmd_cell(struct tty *tty, const struct tty_ctx *ctx)
 {
 	const struct grid_cell	*gcp = ctx->cell;
-	struct screen		*s = ctx->s;
 	struct visible_ranges	*r;
+	struct visible_range	*rr;
 	u_int			 px, py, i, vis = 0;
 
 	px = ctx->xoff + ctx->ocx - ctx->wox;
@@ -2076,8 +2076,14 @@ tty_cmd_cell(struct tty *tty, const struct tty_ctx *ctx)
 		if (vis == 0)
 			return;
 		if (vis < gcp->data.width) {
-			tty_draw_line(tty, s, s->cx, s->cy, gcp->data.width,
-			    px, py, &ctx->style_ctx);
+			for (i = 0; i < r->used; i++) {
+				rr = &r->ranges[i];
+				if (rr->nx == 0)
+					continue;
+				tty_draw_line(tty, ctx->s,
+				    ctx->ocx + (rr->px - px), ctx->ocy,
+				    rr->nx, rr->px, py, &ctx->style_ctx);
+			}
 			return;
 		}
 	}

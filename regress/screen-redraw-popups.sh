@@ -84,6 +84,16 @@ setup
 popup -w20 -h6 -x6 -y3
 compare popup-basic
 
+# Put an X just outside each border. A rocket straddling the border must
+# erase the X and leave the border intact.
+TTY=$($TMUX2 display -p '#{pane_tty}') || exit 1
+printf '\033[2;6HX\033[3;27HX' >"$TTY" || exit 1
+printf '\033[2;6H🚀\033[3;26H🚀\033[14;1HEDGES' >"$TTY" || exit 1
+wait_for_text EDGES $TMUX capturep -p || exit 1
+$TMUX capturep -p -S 1 -E 2 >"$TMP" || exit 1
+sed -n '2,3p' "$RESULTS/popup-basic.result" | diff -u - "$TMP" ||
+    fail "wide character at popup edge"
+
 # Popup over a split: drawn on top of the pane border.
 setup
 $TMUX2 splitw -h "$C" || exit 1
