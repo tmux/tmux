@@ -148,6 +148,13 @@ prompt_up_history(u_int *idx, u_int type)
 
 	if (type >= PROMPT_NTYPES)
 		return (NULL);
+
+	/*
+	 * The history may have shrunk since the index was set (cleared or
+	 * limit lowered by another client), so clamp it.
+	 */
+	if (idx[type] > prompt_hsize[type])
+		idx[type] = prompt_hsize[type];
 	if (prompt_hsize[type] == 0 || idx[type] == prompt_hsize[type])
 		return (NULL);
 	idx[type]++;
@@ -160,6 +167,8 @@ prompt_down_history(u_int *idx, u_int type)
 {
 	if (type >= PROMPT_NTYPES)
 		return ("");
+	if (idx[type] > prompt_hsize[type])
+		idx[type] = prompt_hsize[type];
 	if (prompt_hsize[type] == 0 || idx[type] == 0)
 		return ("");
 	idx[type]--;
