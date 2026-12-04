@@ -1,4 +1,4 @@
-/* $OpenBSD: server-client.c,v 1.547 2026/12/01 09:45:30 nicm Exp $ */
+/* $OpenBSD: server-client.c,v 1.548 2026/12/04 08:08:12 nicm Exp $ */
 
 /*
  * Copyright (c) 2009 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -1737,9 +1737,9 @@ try_again:
 	}
 
 forward_key:
-	if (server_client_handle_dead_key(wp, key))
-		goto out;
 	if (c->flags & CLIENT_READONLY)
+		goto out;
+	if (server_client_handle_dead_key(wp, key))
 		goto out;
 	if (wp != NULL)
 		window_pane_key(wp, c, s, wl, key, m);
