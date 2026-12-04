@@ -1,4 +1,4 @@
-/* $OpenBSD: options.c,v 1.98 2026/12/03 06:25:16 nicm Exp $ */
+/* $OpenBSD: options.c,v 1.99 2026/12/04 10:38:07 nicm Exp $ */
 
 /*
  * Copyright (c) 2008 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -825,13 +825,13 @@ options_match(const char *s, char **key, int *ambiguous)
 	const char				*name;
 	size_t					 namelen;
 
+	*ambiguous = 0;
+
 	parsed = options_parse(s, key);
 	if (parsed == NULL)
 		return (NULL);
-	if (*parsed == '@') {
-		*ambiguous = 0;
+	if (*parsed == '@')
 		return (parsed);
-	}
 
 	name = options_map_name(parsed);
 	namelen = strlen(name);
@@ -855,7 +855,6 @@ options_match(const char *s, char **key, int *ambiguous)
 	}
 	free(parsed);
 	if (found == NULL) {
-		*ambiguous = 0;
 		free(*key);
 		*key = NULL;
 		return (NULL);

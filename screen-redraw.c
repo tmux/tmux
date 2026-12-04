@@ -1,4 +1,4 @@
-/* $OpenBSD: screen-redraw.c,v 1.175 2026/11/22 13:39:07 nicm Exp $ */
+/* $OpenBSD: screen-redraw.c,v 1.176 2026/12/04 13:51:23 nicm Exp $ */
 
 /*
  * Copyright (c) 2026 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -1133,6 +1133,7 @@ redraw_invalidate_scene(struct window *w)
 	static uint64_t	next_generation;
 
 	w->redraw_scene_generation = ++next_generation;
+	w->flags |= WINDOW_UPDATEPOINTER;
 }
 
 /* Free all pending damage for a window. */
