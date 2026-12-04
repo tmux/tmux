@@ -1133,6 +1133,7 @@ redraw_invalidate_scene(struct window *w)
 	static uint64_t	next_generation;
 
 	w->redraw_scene_generation = ++next_generation;
+	w->flags |= WINDOW_UPDATEPOINTER;
 }
 
 /* Free all pending damage for a window. */

@@ -1881,6 +1881,7 @@ window_pane_set_mode(struct window_pane *wp, struct window_pane *swp,
 	if (mode == &window_copy_mode)
 		mode->resize(wme, wp->sx, wp->sy);
 	layout_fix_panes(w, NULL);
+	w->flags |= WINDOW_UPDATEPOINTER;
 
 	server_redraw_window_borders(wp->window);
 	server_status_window(wp->window);
@@ -1924,6 +1925,7 @@ window_pane_reset_mode(struct window_pane *wp)
 
 	wp->flags |= (PANE_REDRAW|PANE_REDRAWSCROLLBAR|PANE_CHANGED);
 	layout_fix_panes(w, NULL);
+	w->flags |= WINDOW_UPDATEPOINTER;
 
 	server_redraw_window_borders(wp->window);
 	server_status_window(wp->window);
