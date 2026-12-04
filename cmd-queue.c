@@ -95,6 +95,9 @@ struct cmdq_list {
 	struct cmdq_item_list	 list;
 };
 
+/* Active dispatch context, restored after nested queue processing. */
+static struct cmdq_item *cmdq_active_item;
+
 /* Get command queue name. */
 static const char *
 cmdq_name(struct client *c)
@@ -479,12 +482,15 @@ cmdq_prompt_key(struct cmdq_item *item)
 static int
 cmdq_offer_key(struct cmdq_item *item)
 {
-	int	r;
+	struct cmdq_item	*saved = cmdq_active_item;
+	int		 r;
 
+	cmdq_active_item = item;
 	if (item->data == NULL)
 		r = 1;
 	else
 		r = server_client_key_prompt(item, item->data);
+	cmdq_active_item = saved;
 	cmdq_add_flags(item, CMDQ_KEYOFFERED);
 	return (r);
 }
@@ -796,7 +802,7 @@ cmdq_next(struct client *c)
 {
 	struct cmdq_list	*queue = cmdq_get(c);
 	const char		*name = cmdq_name(c);
-	struct cmdq_item	*item, *next;
+	struct cmdq_item	*item, *next, *saved;
 	enum cmd_retval		 retval;
 	u_int			 items = 0;
 	static u_int		 number;
@@ -834,6 +840,9 @@ cmdq_next(struct client *c)
 			item->time = time(NULL);
 			item->number = ++number;
 
+			/* Preserve the outer item if dispatch recurses. */
+			saved = cmdq_active_item;
+			cmdq_active_item = item;
 			switch (item->type) {
 			case CMDQ_COMMAND:
 				retval = cmdq_fire_command(item);
@@ -852,6 +861,7 @@ cmdq_next(struct client *c)
 				retval = CMD_RETURN_ERROR;
 				break;
 			}
+			cmdq_active_item = saved;
 			item->flags |= CMDQ_FIRED;
 
 			if (retval == CMD_RETURN_WAIT) {
@@ -870,6 +880,13 @@ cmdq_next(struct client *c)
 waiting:
 	log_debug("%s %s: exit (wait)", __func__, name);
 	return (items);
+}
+
+/* Get the item being dispatched, regardless of which client owns its queue. */
+struct cmdq_item *
+cmdq_active(void)
+{
+	return (cmdq_active_item);
 }
 
 /* Get running item if any. */

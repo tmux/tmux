@@ -1412,11 +1412,11 @@ window_tree_create(struct window_tree_modedata *data, struct client *c,
 	data->references++;
 
 	/* Run creation and cleanup before later queued key events. */
-	after = cmdq_running(c);
+	after = cmdq_active();
 	if (after != NULL)
 		after = cmdq_insert_after(after, create->command);
 	else {
-		/* Injected mode keys may have no running queue item. */
+		/* Direct mode callbacks may run outside command processing. */
 		after = cmdq_append(c, create->command);
 	}
 
