@@ -2073,6 +2073,8 @@ tty_cmd_cell(struct tty *tty, const struct tty_ctx *ctx)
 		r = tty_check_overlay_range(tty, px, py, gcp->data.width);
 		for (i = 0; i < r->used; i++)
 			vis += r->ranges[i].nx;
+		if (vis == 0)
+			return;
 		if (vis < gcp->data.width) {
 			tty_draw_line(tty, s, s->cx, s->cy, gcp->data.width,
 			    px, py, &ctx->style_ctx);

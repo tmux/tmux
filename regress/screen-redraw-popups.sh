@@ -16,6 +16,8 @@ TERM=screen
 LC_ALL=C.UTF-8
 export TERM LC_ALL
 
+. ./regress-common.inc
+
 [ -z "$TEST_TMUX" ] && TEST_TMUX=$(readlink -f ../tmux)
 TMUX=
 TMUX2=
@@ -92,6 +94,13 @@ compare popup-over-split
 setup
 popup -B -w20 -h6 -x6 -y3
 compare popup-noborder
+
+# Write a wide character under POPUP, then a visible marker on the same row.
+TTY=$($TMUX2 display -p '#{pane_tty}') || exit 1
+printf '\033[1;8H🚀\033[1;1HREADY' >"$TTY" || exit 1
+wait_for_text READY $TMUX capturep -p -S 0 -E 0 || exit 1
+ROW=$($TMUX capturep -p -S 0 -E 0) || exit 1
+[ "$ROW" = "READY POPUP" ] || fail "wide character behind popup: got '$ROW'"
 
 # Popup with double border lines.
 setup
