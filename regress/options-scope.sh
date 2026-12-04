@@ -155,6 +155,12 @@ check_value "-wv -t main cursor-colour" ""
 # --- unknown, ambiguous and -q --------------------------------------------
 check_fail "invalid option: no-such-option" set -g no-such-option x
 check_fail "ambiguous option: status-l" set -g status-l x
+# A name that cannot be parsed is invalid, never ambiguous.
+check_fail "invalid option: " set -g '' x
+check_fail "invalid option: user-keys[]" set -g 'user-keys[]' x
+check_fail "invalid option: user-keys[]" show -g 'user-keys[]'
+check_fail "invalid option: status-format[" set -g 'status-format[' x
+check_fail "invalid option: status-format[0]x" show -g 'status-format[0]x'
 # A unique prefix resolves to the full option name.
 check_ok set -g status-inte 5
 check_value "-gv status-interval" "5"
