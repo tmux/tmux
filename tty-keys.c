@@ -581,7 +581,7 @@ tty_keys_build(struct tty *tty)
 	if (o != NULL) {
 		for (i = 0; i <= KEYC_NUSER; i++) {
 			ov = options_array_getv(o, "%u", i);
-			if (ov != NULL)
+			if (ov != NULL && *ov->string != '\0')
 				tty_keys_add(tty, ov->string, KEYC_USER + i);
 		}
 	}
