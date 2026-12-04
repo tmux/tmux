@@ -3427,10 +3427,14 @@ The
 command works only if at least one client is attached.
 .Tg joinp
 .It Xo Ic join\-pane
-.Op Fl bdfhv
+.Op Fl AbdfhvW
 .Op Fl l Ar size
 .Op Fl s Ar src\-pane
 .Op Fl t Ar dst\-pane
+.Op Fl x Ar width
+.Op Fl y Ar height
+.Op Fl X Ar x\-position
+.Op Fl Y Ar y\-position
 .Xc
 .D1 Pq alias: Ic joinp
 Like
@@ -3464,6 +3468,22 @@ is either unspecified or equal to
 .Ar src\-pane ,
 .Ar src\-pane
 is returned to its previous position in the layout.
+.Pp
+If
+.Fl W
+is given,
+.Ar src\-pane
+is moved into the target window as a floating pane without splitting
+.Ar dst\-pane .
+.Fl A
+keeps the floating pane visible above a zoomed pane.
+.Fl x ,
+.Fl y ,
+.Fl X
+and
+.Fl Y
+set the width, height and position of the floating pane as for
+.Ic new\-pane .
 .Tg killp
 .It Xo Ic kill\-pane
 .Op Fl a
@@ -3634,7 +3654,7 @@ or
 reverses the sort order.
 .Tg movep
 .It Xo Ic move\-pane
-.Op Fl bdfhMv
+.Op Fl AbdfhMvW
 .Op Fl D Op Ar lines
 .Op Fl l Ar size
 .Op Fl L Op Ar columns
@@ -3643,6 +3663,8 @@ reverses the sort order.
 .Op Fl s Ar src\-pane
 .Op Fl t Ar dst\-pane
 .Op Fl U Op Ar lines
+.Op Fl x Ar width
+.Op Fl y Ar height
 .Op Fl X Ar x\-position
 .Op Fl Y Ar y\-position
 .Op Fl z Ar z\-index
@@ -3660,6 +3682,8 @@ except if given
 .Fl Y
 or
 .Fl z
+without
+.Fl W
 in which case move the target floating pane.
 .Fl D ,
 .Fl L ,
