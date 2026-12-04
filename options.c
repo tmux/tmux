@@ -443,6 +443,20 @@ options_set_monitor_data(struct options_entry *o, void *data)
 	o->monitor_data = data;
 }
 
+/* Free all hook monitors attached to options, keeping the options. */
+void
+options_free_monitors(struct options *oo)
+{
+	struct options_entry	*o;
+
+	RB_FOREACH(o, options_tree, &oo->tree) {
+		if (o->monitor_data != NULL) {
+			hooks_monitor_free(o->monitor_data);
+			o->monitor_data = NULL;
+		}
+	}
+}
+
 void
 options_hook_fired(struct options_entry *o)
 {

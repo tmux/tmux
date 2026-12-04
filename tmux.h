@@ -2978,6 +2978,7 @@ const char	*options_name(struct options_entry *);
 struct options	*options_owner(struct options_entry *);
 void		*options_get_monitor_data(struct options_entry *);
 void		 options_set_monitor_data(struct options_entry *, void *);
+void		 options_free_monitors(struct options *);
 void		 options_hook_fired(struct options_entry *);
 u_int		 options_get_fire_count(struct options_entry *);
 time_t		 options_get_fire_time(struct options_entry *);

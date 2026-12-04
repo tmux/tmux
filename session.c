@@ -225,6 +225,13 @@ session_destroy(struct session *s, int notify, const char *from)
 
 	free((void *)s->cwd);
 
+	/*
+	 * Hook monitors in the session options hold a reference to the
+	 * session, and the options are only freed with the session, so free
+	 * the monitors now or the session can never be freed.
+	 */
+	options_free_monitors(s->options);
+
 	session_remove_ref(s, __func__);
 }
 
