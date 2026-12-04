@@ -391,6 +391,15 @@ const struct options_table_entry options_table[] = {
 		  "Each entry is an alias and a command separated by '='."
 	},
 
+	{ .name = "ambiguous-width",
+	  .type = OPTIONS_TABLE_NUMBER,
+	  .scope = OPTIONS_TABLE_SERVER,
+	  .minimum = 1,
+	  .maximum = 2,
+	  .default_num = 1,
+	  .text = "Width of East Asian Ambiguous width characters, 1 or 2."
+	},
+
 	{ .name = "codepoint-widths",
 	  .type = OPTIONS_TABLE_STRING,
 	  .scope = OPTIONS_TABLE_SERVER,
