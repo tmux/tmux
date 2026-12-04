@@ -1,4 +1,4 @@
-/* $OpenBSD: tty-keys.c,v 1.227 2026/11/27 21:18:36 nicm Exp $ */
+/* $OpenBSD: tty-keys.c,v 1.228 2026/12/04 10:34:45 nicm Exp $ */
 
 /*
  * Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -574,7 +574,7 @@ tty_keys_build(struct tty *tty)
 	if (o != NULL) {
 		for (i = 0; i <= KEYC_NUSER; i++) {
 			ov = options_array_getv(o, "%u", i);
-			if (ov != NULL)
+			if (ov != NULL && *ov->string != '\0')
 				tty_keys_add(tty, ov->string, KEYC_USER + i);
 		}
 	}
