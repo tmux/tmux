@@ -583,9 +583,9 @@ utf8_copy(struct utf8_data *to, const struct utf8_data *from)
  * EastAsianWidth.txt (Unicode 18.0.0). These are one column wide unless the
  * ambiguous-width option is 2.
  *
- * The Box Drawing block (U+2500 to U+257F) and the characters that tmux itself
- * draws for the ACS line drawing set (see tty-acs.c) are left out, because
- * borders and the like would be drawn incorrectly if they were two columns.
+ * The Box Drawing block (U+2500 to U+257F) is left out: it is drawn as one
+ * column by terminals in practice, and borders would be drawn incorrectly if
+ * it were two columns. It can still be set with codepoint-widths.
  */
 struct utf8_ambiguous_range {
 	int	first;
@@ -597,9 +597,8 @@ static const struct utf8_ambiguous_range utf8_ambiguous_ranges[] = {
 	{ 0x000A7, 0x000A8 },
 	{ 0x000AA, 0x000AA },
 	{ 0x000AD, 0x000AE },
-	{ 0x000B2, 0x000B4 },
-	{ 0x000B6, 0x000B6 },
-	{ 0x000B8, 0x000BA },
+	{ 0x000B0, 0x000B4 },
+	{ 0x000B6, 0x000BA },
 	{ 0x000BC, 0x000BF },
 	{ 0x000C6, 0x000C6 },
 	{ 0x000D0, 0x000D0 },
@@ -649,8 +648,7 @@ static const struct utf8_ambiguous_range utf8_ambiguous_ranges[] = {
 	{ 0x00300, 0x0036F },
 	{ 0x00391, 0x003A1 },
 	{ 0x003A3, 0x003A9 },
-	{ 0x003B1, 0x003BF },
-	{ 0x003C1, 0x003C1 },
+	{ 0x003B1, 0x003C1 },
 	{ 0x003C3, 0x003C9 },
 	{ 0x00401, 0x00401 },
 	{ 0x00410, 0x0044F },
@@ -683,7 +681,7 @@ static const struct utf8_ambiguous_range utf8_ambiguous_ranges[] = {
 	{ 0x02160, 0x0216B },
 	{ 0x02170, 0x02179 },
 	{ 0x02189, 0x02189 },
-	{ 0x02194, 0x02199 },
+	{ 0x02190, 0x02199 },
 	{ 0x021B8, 0x021B9 },
 	{ 0x021D2, 0x021D2 },
 	{ 0x021D4, 0x021D4 },
@@ -706,8 +704,8 @@ static const struct utf8_ambiguous_range utf8_ambiguous_ranges[] = {
 	{ 0x02248, 0x02248 },
 	{ 0x0224C, 0x0224C },
 	{ 0x02252, 0x02252 },
-	{ 0x02261, 0x02261 },
-	{ 0x02266, 0x02267 },
+	{ 0x02260, 0x02261 },
+	{ 0x02264, 0x02267 },
 	{ 0x0226A, 0x0226B },
 	{ 0x0226E, 0x0226F },
 	{ 0x02282, 0x02283 },
@@ -720,14 +718,14 @@ static const struct utf8_ambiguous_range utf8_ambiguous_ranges[] = {
 	{ 0x02460, 0x024E9 },
 	{ 0x024EB, 0x024FF },
 	{ 0x02580, 0x0258F },
-	{ 0x02593, 0x02595 },
+	{ 0x02592, 0x02595 },
 	{ 0x025A0, 0x025A1 },
 	{ 0x025A3, 0x025A9 },
 	{ 0x025B2, 0x025B3 },
 	{ 0x025B6, 0x025B7 },
 	{ 0x025BC, 0x025BD },
 	{ 0x025C0, 0x025C1 },
-	{ 0x025C7, 0x025C8 },
+	{ 0x025C6, 0x025C8 },
 	{ 0x025CB, 0x025CB },
 	{ 0x025CE, 0x025D1 },
 	{ 0x025E2, 0x025E5 },
