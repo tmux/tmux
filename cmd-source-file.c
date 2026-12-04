@@ -1,4 +1,4 @@
-/* $OpenBSD: cmd-source-file.c,v 1.65 2026/11/23 11:58:10 nicm Exp $ */
+/* $OpenBSD: cmd-source-file.c,v 1.66 2026/12/04 10:37:27 nicm Exp $ */
 
 /*
  * Copyright (c) 2008 Tiago Cunha <me@tiagocunha.org>
@@ -90,7 +90,8 @@ cmd_source_file_complete_cb(struct cmdq_item *item, void *data)
 		log_debug("%s: depth now %u", __func__, c->source_file_depth);
 	}
 
-	cfg_print_causes(item);
+	if (cfg_finished)
+		cfg_print_causes(item);
 	cmd_source_file_free_data(cdata);
 	return (CMD_RETURN_NORMAL);
 }
@@ -101,12 +102,8 @@ cmd_source_file_complete(struct cmd_source_file_data *cdata)
 	struct client		*c = cdata->client;
 	struct cmdq_item	*new_item;
 
-	if (!cfg_finished) {
-		cmd_source_file_free_data(cdata);
-		return;
-	}
-
-	if (cdata->retval == CMD_RETURN_ERROR &&
+	if (cfg_finished &&
+	    cdata->retval == CMD_RETURN_ERROR &&
 	    c != NULL &&
 	    c->session == NULL)
 		c->retval = 1;
