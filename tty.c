@@ -1,4 +1,4 @@
-/* $OpenBSD: tty.c,v 1.510 2026/11/28 17:20:17 nicm Exp $ */
+/* $OpenBSD: tty.c,v 1.511 2026/12/04 13:51:23 nicm Exp $ */
 
 /*
  * Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -21,6 +21,7 @@
 
 #include <netinet/in.h>
 
+#include <ctype.h>
 #include <curses.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -439,6 +440,7 @@ tty_start_tty(struct tty *tty)
 	tty->mouse_scrolling_flag = 0;
 	tty->mouse_slider_mpos = -1;
 	tty->mouse_last_pane = -1;
+	tty->mouse_last_modifiers = -1;
 }
 
 void
@@ -507,10 +509,15 @@ tty_stop_tty(struct tty *tty)
 {
 	struct client	*c = tty->client;
 	struct winsize	 ws;
+	int		 reset_pointer;
 
 	if (!(tty->flags & TTY_STARTED))
 		return;
 	tty->flags &= ~TTY_STARTED;
+
+	reset_pointer = (tty->pointer != NULL);
+	free(tty->pointer);
+	tty->pointer = NULL;
 
 	evtimer_del(&tty->start_timer);
 	evtimer_del(&tty->clipboard_timer);
@@ -557,6 +564,8 @@ tty_stop_tty(struct tty *tty)
 		tty_raw(tty, "\033[?1000l\033[?1002l\033[?1003l");
 		tty_raw(tty, "\033[?1006l\033[?1005l");
 	}
+	if (reset_pointer)
+		tty_raw(tty, tty_term_string_s(tty->term, TTYC_SPT, ""));
 	if (tty_term_has(tty->term, TTYC_DSBP))
 		tty_raw(tty, tty_term_string(tty->term, TTYC_DSBP));
 
@@ -804,6 +813,34 @@ tty_set_path(struct tty *tty, const char *title)
 	tty_putcode(tty, TTYC_FSL);
 }
 
+void
+tty_set_pointer(struct tty *tty, const char *shape)
+{
+	const char	*cp;
+
+	if (!tty_term_has(tty->term, TTYC_SPT) || *shape == '\0')
+		return;
+	for (cp = shape; *cp != '\0'; cp++) {
+		if (!isalnum((u_char)*cp) && *cp != '-' && *cp != '_')
+			return;
+	}
+	if (tty->pointer != NULL && strcmp(tty->pointer, shape) == 0)
+		return;
+	free(tty->pointer);
+	tty->pointer = xstrdup(shape);
+	tty_putcode_s(tty, TTYC_SPT, shape);
+}
+
+void
+tty_reset_pointer(struct tty *tty)
+{
+	if (tty->pointer == NULL)
+		return;
+	tty_putcode_s(tty, TTYC_SPT, "");
+	free(tty->pointer);
+	tty->pointer = NULL;
+}
+
 static void
 tty_force_cursor_colour(struct tty *tty, int c)
 {
@@ -957,6 +994,10 @@ tty_update_mode(struct tty *tty, int mode, struct screen *s)
 			tty_puts(tty, "\033[?1000h\033[?1002h");
 		else if (mode & MODE_MOUSE_STANDARD)
 			tty_puts(tty, "\033[?1000h");
+		if ((mode & ALL_MOUSE_MODES) &&
+		    tty->pointer != NULL &&
+		    tty_term_has(term, TTYC_SPT))
+			tty_putcode_s(tty, TTYC_SPT, tty->pointer);
 	}
 	tty->mode = mode;
 }

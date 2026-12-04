@@ -1,4 +1,4 @@
-.\" $OpenBSD: tmux.1,v 1.1211 2026/12/02 15:08:43 nicm Exp $
+.\" $OpenBSD: tmux.1,v 1.1212 2026/12/04 13:51:23 nicm Exp $
 .\"
 .\" Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
 .\"
@@ -14,7 +14,7 @@
 .\" IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING
 .\" OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 .\"
-.Dd $Mdocdate: December 2 2026 $
+.Dd $Mdocdate: December 4 2026 $
 .Dt TMUX 1
 .Os
 .Sh NAME
@@ -5306,6 +5306,17 @@ Supports the OSC 7 working directory extension.
 Supports the overline SGR attribute.
 .It programstatus
 Supports the OSC 7501 program status extension.
+.It pointer
+Supports setting the mouse pointer shape with OSC 22.
+When
+.Ic mouse
+and
+.Ic mouse\-pointer
+are on, the shape is set from the
+.Ic pointer\-shape
+and
+.Ic copy\-mode\-pointer\-shape
+options.
 .It progressbar
 Supports the OSC 9;4 progress bar extension.
 .It rectfill
@@ -5634,6 +5645,14 @@ captures the mouse and allows mouse events to be bound as key bindings.
 See the
 .Sx MOUSE SUPPORT
 section for details.
+.It Xo Ic mouse\-pointer
+.Op Cm on | off
+.Xc
+When this option and
+.Ic mouse
+are on, change the mouse pointer shape on terminals with the
+.Ic pointer
+feature.
 .It Ic prefix Ar key
 Set the key accepted as a prefix key.
 In addition to the standard keys described under
@@ -6073,6 +6092,11 @@ see the
 .Sx STYLES
 section.
 .Pp
+.It Ic copy\-mode\-pointer\-shape Ar format
+Like
+.Ic pointer\-shape
+but used when the mouse is over a pane in copy mode.
+.Pp
 .It Ic copy\-mode\-position\-format Ar format
 Format of the position indicator in copy mode.
 .Pp
@@ -6378,6 +6402,33 @@ For how to specify
 see the
 .Sx STYLES
 section.
+.Pp
+.It Ic pointer\-shape Ar format
+The mouse pointer shape, for terminals with the
+.Ic pointer
+feature.
+The
+.Ql mouse_location
+format variable is where the mouse is, using the location names from
+.Sx MOUSE SUPPORT
+(for example
+.Ql Pane
+or
+.Ql Border ) ;
+.Ql border_side
+is the side of the border
+.Pf ( Ql Left ,
+.Ql Right ,
+.Ql Top
+or
+.Ql Bottom ) ;
+.Ql mouse_drag
+is 1 when a drag starts; and
+.Ql mouse_shift ,
+.Ql mouse_meta
+and
+.Ql mouse_ctrl
+are 1 if those modifiers are held.
 .Pp
 .It Ic session\-status\-current\-style Ar style
 Set status line style for the currently active session.

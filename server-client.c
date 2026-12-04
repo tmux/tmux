@@ -1,4 +1,4 @@
-/* $OpenBSD: server-client.c,v 1.548 2026/12/04 08:08:12 nicm Exp $ */
+/* $OpenBSD: server-client.c,v 1.549 2026/12/04 13:51:23 nicm Exp $ */
 
 /*
  * Copyright (c) 2009 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -410,8 +410,10 @@ server_client_set_session(struct client *c, struct session *s)
 		 * Redraw if the session or displayed window changed. Use the
 		 * cached scene because the session's current window is already set.
 		 */
-		if (old != s || !redraw_client_has_window(c, s->curw->window))
+		if (old != s || !redraw_client_has_window(c, s->curw->window)) {
+			s->curw->window->flags |= WINDOW_UPDATEPOINTER;
 			server_redraw_client(c);
+		}
 	}
 
 	server_check_unattached();
@@ -651,17 +653,225 @@ server_client_update_scrollbar_hover(struct client *c, int type, int px, int py)
 	}
 }
 
+/* Get the name of a mouse location, as used in mouse key names. */
+static const char *
+server_client_mouse_location_name(enum key_code_mouse_location loc)
+{
+	switch (loc) {
+	case KEYC_MOUSE_LOCATION_PANE:
+		return ("Pane");
+	case KEYC_MOUSE_LOCATION_STATUS:
+		return ("Status");
+	case KEYC_MOUSE_LOCATION_STATUS_LEFT:
+		return ("StatusLeft");
+	case KEYC_MOUSE_LOCATION_STATUS_RIGHT:
+		return ("StatusRight");
+	case KEYC_MOUSE_LOCATION_STATUS_DEFAULT:
+		return ("StatusDefault");
+	case KEYC_MOUSE_LOCATION_SIDE_STATUS_BORDER:
+		return ("SideStatusBorder");
+	case KEYC_MOUSE_LOCATION_BORDER:
+		return ("Border");
+	case KEYC_MOUSE_LOCATION_SCROLLBAR_UP:
+		return ("ScrollbarUp");
+	case KEYC_MOUSE_LOCATION_SCROLLBAR_SLIDER:
+		return ("ScrollbarSlider");
+	case KEYC_MOUSE_LOCATION_SCROLLBAR_DOWN:
+		return ("ScrollbarDown");
+	case KEYC_MOUSE_LOCATION_EMPTY:
+		return ("Empty");
+	case KEYC_MOUSE_LOCATION_CONTROL0:
+		return ("Control0");
+	case KEYC_MOUSE_LOCATION_CONTROL1:
+		return ("Control1");
+	case KEYC_MOUSE_LOCATION_CONTROL2:
+		return ("Control2");
+	case KEYC_MOUSE_LOCATION_CONTROL3:
+		return ("Control3");
+	case KEYC_MOUSE_LOCATION_CONTROL4:
+		return ("Control4");
+	case KEYC_MOUSE_LOCATION_CONTROL5:
+		return ("Control5");
+	case KEYC_MOUSE_LOCATION_CONTROL6:
+		return ("Control6");
+	case KEYC_MOUSE_LOCATION_CONTROL7:
+		return ("Control7");
+	case KEYC_MOUSE_LOCATION_CONTROL8:
+		return ("Control8");
+	case KEYC_MOUSE_LOCATION_CONTROL9:
+		return ("Control9");
+	case KEYC_MOUSE_LOCATION_SIDE_STATUS:
+		return ("SideStatus");
+	case KEYC_MOUSE_LOCATION_SIDE_STATUS_LEFT:
+		return ("SideStatusLeft");
+	case KEYC_MOUSE_LOCATION_SIDE_STATUS_RIGHT:
+		return ("SideStatusRight");
+	case KEYC_MOUSE_LOCATION_SIDE_STATUS_DEFAULT:
+		return ("SideStatusDefault");
+	case KEYC_MOUSE_LOCATION_SIDE_STATUS_CONTROL0:
+		return ("SideStatusControl0");
+	case KEYC_MOUSE_LOCATION_SIDE_STATUS_CONTROL1:
+		return ("SideStatusControl1");
+	case KEYC_MOUSE_LOCATION_SIDE_STATUS_CONTROL2:
+		return ("SideStatusControl2");
+	case KEYC_MOUSE_LOCATION_SIDE_STATUS_CONTROL3:
+		return ("SideStatusControl3");
+	case KEYC_MOUSE_LOCATION_SIDE_STATUS_CONTROL4:
+		return ("SideStatusControl4");
+	case KEYC_MOUSE_LOCATION_SIDE_STATUS_CONTROL5:
+		return ("SideStatusControl5");
+	case KEYC_MOUSE_LOCATION_SIDE_STATUS_CONTROL6:
+		return ("SideStatusControl6");
+	case KEYC_MOUSE_LOCATION_SIDE_STATUS_CONTROL7:
+		return ("SideStatusControl7");
+	case KEYC_MOUSE_LOCATION_SIDE_STATUS_CONTROL8:
+		return ("SideStatusControl8");
+	case KEYC_MOUSE_LOCATION_SIDE_STATUS_CONTROL9:
+		return ("SideStatusControl9");
+	case KEYC_MOUSE_LOCATION_NOWHERE:
+		return ("Nowhere");
+	}
+	return ("");
+}
+
+/* Can we change the mouse pointer shape? */
+static int
+server_client_can_set_pointer(struct client *c)
+{
+	if (!tty_term_has(c->tty.term, TTYC_SPT))
+		return (0);
+	if (!options_get_number(c->session->options, "mouse-pointer"))
+		return (0);
+	return (1);
+}
+
+/* Set the mouse pointer shape for what is under the mouse. */
+static void
+server_client_update_pointer(struct client *c, struct mouse_event *m,
+    enum key_code_type type, enum key_code_mouse_location loc,
+    struct window_pane *wp, const char *side)
+{
+	struct session		*s = c->session;
+	struct options		*oo;
+	struct format_tree	*ft;
+	const char		*option;
+	char			*shape;
+	u_int			 buttons;
+
+	if (!server_client_can_set_pointer(c))
+		return;
+	if (!options_get_number(s->options, "mouse"))
+		return;
+
+	if (wp != NULL)
+		oo = wp->options;
+	else
+		oo = s->curw->window->options;
+	if (m->sgr_type != ' ')
+		buttons = m->sgr_b;
+	else
+		buttons = m->b;
+
+	ft = format_create(c, NULL, FORMAT_NONE, 0);
+	format_defaults(ft, c, s, s->curw, wp);
+
+	format_add(ft, "mouse_location", "%s",
+	    server_client_mouse_location_name(loc));
+	format_add(ft, "border_side", "%s", side == NULL ? "" : side);
+
+	format_add(ft, "mouse_shift", "%d", !!(buttons & MOUSE_MASK_SHIFT));
+	format_add(ft, "mouse_meta", "%d", !!(buttons & MOUSE_MASK_META));
+	format_add(ft, "mouse_ctrl", "%d", !!(buttons & MOUSE_MASK_CTRL));
+	format_add(ft, "mouse_drag", "%d", type == KEYC_TYPE_MOUSEDRAG);
+
+	if (wp != NULL &&
+	    loc == KEYC_MOUSE_LOCATION_PANE &&
+	    window_pane_mode(wp) == WINDOW_PANE_COPY_MODE)
+		option = "copy-mode-pointer-shape";
+	else
+		option = "pointer-shape";
+	shape = format_expand(ft, options_get_string(oo, option));
+	format_free(ft);
+
+	tty_set_pointer(&c->tty, shape);
+	free(shape);
+}
+
+/* Is this border side on the outside edge of the window? */
+static int
+server_client_outer_border(struct window *w, const char *side, int px, int py)
+{
+	if (strcmp(side, "Left") == 0)
+		return (px == 0);
+	if (strcmp(side, "Right") == 0)
+		return (px == (int)w->sx - 1);
+	if (strcmp(side, "Top") == 0)
+		return (py == 0);
+	return (py == (int)w->sy - 1);
+}
+
+/* Which border of a pane is a point on, if any? */
+static const char *
+server_client_pane_border_side(struct window_pane *wp,
+    struct window_pane *fwp, int px, int py, int separate)
+{
+	struct window	*w = wp->window;
+	int		 sb_w, sb_pad, bdr_top, bdr_bottom, bdr_left, bdr_right;
+
+	if (!window_pane_is_visible(fwp))
+		return (NULL);
+	if (window_pane_is_floating(fwp) &&
+	    window_pane_get_pane_lines(fwp) == PANE_LINES_NONE)
+		return (NULL);
+	if (window_pane_scrollbar_reserve(fwp)) {
+		sb_w = fwp->scrollbar_style.width;
+		sb_pad = fwp->scrollbar_style.pad;
+	} else {
+		sb_w = 0;
+		sb_pad = 0;
+	}
+	bdr_top = fwp->yoff - 1;
+	bdr_bottom = fwp->yoff + fwp->sy;
+	bdr_left = fwp->xoff - 1;
+	if (w->sb_pos == PANE_SCROLLBARS_LEFT) {
+		bdr_left -= sb_pad + sb_w;
+		bdr_right = fwp->xoff + fwp->sx;
+	} else {
+		/* PANE_SCROLLBARS_RIGHT or none. */
+		bdr_right = fwp->xoff + fwp->sx + sb_pad + sb_w;
+	}
+	if (py >= fwp->yoff - 1 && py <= fwp->yoff + (int)fwp->sy) {
+		if (px == bdr_right)
+			return ("Right");
+		/* Also check left border. */
+		if ((window_pane_is_floating(wp) || separate) && px == bdr_left)
+			return ("Left");
+	}
+	if (px >= bdr_left && px <= fwp->xoff + (int)fwp->sx) {
+		/* Cell next to a floating left corner also resizes. */
+		if (px == bdr_left + 1 &&
+		    (py == bdr_top || py == bdr_bottom) &&
+		    window_pane_is_floating(fwp))
+			return ("Left");
+		if (py == bdr_bottom)
+			return ("Bottom");
+		if (py == bdr_top)
+			return ("Top");
+	}
+	return (NULL);
+}
+
 /* Is the mouse inside a pane? */
 static enum key_code_mouse_location
 server_client_check_mouse_in_pane(struct window_pane *wp, int px, int py,
-    u_int *sl_mpos)
+    u_int *sl_mpos, const char **side)
 {
 	struct window		*w = wp->window;
-	struct window_pane	*fwp;
+	struct window_pane	*fwp, *bwp;
 	struct style_range	*sr;
 	int			 pane_status, sb_w, sb_pad, separate;
 	int			 pane_status_line, sl_top, sl_bottom;
-	int			 bdr_bottom, bdr_top, bdr_left, bdr_right;
+	int			 bdr_left;
 	int			 sb_start, sb_end, sb_overlay;
 
 	pane_status = window_pane_get_pane_status(wp);
@@ -748,56 +958,42 @@ server_client_check_mouse_in_pane(struct window_pane *wp, int px, int py,
 		    py == wp->yoff - 1 ||
 		    py == wp->yoff + (int)wp->sy)) {
 			/* Floating or separate left, bottom or top border. */
+			if (px == bdr_left ||
+			    (px == bdr_left + 1 && window_pane_is_floating(wp)))
+				*side = "Left";
+			else if (py == wp->yoff - 1)
+				*side = "Top";
+			else
+				*side = "Bottom";
+			if (!window_pane_is_floating(wp) &&
+			    server_client_outer_border(w, *side, px, py))
+				*side = NULL;
 			goto border;
 		} else {
 			/* Must be inside the pane. */
 			return (KEYC_MOUSE_LOCATION_PANE);
 		}
 	} else {
-		/* Try the pane borders. */
+		/* Try the pane borders, this pane first. */
+		bwp = wp;
+		*side = server_client_pane_border_side(wp, wp, px, py,
+		    separate);
 		TAILQ_FOREACH(fwp, &w->panes, entry) {
-			if (!window_pane_is_visible(fwp))
-				continue;
-			if (window_pane_is_floating(fwp) &&
-			    window_pane_get_pane_lines(fwp) == PANE_LINES_NONE)
-				continue;
-			if (window_pane_scrollbar_reserve(fwp)) {
-				sb_w = fwp->scrollbar_style.width;
-				sb_pad = fwp->scrollbar_style.pad;
-			} else {
-				sb_w = 0;
-				sb_pad = 0;
-			}
-			bdr_top = fwp->yoff - 1;
-			bdr_bottom = fwp->yoff + fwp->sy;
-			bdr_left = fwp->xoff - 1;
-			if (w->sb_pos == PANE_SCROLLBARS_LEFT) {
-				bdr_left -= sb_pad + sb_w;
-				bdr_right = fwp->xoff + fwp->sx;
-			} else {
-				/* PANE_SCROLLBARS_RIGHT or none. */
-				bdr_right = fwp->xoff + fwp->sx + sb_pad + sb_w;
-			}
-			if (py >= fwp->yoff - 1 &&
-			    py <= fwp->yoff + (int)fwp->sy) {
-				if (px == bdr_right)
-					break;
-				if (window_pane_is_floating(wp) || separate) {
-					/* Also check left border. */
-					if (px == bdr_left)
-						break;
-				}
-			}
-			if (px >= bdr_left && px <= fwp->xoff + (int)fwp->sx) {
-				bdr_bottom = fwp->yoff + fwp->sy;
-				if (py == bdr_bottom)
-					break;
-				if (py == bdr_top)
-					break;
+			if (*side != NULL)
+				break;
+			if (fwp != wp) {
+				bwp = fwp;
+				*side = server_client_pane_border_side(wp, fwp,
+				    px, py, separate);
 			}
 		}
-		if (fwp != NULL)
+		if (*side != NULL) {
+			/* Tiled borders on the edge cannot be dragged. */
+			if (!window_pane_is_floating(bwp) &&
+			    server_client_outer_border(w, *side, px, py))
+				*side = NULL;
 			goto border;
+		}
 	}
 	return (KEYC_MOUSE_LOCATION_NOWHERE);
 
@@ -813,7 +1009,7 @@ border:
 static int
 server_client_check_mouse_status(struct client *c, struct mouse_event *m,
     enum key_code_type type, u_int x, u_int y,
-    enum key_code_mouse_location *loc)
+    enum key_code_mouse_location *loc, const char **side)
 {
 	struct tty			*tty = &c->tty;
 	struct winlink			*fwl;
@@ -821,20 +1017,19 @@ server_client_check_mouse_status(struct client *c, struct mouse_event *m,
 	struct session			*s = c->session, *fs;
 	struct style_range		*sr;
 	u_int				 n, sidey, separator;
-	int				 side = 0, mflag = tty->mouse_drag_flag;
+	int				 side_status = 0, mflag = tty->mouse_drag_flag;
 	enum key_code_mouse_location	 mloc = tty->mouse_drag_location;
 
 	*loc = KEYC_MOUSE_LOCATION_NOWHERE;
+	*side = NULL;
 
 	m->statusat = status_at_line(c);
 	m->statuslines = status_line_size(c);
 	m->sideat = status_side_at_column(c);
 	m->sidewidth = status_side_size(c);
 
-	if (mflag != 0 && mloc == KEYC_MOUSE_LOCATION_SIDE_STATUS_BORDER) {
-		*loc = KEYC_MOUSE_LOCATION_SIDE_STATUS_BORDER;
-		return (0);
-	}
+	if (mflag != 0 && mloc == KEYC_MOUSE_LOCATION_SIDE_STATUS_BORDER)
+		goto side_border;
 
 	if (m->statusat != -1 &&
 	    y >= (u_int)m->statusat &&
@@ -856,25 +1051,24 @@ server_client_check_mouse_status(struct client *c, struct mouse_event *m,
 		if (separator == 0)
 			separator = m->sidewidth - 1;
 		if (m->sidewidth > 1 && x == separator) {
-			*loc = KEYC_MOUSE_LOCATION_SIDE_STATUS_BORDER;
 			if (type == KEYC_TYPE_MOUSEDRAG && mflag == 0)
 				tty->mouse_drag_status = 1;
-			return (0);
+			goto side_border;
 		}
-		side = 1;
+		side_status = 1;
 		sr = status_side_get_range(c, x - m->sideat, y - sidey);
 	}
 	if (type == KEYC_TYPE_MOUSEDRAG && mflag == 0)
 		tty->mouse_drag_status = 1;
 	if (sr == NULL) {
-		if (side)
+		if (side_status)
 			*loc = KEYC_MOUSE_LOCATION_SIDE_STATUS_DEFAULT;
 		else
 			*loc = KEYC_MOUSE_LOCATION_STATUS_DEFAULT;
 		return (0);
 	}
 
-	if (side)
+	if (side_status)
 		*loc = KEYC_MOUSE_LOCATION_SIDE_STATUS;
 	else
 		*loc = KEYC_MOUSE_LOCATION_STATUS;
@@ -883,14 +1077,14 @@ server_client_check_mouse_status(struct client *c, struct mouse_event *m,
 		return (-1);
 	case STYLE_RANGE_LEFT:
 		log_debug("mouse range: left");
-		if (side)
+		if (side_status)
 			*loc = KEYC_MOUSE_LOCATION_SIDE_STATUS_LEFT;
 		else
 			*loc = KEYC_MOUSE_LOCATION_STATUS_LEFT;
 		break;
 	case STYLE_RANGE_RIGHT:
 		log_debug("mouse range: right");
-		if (side)
+		if (side_status)
 			*loc = KEYC_MOUSE_LOCATION_SIDE_STATUS_RIGHT;
 		else
 			*loc = KEYC_MOUSE_LOCATION_STATUS_RIGHT;
@@ -925,12 +1119,20 @@ server_client_check_mouse_status(struct client *c, struct mouse_event *m,
 	case STYLE_RANGE_CONTROL:
 		n = sr->argument; /* parsing keeps this < 10 */
 		log_debug("mouse range: control %u", n);
-		if (side)
+		if (side_status)
 			*loc = KEYC_MOUSE_LOCATION_SIDE_STATUS_CONTROL0 + n;
 		else
 			*loc = KEYC_MOUSE_LOCATION_CONTROL0 + n;
 		break;
 	}
+	return (0);
+
+side_border:
+	*loc = KEYC_MOUSE_LOCATION_SIDE_STATUS_BORDER;
+	if (m->sideat == 0)
+		*side = "Right";
+	else
+		*side = "Left";
 	return (0);
 
 not_on_status:
@@ -966,6 +1168,62 @@ server_client_mouse_window_pos(struct client *c, struct mouse_event *m, u_int x,
 	return (0);
 }
 
+/* Update the pointer for a mouse position. */
+static void
+server_client_update_pointer_at(struct client *c, struct mouse_event *m,
+    enum key_code_type type)
+{
+	struct window			*w = c->session->curw->window;
+	struct window_pane		*wp = NULL;
+	struct mouse_event		 hover;
+	enum key_code_mouse_location	 loc;
+	u_int				 px, py, sl_mpos;
+	const char			*side;
+
+	memcpy(&hover, m, sizeof hover);
+	if (server_client_check_mouse_status(c, &hover, type, m->x, m->y,
+	    &loc, &side) == 0 && loc == KEYC_MOUSE_LOCATION_NOWHERE) {
+		if (server_client_mouse_window_pos(c, &hover, m->x, m->y,
+		    &px, &py) == 0)
+			wp = window_get_active_at(w, px, py);
+		if (wp == NULL)
+			loc = KEYC_MOUSE_LOCATION_EMPTY;
+		else {
+			loc = server_client_check_mouse_in_pane(wp, px, py,
+			    &sl_mpos, &side);
+		}
+	}
+	if (wp == NULL && w->modal != NULL) {
+		loc = KEYC_MOUSE_LOCATION_EMPTY;
+		side = NULL;
+	}
+	server_client_update_pointer(c, &hover, type, loc, wp, side);
+}
+
+/* Refresh the pointer after a pane mode changes. */
+static void
+server_client_update_pointer_mode(struct client *c)
+{
+	struct tty		*tty = &c->tty;
+	struct window		*w = c->session->curw->window;
+	struct mouse_event	 m = { 0 };
+
+	if (c->flags & (CLIENT_UNATTACHEDFLAGS|CLIENT_READONLY))
+		return;
+	if (!(tty->flags & TTY_STARTED))
+		return;
+	if (w->menu != NULL || tty->mouse_drag_flag != 0)
+		return;
+	if (tty->mouse_last_modifiers == -1)
+		return;
+
+	m.x = tty->mouse_last_x;
+	m.y = tty->mouse_last_y;
+	m.b = tty->mouse_last_modifiers;
+	m.sgr_type = ' ';
+	server_client_update_pointer_at(c, &m, KEYC_TYPE_MOUSEMOVE);
+}
+
 /* Is this a mouse move event? */
 static int
 server_client_is_mouse_move(struct mouse_event *m)
@@ -988,7 +1246,7 @@ server_client_check_mouse(struct client *c, struct key_event *event)
 	struct mouse_event		*m = &event->m;
 	struct session			*s = c->session;
 	struct window			*w = s->curw->window;
-	struct window_pane		*wp, *lwp = NULL;
+	struct window_pane		*wp = NULL, *lwp = NULL;
 	u_int				 x, y, px, py, sl_mpos = 0;
 	u_int				 b, bn;
 	int				 ignore = 0, modal_drag = 0;
@@ -997,6 +1255,7 @@ server_client_check_mouse(struct client *c, struct key_event *event)
 	struct timeval			 tv;
 	enum key_code_type		 type = KEYC_TYPE_NOTYPE;
 	enum key_code_mouse_location	 loc = KEYC_MOUSE_LOCATION_NOWHERE;
+	const char			*side;
 
 	log_debug("%s mouse %02x at %u,%u (last %u,%u) (%d)", c->name, m->b,
 	    m->x, m->y, m->lx, m->ly, c->tty.mouse_drag_flag);
@@ -1079,10 +1338,14 @@ have_event:
 	m->wp = -1;
 	m->ignore = ignore;
 
-	if (server_client_check_mouse_status(c, m, type, x, y, &loc) != 0)
+	if (server_client_check_mouse_status(c, m, type, x, y,
+	    &loc, &side) != 0) {
+		if (w->modal != NULL)
+			goto outside;
 		return (KEYC_UNKNOWN);
+	}
 	if (w->modal != NULL && loc != KEYC_MOUSE_LOCATION_NOWHERE)
-		return (KEYC_UNKNOWN);
+		goto outside;
 
 	/*
 	 * Not on status line. Adjust position and check for border, pane, or
@@ -1097,7 +1360,7 @@ have_event:
 	} else if (loc == KEYC_MOUSE_LOCATION_NOWHERE) {
 		if (server_client_mouse_window_pos(c, m, x, y, &px, &py) != 0) {
 			server_client_update_scrollbar_hover(c, type, -1, -1);
-			return (KEYC_UNKNOWN);
+			goto outside;
 		}
 		have_pane_position = 1;
 		if (w->modal != NULL &&
@@ -1125,7 +1388,7 @@ have_event:
 				    type == KEYC_TYPE_SECONDCLICK ||
 				    type == KEYC_TYPE_TRIPLECLICK))
 					server_kill_pane(w->modal);
-				return (KEYC_UNKNOWN);
+				goto outside;
 			}
 		}
 		server_client_update_scrollbar_hover(c, type, px, py);
@@ -1146,7 +1409,7 @@ have_event:
 		} else {
 			if (!modal_drag) {
 				loc = server_client_check_mouse_in_pane(wp, px,
-				    py, &sl_mpos);
+				    py, &sl_mpos, &side);
 			}
 			if (loc == KEYC_MOUSE_LOCATION_PANE) {
 				log_debug("mouse %u,%u on pane %%%u", x, y,
@@ -1162,6 +1425,12 @@ have_event:
 		}
 	} else
 		server_client_update_scrollbar_hover(c, type, -1, -1);
+
+	if (c->tty.mouse_drag_flag == 0 &&
+	    (type == KEYC_TYPE_MOUSEMOVE ||
+	    type == KEYC_TYPE_MOUSEUP ||
+	    type == KEYC_TYPE_MOUSEDRAG))
+		server_client_update_pointer(c, m, type, loc, wp, side);
 
 	/* Reset click type or add a click timer if needed. */
 	if (type == KEYC_TYPE_MOUSEDOWN ||
@@ -1210,10 +1479,12 @@ have_event:
 		 * End a mouse drag by passing a MouseDragEnd key corresponding
 		 * to the button that started the drag.
 		 */
-		type = KEYC_TYPE_MOUSEDRAGEND;
 		c->tty.mouse_drag_flag = 0;
 		c->tty.mouse_slider_mpos = -1;
 		c->tty.mouse_last_pane = -1;
+		if (type == KEYC_TYPE_MOUSEUP || type == KEYC_TYPE_MOUSEMOVE)
+			server_client_update_pointer_at(c, m, type);
+		type = KEYC_TYPE_MOUSEDRAGEND;
 	}
 
 	/* Convert to a key binding. */
@@ -1308,6 +1579,13 @@ have_event:
 
 	log_debug("mouse key is %s", key_string_lookup_key (key, 1));
 	return (key);
+
+outside:
+	if (type == KEYC_TYPE_MOUSEMOVE || type == KEYC_TYPE_MOUSEUP) {
+		server_client_update_pointer(c, m, type,
+		    KEYC_MOUSE_LOCATION_EMPTY, NULL, NULL);
+	}
+	return (KEYC_UNKNOWN);
 }
 
 /* Update client theme colours from server options. */
@@ -2020,6 +2298,7 @@ server_client_loop(void)
 	 * redraws are preserved in client flags.
 	 */
 	RB_FOREACH(w, windows, &windows) {
+		w->flags &= ~WINDOW_UPDATEPOINTER;
 		TAILQ_FOREACH(wp, &w->panes, entry) {
 			if (wp->fd != -1) {
 				server_client_check_pane_resize(wp);
@@ -2276,6 +2555,7 @@ server_client_reset_state(struct client *c)
 	struct screen		*s = NULL, prompt_screen;
 	struct options		*oo = c->session->options;
 	int			 mode = 0, cursor, flags, pending = 0;
+	int			 pointer = 0;
 	u_int			 cx = 0, cy = 0, ox, oy, sx, sy, prompt = 0;
 	u_int			 sb_w;
 	struct visible_ranges	*r;
@@ -2390,10 +2670,11 @@ server_client_reset_state(struct client *c)
 
 	/*
 	 * Set mouse mode if requested. To support dragging, always use button
-	 * mode. For focus-follows-mouse, we need all-motion mode to receive
-	 * movement events.
+	 * mode. The focus-follows-mouse option needs all-motion mode, as does
+	 * changing the pointer shape.
 	 */
 	if (options_get_number(oo, "mouse")) {
+		pointer = server_client_can_set_pointer(c);
 		if (w->menu == NULL) {
 			mode &= ~ALL_MOUSE_MODES;
 			TAILQ_FOREACH(loop, &w->panes, entry) {
@@ -2402,11 +2683,16 @@ server_client_reset_state(struct client *c)
 			}
 		}
 		if (options_get_number(oo, "focus-follows-mouse") ||
+		    pointer ||
 		    w->sb == PANE_SCROLLBARS_MODAL ||
 		    w->sb == PANE_SCROLLBARS_AUTOHIDE)
 			mode |= MODE_MOUSE_ALL;
 		else if (~mode & MODE_MOUSE_ALL)
 			mode |= MODE_MOUSE_BUTTON;
+	}
+	if (!pointer) {
+		tty_reset_pointer(tty);
+		tty->mouse_last_modifiers = -1;
 	}
 
 	/* Clear bracketed paste mode if at the prompt. */
@@ -2415,6 +2701,8 @@ server_client_reset_state(struct client *c)
 
 	/* Set the terminal mode and reset attributes. */
 	tty_update_mode(tty, mode, s);
+	if (pointer && (w->flags & WINDOW_UPDATEPOINTER))
+		server_client_update_pointer_mode(c);
 	tty_reset(tty);
 
 	/* All writing must be done, send a sync end (if it was started). */

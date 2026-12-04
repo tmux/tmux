@@ -1,4 +1,4 @@
-/* $OpenBSD: tmux.h,v 1.1514 2026/12/03 06:25:16 nicm Exp $ */
+/* $OpenBSD: tmux.h,v 1.1515 2026/12/04 13:51:23 nicm Exp $ */
 
 /*
  * Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -713,6 +713,7 @@ enum tty_code_code {
 	TTYC_SMULX,
 	TTYC_SMXX,
 	TTYC_SPB,
+	TTYC_SPT,
 	TTYC_SXL,
 	TTYC_SS,
 	TTYC_SWD,
@@ -1579,6 +1580,7 @@ struct window {
 #define WINDOW_ZOOMED 0x8
 #define WINDOW_WASZOOMED 0x10
 #define WINDOW_RESIZE 0x20
+#define WINDOW_UPDATEPOINTER 0x40
 #define WINDOW_ALERTFLAGS (WINDOW_BELL|WINDOW_ACTIVITY|WINDOW_SILENCE)
 
 	int			 alerts_queued;
@@ -1958,6 +1960,7 @@ struct tty {
 	u_int		 mouse_last_x;
 	u_int		 mouse_last_y;
 	u_int		 mouse_last_b;
+	int		 mouse_last_modifiers; /* -1 if position is unknown */
 	int		 mouse_drag_flag;
 	int		 mouse_drag_status;
 	enum key_code_mouse_location mouse_drag_location;
@@ -1966,6 +1969,7 @@ struct tty {
 	int		 mouse_scrolling_flag;
 	int		 mouse_slider_mpos;
 	int              mouse_last_pane;
+	char		*pointer;
 	void		(*mouse_drag_update)(struct client *,
 			    struct mouse_event *);
 	void		(*mouse_drag_release)(struct client *,
@@ -3103,6 +3107,8 @@ void	tty_repeat_requests(struct tty *, int);
 void	tty_stop_tty(struct tty *);
 void	tty_set_title(struct tty *, const char *);
 void	tty_set_path(struct tty *, const char *);
+void	tty_set_pointer(struct tty *, const char *);
+void	tty_reset_pointer(struct tty *);
 void	tty_set_progress_bar(struct tty *, struct progress_bar *);
 void	tty_set_program_status(struct tty *, const struct window_pane *);
 void	tty_default_attributes(struct tty *, u_int,

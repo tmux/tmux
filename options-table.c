@@ -1,4 +1,4 @@
-/* $OpenBSD: options-table.c,v 1.259 2026/11/26 08:00:21 nicm Exp $ */
+/* $OpenBSD: options-table.c,v 1.260 2026/12/04 13:51:23 nicm Exp $ */
 
 /*
  * Copyright (c) 2011 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -1013,6 +1013,14 @@ const struct options_table_entry options_table[] = {
 		  "Applications inside panes can use the mouse even when 'off'."
 	},
 
+	{ .name = "mouse-pointer",
+	  .type = OPTIONS_TABLE_FLAG,
+	  .scope = OPTIONS_TABLE_SESSION,
+	  .default_num = 0,
+	  .text = "Whether to change the mouse pointer shape on terminals "
+		  "that support it."
+	},
+
 	{ .name = "prefix",
 	  .type = OPTIONS_TABLE_KEY,
 	  .scope = OPTIONS_TABLE_SESSION,
@@ -1463,7 +1471,7 @@ const struct options_table_entry options_table[] = {
 	  .type = OPTIONS_TABLE_STRING,
 	  .scope = OPTIONS_TABLE_WINDOW,
 	  .default_str = "#[align=right]"
-	                 "#{pane_unzoomed_width}x#{pane_unzoomed_height}",
+			 "#{pane_unzoomed_width}x#{pane_unzoomed_height}",
 	  .text = "Format of text shown by 'display-panes', expanded for each "
 		  "pane."
 	},
@@ -1519,6 +1527,13 @@ const struct options_table_entry options_table[] = {
 	  .flags = OPTIONS_TABLE_IS_STYLE,
 	  .separator = ",",
 	  .text = "Style of the marked line in copy mode."
+	},
+
+	{ .name = "copy-mode-pointer-shape",
+	  .type = OPTIONS_TABLE_STRING,
+	  .scope = OPTIONS_TABLE_WINDOW|OPTIONS_TABLE_PANE,
+	  .default_str = "xterm",
+	  .text = "Format of the mouse pointer shape in copy mode."
 	},
 
 	{ .name = "copy-mode-position-format",
@@ -1804,6 +1819,23 @@ const struct options_table_entry options_table[] = {
 	  .choices = options_table_pane_scrollbars_position_list,
 	  .default_num = PANE_SCROLLBARS_RIGHT,
 	  .text = "Pane scrollbar position."
+	},
+
+	{ .name = "pointer-shape",
+	  .type = OPTIONS_TABLE_STRING,
+	  .scope = OPTIONS_TABLE_WINDOW|OPTIONS_TABLE_PANE,
+	  .default_str = "#{?#{&&:#{border_side},"
+			 "#{||:#{==:#{mouse_location},Border},"
+			 "#{==:#{mouse_location},SideStatusBorder}}},"
+			 "#{?#{&&:#{pane_floating_flag},"
+			 "#{==:#{border_side},Top}},fleur,"
+			 "#{?#{||:#{==:#{border_side},Left},"
+			 "#{==:#{border_side},Right}},"
+			 "sb_h_double_arrow,sb_v_double_arrow}},"
+			 "#{?#{&&:#{==:#{mouse_location},Pane},"
+			 "#{&&:#{mouse_meta},#{pane_floating_flag}}},"
+			 "fleur,left_ptr}}",
+	  .text = "Format of the mouse pointer shape."
 	},
 
 	{ .name = "remain-on-exit",

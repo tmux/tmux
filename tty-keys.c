@@ -1,4 +1,4 @@
-/* $OpenBSD: tty-keys.c,v 1.228 2026/12/04 10:34:45 nicm Exp $ */
+/* $OpenBSD: tty-keys.c,v 1.229 2026/12/04 13:51:23 nicm Exp $ */
 
 /*
  * Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -777,13 +777,19 @@ tty_keys_next1(struct tty *tty, const char *buf, size_t len,
 static void
 tty_keys_apply(struct tty *tty, const char *buf, struct tty_key_parse *kp)
 {
-	size_t	size;
-	u_int	i;
+	struct mouse_event	*m = &kp->m;
+	size_t			 size;
+	u_int			 i, b;
 
 	if (kp->key == KEYC_MOUSE) {
-		tty->mouse_last_x = kp->m.x;
-		tty->mouse_last_y = kp->m.y;
-		tty->mouse_last_b = kp->m.b;
+		tty->mouse_last_x = m->x;
+		tty->mouse_last_y = m->y;
+		tty->mouse_last_b = m->b;
+		if (m->sgr_type != ' ')
+			b = m->sgr_b;
+		else
+			b = m->b;
+		tty->mouse_last_modifiers = b & MOUSE_MASK_MODIFIERS;
 		return;
 	}
 	for (i = 0; i < nitems(tty_keys_replies); i++) {
