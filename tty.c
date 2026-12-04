@@ -3142,15 +3142,12 @@ tty_window_default_style(struct grid_cell *gc, struct window_pane *wp)
 	gc->bg = wp->palette.bg;
 }
 
-static void
-tty_style_changed(struct window_pane *wp)
+void
+tty_update_window_style(struct window_pane *wp)
 {
 	struct options		*oo = wp->options;
 	struct format_tree	*ft;
 	struct style		*sy;
-
-	log_debug("%%%u: style changed", wp->id);
-	wp->flags &= ~PANE_STYLECHANGED;
 
 	ft = format_create(NULL, NULL, FORMAT_PANE|wp->id, FORMAT_NOJOBS);
 	format_defaults(ft, NULL, NULL, NULL, wp);
@@ -3164,6 +3161,38 @@ tty_style_changed(struct window_pane *wp)
 	wp->cached_dim = sy->dim;
 
 	format_free(ft);
+}
+
+int
+tty_window_style_changed(struct window_pane *wp, const char *name)
+{
+	struct options		*oo = wp->options;
+	struct format_tree	*ft;
+	struct style		*sy;
+	struct grid_cell	 gc;
+
+	ft = format_create(NULL, NULL, FORMAT_PANE|wp->id, FORMAT_NOJOBS);
+	format_defaults(ft, NULL, NULL, NULL, wp);
+
+	tty_window_default_style(&gc, wp);
+	sy = style_add(&gc, oo, name, ft);
+
+	format_free(ft);
+
+	if (strcmp(name, "window-active-style") == 0) {
+		return (!grid_cells_look_equal(&gc, &wp->cached_active_gc) ||
+		    (u_int)sy->dim != wp->cached_active_dim);
+	}
+	return (!grid_cells_look_equal(&gc, &wp->cached_gc) ||
+	    (u_int)sy->dim != wp->cached_dim);
+}
+
+static void
+tty_style_changed(struct window_pane *wp)
+{
+	log_debug("%%%u: style changed", wp->id);
+	wp->flags &= ~PANE_STYLECHANGED;
+	tty_update_window_style(wp);
 }
 
 void

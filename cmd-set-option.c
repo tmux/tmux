@@ -35,6 +35,8 @@ static enum cmd_retval		cmd_set_hook_event_exec(struct cmd *,
 				    struct cmdq_item *);
 static enum cmd_retval		cmd_set_hook_monitor_exec(struct cmdq_item *,
 				    struct args *, int);
+static int			cmd_set_option_changed(const char *,
+				    const char *);
 
 const struct cmd_entry cmd_set_option_entry = {
 	.name = "set-option",
@@ -135,6 +137,16 @@ cmd_set_hook_event_exec(struct cmd *self, struct cmdq_item *item)
 	return (CMD_RETURN_NORMAL);
 }
 
+static int
+cmd_set_option_changed(const char *before, const char *after)
+{
+	if (before == NULL && after == NULL)
+		return (0);
+	if (before == NULL || after == NULL)
+		return (1);
+	return (strcmp(before, after) != 0);
+}
+
 static enum cmd_retval
 cmd_set_hook_monitor_exec(struct cmdq_item *item, struct args *args, int window)
 {
@@ -144,6 +156,7 @@ cmd_set_hook_monitor_exec(struct cmdq_item *item, struct args *args, int window)
 	struct session		*s = NULL;
 	char			*cause = NULL, *name = NULL, *format = NULL;
 	char			*expanded = NULL, *newvalue = NULL;
+	char			*before, *after;
 	const char		*value, *old;
 	enum monitor_type	 type;
 	int			 id, scope, flags = 0;
@@ -198,8 +211,13 @@ cmd_set_hook_monitor_exec(struct cmdq_item *item, struct args *args, int window)
 				xasprintf(&newvalue, "%s%s", old, value);
 				value = newvalue;
 			}
+			before = options_value_snapshot(oo, name);
 			options_set_string(oo, name, 0, "%s", value);
-			options_push_changes(oo, name);
+			after = options_value_snapshot(oo, name);
+			if (cmd_set_option_changed(before, after))
+				options_push_changes(oo, name);
+			free(before);
+			free(after);
 		}
 	}
 
@@ -237,9 +255,11 @@ cmd_set_option_exec(struct cmd *self, struct cmdq_item *item)
 	struct options_entry		*parent, *o, *po;
 	char				*name, *argument, *cause;
 	char				*expanded = NULL, *array_key = NULL;
+	char				*before = NULL, *after = NULL;
+	char				*pbefore, *pafter;
 	const char			*value;
 	int				 window, already, error, ambiguous;
-	int				 scope;
+	int				 scope, changed = 0;
 
 	window = (cmd_get_entry(self) == &cmd_set_window_option_entry);
 	if (cmd_get_entry(self) == &cmd_set_hook_entry && args_has(args, 'E'))
@@ -323,23 +343,30 @@ cmd_set_option_exec(struct cmd *self, struct cmdq_item *item)
 	}
 
 	/* Change the option. */
+	before = options_value_snapshot(oo, name);
 	if (args_has(args, 'U') && scope == OPTIONS_TABLE_WINDOW) {
 		TAILQ_FOREACH(loop, &target->w->panes, entry) {
 			po = options_get_only(loop->options, name);
 			if (po == NULL)
 				continue;
+			pbefore = options_value_snapshot(loop->options, name);
 			if (options_remove_or_default(po, array_key,
 			    &cause) != 0) {
+				free(pbefore);
 				cmdq_error(item, "%s", cause);
 				free(cause);
 				goto fail;
 			}
+			pafter = options_value_snapshot(loop->options, name);
+			if (cmd_set_option_changed(pbefore, pafter))
+				changed = 1;
+			free(pbefore);
+			free(pafter);
 		}
 	}
 	if (args_has(args, 'u') || args_has(args, 'U')) {
-		if (o == NULL)
-			goto out;
-		if (options_remove_or_default(o, array_key, &cause) != 0) {
+		if (o != NULL &&
+		    options_remove_or_default(o, array_key, &cause) != 0) {
 			cmdq_error(item, "%s", cause);
 			free(cause);
 			goto fail;
@@ -384,9 +411,14 @@ cmd_set_option_exec(struct cmd *self, struct cmdq_item *item)
 		}
 	}
 
-	options_push_changes(oo, name);
+	after = options_value_snapshot(oo, name);
+	if (changed || cmd_set_option_changed(before, after) ||
+	    options_expanded_changed(name))
+		options_push_changes(oo, name);
 
 out:
+	free(before);
+	free(after);
 	free(argument);
 	free(expanded);
 	free(name);
@@ -394,6 +426,8 @@ out:
 	return (CMD_RETURN_NORMAL);
 
 fail:
+	free(before);
+	free(after);
 	free(argument);
 	free(expanded);
 	free(name);

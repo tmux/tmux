@@ -178,15 +178,38 @@ screen_reset_tabs(struct screen *s)
 		bit_set(s->tabs, i);
 }
 
+/* Get default cursor colour from options. */
+int
+screen_default_cursor_colour(struct options *oo)
+{
+	struct grid_cell	gc;
+
+	style_apply(&gc, oo, "cursor-colour", NULL);
+	return (gc.fg);
+}
+
+/* Get copy mode cursor colour from options. */
+int
+screen_copy_cursor_colour(struct options *oo)
+{
+	struct grid_cell	gc;
+	const char		*colour;
+
+	colour = options_get_string(oo, "copy-mode-cursor-colour");
+	if (*colour != '\0') {
+		style_apply(&gc, oo, "copy-mode-cursor-colour", NULL);
+		return (gc.fg);
+	}
+	return (screen_default_cursor_colour(global_w_options));
+}
+
 /* Set default cursor style and colour from options. */
 void
 screen_set_default_cursor(struct screen *s, struct options *oo)
 {
-	struct grid_cell	gc;
-	int			c;
+	int	c;
 
-	style_apply(&gc, oo, "cursor-colour", NULL);
-	s->default_ccolour = gc.fg;
+	s->default_ccolour = screen_default_cursor_colour(oo);
 
 	c = options_get_number(oo, "cursor-style");
 	s->default_mode = 0;
@@ -197,24 +220,18 @@ screen_set_default_cursor(struct screen *s, struct options *oo)
 void
 screen_set_copy_cursor(struct screen *s, struct options *oo)
 {
-	struct grid_cell	gc;
-	const char	*colour;
-	int		 c;
+	int	c;
 
-	screen_set_default_cursor(s, global_w_options);
-
-	colour = options_get_string(oo, "copy-mode-cursor-colour");
-	if (*colour != '\0') {
-		style_apply(&gc, oo, "copy-mode-cursor-colour", NULL);
-		s->default_ccolour = gc.fg;
-	}
+	s->default_ccolour = screen_copy_cursor_colour(oo);
 
 	c = options_get_number(oo, "copy-mode-cursor-style");
 	if (c == 0)
-		return;
+		c = options_get_number(global_w_options, "cursor-style");
+	else
+		c--;
 
 	s->default_mode = 0;
-	screen_set_cursor_style(c - 1, &s->default_cstyle, &s->default_mode);
+	screen_set_cursor_style(c, &s->default_cstyle, &s->default_mode);
 }
 
 /* Set screen cursor style and mode. */

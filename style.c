@@ -512,6 +512,30 @@ style_copy(struct style *dst, struct style *src)
 	memcpy(dst, src, sizeof *dst);
 }
 
+/* Compare styles. Return 1 if equal, 0 if not. */
+int
+style_equal(const struct style *sy1, const struct style *sy2)
+{
+	if (!grid_cells_equal(&sy1->gc, &sy2->gc))
+		return (0);
+	if (sy1->ignore != sy2->ignore ||
+	    sy1->dim != sy2->dim ||
+	    sy1->fill != sy2->fill ||
+	    sy1->align != sy2->align ||
+	    sy1->list != sy2->list ||
+	    sy1->range_type != sy2->range_type ||
+	    sy1->range_argument != sy2->range_argument ||
+	    strcmp(sy1->range_string, sy2->range_string) != 0 ||
+	    sy1->width != sy2->width ||
+	    sy1->width_percentage != sy2->width_percentage ||
+	    sy1->pad != sy2->pad ||
+	    sy1->nl != sy2->nl ||
+	    sy1->link != sy2->link ||
+	    sy1->default_type != sy2->default_type)
+		return (0);
+	return (1);
+}
+
 /* Set scrollbar style from an option. */
 void
 style_set_scrollbar_style_from_option(struct style *sb_style,

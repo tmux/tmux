@@ -1583,27 +1583,16 @@ outside:
 	return (KEYC_UNKNOWN);
 }
 
-/* Update client theme colours from server options. */
-void
-server_client_update_theme_colours(struct client *c)
+/* Resolve effective theme for a client. */
+static enum client_theme
+server_client_resolve_theme(struct client *c)
 {
-	struct format_tree	*ft;
-	const char		*name, *value;
-	enum client_theme	 theme, old;
-	char			*expanded;
-	u_int			 i;
-	int			 colour, option;
-
-	if (c == NULL)
-		return;
+	enum client_theme	theme;
+	int			option;
 
 	option = options_get_number(global_options, "theme");
-	if (option == 1) {
-		c->active_theme = THEME_UNKNOWN;
-		for (i = 0; i < COLOUR_THEME_COUNT; i++)
-			c->theme_colours[i] = colour_theme_terminal_colour(i);
-		return;
-	}
+	if (option == 1)
+		return (THEME_UNKNOWN);
 
 	theme = c->theme;
 	if (theme == THEME_UNKNOWN)
@@ -1614,16 +1603,31 @@ server_client_update_theme_colours(struct client *c)
 		theme = THEME_DARK;
 	if (theme == THEME_UNKNOWN)
 		theme = THEME_DARK;
+	return (theme);
+}
 
-	/* Set the active theme before expanding the colour options. */
-	old = c->active_theme;
-	c->active_theme = theme;
+/* Compute client theme colours from server options. */
+static void
+server_client_compute_theme_colours(struct client *c, enum client_theme theme,
+    int colours[COLOUR_THEME_COUNT])
+{
+	struct format_tree	*ft;
+	const char		*name, *value;
+	char			*expanded;
+	u_int			 i;
+	int			 colour;
+
+	if (theme == THEME_UNKNOWN) {
+		for (i = 0; i < COLOUR_THEME_COUNT; i++)
+			colours[i] = colour_theme_terminal_colour(i);
+		return;
+	}
 
 	ft = format_create(c, NULL, FORMAT_NONE, FORMAT_NOJOBS);
 	format_defaults(ft, c, NULL, NULL, NULL);
 
 	for (i = 0; i < COLOUR_THEME_COUNT; i++) {
-		c->theme_colours[i] = 8;
+		colours[i] = 8;
 		name = colour_theme_option(i, theme);
 		if (name == NULL)
 			continue;
@@ -1633,12 +1637,50 @@ server_client_update_theme_colours(struct client *c)
 		free(expanded);
 		if (colour == -1 || (colour & COLOUR_FLAG_THEME))
 			continue;
-		c->theme_colours[i] = colour;
+		colours[i] = colour;
 	}
 
 	format_free(ft);
+}
 
-	if (theme != old && c->session != NULL && (c->tty.flags & TTY_OPENED)) {
+/* Check if client theme colours changed after expansion. */
+int
+server_client_theme_colours_changed(struct client *c)
+{
+	enum client_theme	theme;
+	int			colours[COLOUR_THEME_COUNT];
+	u_int			i;
+
+	if (c == NULL)
+		return (0);
+
+	theme = server_client_resolve_theme(c);
+	if (theme != c->active_theme)
+		return (1);
+	server_client_compute_theme_colours(c, theme, colours);
+	for (i = 0; i < COLOUR_THEME_COUNT; i++) {
+		if (colours[i] != c->theme_colours[i])
+			return (1);
+	}
+	return (0);
+}
+
+/* Update client theme colours from server options. */
+void
+server_client_update_theme_colours(struct client *c)
+{
+	enum client_theme	theme, old;
+
+	if (c == NULL)
+		return;
+
+	theme = server_client_resolve_theme(c);
+	old = c->active_theme;
+	c->active_theme = theme;
+	server_client_compute_theme_colours(c, theme, c->theme_colours);
+
+	if (theme != THEME_UNKNOWN && theme != old && c->session != NULL &&
+	    (c->tty.flags & TTY_OPENED)) {
 		if (theme == THEME_LIGHT)
 			events_fire_client("client-light-theme", c);
 		else
