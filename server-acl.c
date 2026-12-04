@@ -98,8 +98,11 @@ server_acl_update(void)
 	TAILQ_FOREACH(c, &clients, entry) {
 		entry = server_acl_check(c);
 		if (entry == NULL) {
-			c->exit_message = xstrdup("access not allowed");
-			c->flags |= CLIENT_EXIT;
+			if (~c->flags & CLIENT_EXIT) {
+				free(c->exit_message);
+				c->exit_message = xstrdup("access not allowed");
+				c->flags |= CLIENT_EXIT;
+			}
 		} else if (entry->flags & SERVER_ACL_READONLY)
 			c->flags |= CLIENT_READONLY;
 		else
