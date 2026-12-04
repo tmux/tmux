@@ -61,6 +61,7 @@ struct window_pane_tree all_window_panes;
 static u_int	next_window_pane_id;
 static u_int	next_window_id;
 static u_int	next_active_point;
+static int	window_visibility_dirty;
 
 struct window_pane_input_data {
 	struct cmdq_item	*item;
@@ -2239,6 +2240,94 @@ window_pane_is_visible(struct window_pane *wp)
 	if (~wp->window->flags & WINDOW_ZOOMED)
 		return (1);
 	return (wp->layout_cell != NULL);
+}
+
+static int
+window_client_can_show(struct client *c, struct window *w)
+{
+	if (c->session == NULL || c->session->curw == NULL)
+		return (0);
+	if (c->session->curw->window != w)
+		return (0);
+	if (c->flags & (CLIENT_UNATTACHEDFLAGS|CLIENT_CONTROL))
+		return (0);
+	if (~c->tty.flags & TTY_OPENED)
+		return (0);
+	return (1);
+}
+
+void
+window_mark_visibility(struct window *w)
+{
+	if (w == NULL)
+		return;
+	w->flags |= WINDOW_VISIBILITY;
+	window_visibility_dirty = 1;
+}
+
+void
+session_mark_visibility(struct session *s)
+{
+	if (s != NULL && s->curw != NULL)
+		window_mark_visibility(s->curw->window);
+}
+
+int
+window_pane_is_shown(struct window_pane *wp)
+{
+	struct window	*w = wp->window;
+	struct client	*c;
+	u_int		 ox, oy, sx, sy;
+
+	if (wp->flags & PANE_DESTROYED)
+		return (0);
+	if (!window_pane_is_visible(wp))
+		return (0);
+
+	TAILQ_FOREACH(c, &clients, entry) {
+		if (!window_client_can_show(c, w))
+			continue;
+		tty_window_offset(&c->tty, &ox, &oy, &sx, &sy);
+		if (window_pane_has_visible_cells(wp, ox, oy, sx, sy))
+			return (1);
+	}
+	return (0);
+}
+
+int
+window_update_visible(void)
+{
+	struct window		*w;
+	struct window_pane	*wp;
+	int			 visible, changed = 0;
+
+	if (!window_visibility_dirty)
+		return (0);
+	window_visibility_dirty = 0;
+
+	RB_FOREACH(w, windows, &windows) {
+		if (~w->flags & WINDOW_VISIBILITY)
+			continue;
+		w->flags &= ~WINDOW_VISIBILITY;
+		TAILQ_FOREACH(wp, &w->panes, entry) {
+			if (wp->flags & PANE_DESTROYED)
+				continue;
+			visible = window_pane_is_shown(wp);
+			if (visible && (~wp->flags & PANE_VISIBLE)) {
+				log_debug("%s: %%%u visible", __func__, wp->id);
+				wp->flags |= PANE_VISIBLE;
+				events_fire_pane("pane-visible", wp);
+				changed++;
+			} else if (!visible && (wp->flags & PANE_VISIBLE)) {
+				log_debug("%s: %%%u invisible", __func__,
+				    wp->id);
+				wp->flags &= ~PANE_VISIBLE;
+				events_fire_pane("pane-invisible", wp);
+				changed++;
+			}
+		}
+	}
+	return (changed);
 }
 
 int

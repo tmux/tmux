@@ -202,6 +202,7 @@ session_destroy(struct session *s, int notify, const char *from)
 
 	if (s->curw == NULL)
 		return;
+	window_mark_visibility(s->curw->window);
 	s->curw = NULL;
 
 	RB_REMOVE(sessions, &sessions, s);
@@ -523,6 +524,9 @@ session_set_current(struct session *s, struct winlink *wl)
 			window_update_focus(old->window);
 		window_update_focus(wl->window);
 	}
+	if (old != NULL)
+		window_mark_visibility(old->window);
+	window_mark_visibility(wl->window);
 	winlink_clear_flags(wl);
 	window_update_activity(wl->window);
 	tty_update_window_offset(wl->window);
@@ -691,11 +695,15 @@ session_group_synchronize1(struct session *target, struct session *s)
 	struct winlinks		 old_windows, *ww;
 	struct winlink_stack	 old_lastw;
 	struct winlink		*wl, *wl2;
+	struct window		*old_w = NULL;
 
 	/* Don't do anything if the session is empty (it'll be destroyed). */
 	ww = &target->windows;
 	if (RB_EMPTY(ww))
 		return;
+
+	if (s->curw != NULL)
+		old_w = s->curw->window;
 
 	/* If the current window has vanished, move to the next now. */
 	if (s->curw != NULL &&
@@ -723,6 +731,10 @@ session_group_synchronize1(struct session *target, struct session *s)
 		s->curw = winlink_find_by_index(&s->windows, target->curw->idx);
 	if (s->curw == NULL)
 		s->curw = RB_MIN(winlinks, &s->windows);
+	if (s->curw == NULL || s->curw->window != old_w) {
+		window_mark_visibility(old_w);
+		session_mark_visibility(s);
+	}
 
 	/* Fix up the last window stack. */
 	memcpy(&old_lastw, &s->lastw, sizeof old_lastw);

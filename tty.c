@@ -1237,6 +1237,7 @@ tty_update_client_offset(struct client *c)
 	c->tty.osy = sy;
 
 	c->flags |= (CLIENT_REDRAWWINDOW|CLIENT_REDRAWSTATUS);
+	session_mark_visibility(c->session);
 }
 
 /*
