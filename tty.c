@@ -3084,7 +3084,7 @@ tty_colours_us(struct tty *tty, const struct grid_cell *gc)
 		if ((~c & COLOUR_FLAG_256) && (c >= 90 && c <= 97))
 			c -= 82;
 		tty_putcode_i(tty, TTYC_SETULC1, c & ~COLOUR_FLAG_256);
-		return;
+		goto save;
 	}
 
 	/*
