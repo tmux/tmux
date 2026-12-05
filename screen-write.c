@@ -1446,6 +1446,15 @@ screen_write_flush_pending(struct window_pane *wp)
 	struct screen_write_ctx	 ctx;
 	struct screen		*s = &wp->base;
 
+	/*
+	 * A mode such as copy mode is covering the base screen, so drawing it
+	 * would overwrite the mode; leaving the mode redraws the pane anyway.
+	 */
+	if (wp->screen != &wp->base) {
+		screen_write_clear_pending(wp);
+		return;
+	}
+
 	if (s->write_start != s->write_end || s->scroll_lines != 0) {
 		screen_write_start_pane(&ctx, wp, s);
 		ctx.flags |= SCREEN_WRITE_PENDING;
