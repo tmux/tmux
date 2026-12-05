@@ -145,7 +145,7 @@ cmd_run_shell_exec(struct cmd *self, struct cmdq_item *item)
 			cdata->cmd = format_expand(ft, cmd);
 			format_free(ft);
 		}
-	} else {
+	} else if (args_count(args) != 0) {
 		cdata->state = args_make_commands_prepare(self, item, 0, NULL,
 		    wait, 1);
 	}
