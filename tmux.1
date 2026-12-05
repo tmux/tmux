@@ -1450,11 +1450,13 @@ and sets an environment variable for the newly created session; it may be
 specified multiple times.
 .Tg refresh
 .It Xo Ic refresh\-client
-.Op Fl cDlLqRSU
+.Op Fl cDLqRSU
 .Op Fl A Ar pane:state
 .Op Fl B Ar name:what:format
+.Op Fl b Ar buffer\-name
 .Op Fl C Ar size
 .Op Fl f Ar flags
+.Op Fl l Op Ar selection
 .Op Fl r Ar pane:report
 .Op Fl t Ar target\-client
 .Op Ar adjustment
@@ -1576,6 +1578,42 @@ a colon, then a report escape sequence.
 requests the clipboard from the client using the
 .Xr xterm 1
 escape sequence and stores it in a new paste buffer.
+An optional
+.Ar selection
+argument (one of
+.Ql c ,
+.Ql p ,
+.Ql q ,
+.Ql s ,
+or
+.Ql 0
+through
+.Ql 7 )
+may be given to query a specific clipboard selection.
+If
+.Fl b
+is specified, the clipboard contents are stored in
+.Ar buffer\-name
+instead of creating a new automatic paste buffer.
+An empty clipboard reply leaves an existing
+.Ar buffer\-name
+or automatic buffers unchanged.
+When a clipboard query completes, times out, or is cancelled because the
+client detaches or stops, the
+.Ql client\-clipboard
+hook and event are fired with
+.Ql selection
+set to the queried selection (or empty if none was requested),
+.Ql success
+set to 1 if a valid reply was received from the terminal or 0 otherwise,
+and
+.Ql paste_buffer
+set to the updated buffer name if a paste buffer was written.
+If the client cannot query the clipboard,
+.Ql client\-clipboard
+fires immediately on the next event loop iteration with
+.Ql success
+set to 0.
 .Pp
 .Fl q
 queries the client terminal for its size.
@@ -6808,6 +6846,13 @@ See
 Run when a client becomes the latest active client of its session.
 .It client\-attached
 Run when a client is attached.
+.It client\-clipboard
+Run when a client clipboard query completes, times out, or is cancelled.
+The event provides
+.Ql selection ,
+.Ql success ,
+and (when a paste buffer is updated)
+.Ql paste_buffer .
 .It client\-closed
 Run when a client is closed.
 .It client\-created
@@ -7699,8 +7744,11 @@ The following variables are available, where appropriate:
 .It Li "hook_monitor_format" Ta "" Ta "Format for a monitor hook"
 .It Li "hook_monitor_target" Ta "" Ta "Target for a monitor hook"
 .It Li "hook_pane" Ta "" Ta "ID of pane where hook was run, if any"
+.It Li "hook_paste_buffer" Ta "" Ta "Name of paste buffer written by a clipboard hook, if any"
+.It Li "hook_selection" Ta "" Ta "Clipboard selection queried for a clipboard hook, if any"
 .It Li "hook_session" Ta "" Ta "ID of session where hook was run, if any"
 .It Li "hook_session_name" Ta "" Ta "Name of session where hook was run, if any"
+.It Li "hook_success" Ta "" Ta "1 if a clipboard hook received a terminal reply, 0 otherwise"
 .It Li "hook_value" Ta "" Ta "New value for a monitor hook"
 .It Li "hook_window" Ta "" Ta "ID of window where hook was run, if any"
 .It Li "hook_window_index" Ta "" Ta "Index of window where hook was run, if any"

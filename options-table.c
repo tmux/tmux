@@ -2171,6 +2171,8 @@ const struct options_table_entry options_table[] = {
 	    "session."),
 	OPTIONS_TABLE_HOOK("client-attached", "",
 	    "Run when a client is attached."),
+	OPTIONS_TABLE_HOOK("client-clipboard", "",
+	    "Run when a client clipboard query completes."),
 	OPTIONS_TABLE_HOOK("client-created", "",
 	    "Run when a client is created."),
 	OPTIONS_TABLE_HOOK("client-closed", "",
