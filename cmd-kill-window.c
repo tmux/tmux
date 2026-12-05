@@ -97,6 +97,7 @@ cmd_kill_window_all(struct cmdq_item *item, const char *filter)
 	struct cmd_find_state	*target = cmdq_get_target(item);
 	struct session		*s = target->s;
 	struct winlink		*wl = target->wl;
+	struct window		*w = wl->window;
 	struct winlink	*loop;
 	u_int		 found, kill_current;
 
@@ -108,7 +109,7 @@ cmd_kill_window_all(struct cmdq_item *item, const char *filter)
 	do {
 		found = 0;
 		RB_FOREACH(loop, winlinks, &s->windows) {
-			if (loop->window != wl->window &&
+			if (loop->window != w &&
 			    cmd_kill_window_filter(item, s, loop, filter)) {
 				server_kill_window(loop->window, 0);
 				found++;
@@ -123,14 +124,14 @@ cmd_kill_window_all(struct cmdq_item *item, const char *filter)
 	 */
 	found = kill_current = 0;
 	RB_FOREACH(loop, winlinks, &s->windows) {
-		if (loop->window == wl->window) {
+		if (loop->window == w) {
 			found++;
 			if (cmd_kill_window_filter(item, s, loop, filter))
 				kill_current = 1;
 		}
 	}
 	if (kill_current && found > 1)
-		server_kill_window(wl->window, 0);
+		server_kill_window(w, 0);
 
 	server_renumber_all();
 	return (CMD_RETURN_NORMAL);
