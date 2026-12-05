@@ -284,6 +284,28 @@ struct redraw_draw_ctx {
 #define REDRAW_STATUS_TOP 0x4
 };
 
+/* Return if a given pane border type connects active and inactive panes. */
+static int
+redraw_pane_border_connects_active(int type)
+{
+	return (type != PANE_BORDER_TYPE_JOINED_ACTIVE);
+}
+
+/* Return if a given pane border type joins adjacent borders. */
+static int
+redraw_pane_border_joins(int type)
+{
+	return (type == PANE_BORDER_TYPE_JOINED ||
+		type == PANE_BORDER_TYPE_JOINED_ACTIVE);
+}
+
+/* Return if a given pane border type joins adjacent borders. */
+static int
+redraw_pane_border_draws_inactive(int type)
+{
+	return (type != PANE_BORDER_TYPE_SEPARATE_ACTIVE);
+}
+
 /* Make redraw flags into a string. */
 static const char *
 redraw_flags_to_string(int flags)
@@ -578,7 +600,7 @@ redraw_mark_border_cell(struct redraw_build_ctx *bctx, int wx, int wy,
 	if (!redraw_window_to_scene(bctx, wx, wy, &x, &y))
 		return;
 	bc = redraw_get_build_cell(bctx, x, y);
-	if (bctx->border_type == PANE_BORDER_TYPE_JOINED_ACTIVE)
+	if (!redraw_pane_border_connects_active(bctx->border_type))
 		connected &= wp != bctx->active;
 
 	/*
@@ -752,7 +774,7 @@ redraw_mark_pane_borders(struct redraw_build_ctx *bctx, struct window_pane *wp,
 	if (floating && pane_lines == PANE_LINES_NONE)
 		return;
 	pane_status = window_pane_get_pane_status(wp);
-	if (bctx->border_type != PANE_BORDER_TYPE_JOINED && bctx->border_type != PANE_BORDER_TYPE_JOINED_ACTIVE)
+	if (!redraw_pane_border_joins(bctx->border_type))
 		pane_status = PANE_STATUS_OFF; /* both borders are drawn */
 
 	left = wp->xoff - 1;
@@ -1465,7 +1487,7 @@ redraw_draw_border_span(struct redraw_draw_ctx *dctx,
 		wp = redraw_get_pane_for_border_style(dctx, span);
 		cell_type = span->data.b.cell_type;
 		/* separate-active only draws the active pane's border. */
-		if (dctx->border_type == PANE_BORDER_TYPE_SEPARATE_ACTIVE &&
+		if (redraw_pane_border_draws_inactive(dctx->border_type) &&
 		    (dctx->active == NULL ||
 		    !redraw_data_has_pane(&span->data, dctx->active)))
 			blank = 1;
