@@ -288,7 +288,8 @@ struct redraw_draw_ctx {
 static int
 redraw_pane_border_connects_active(int type)
 {
-	return (type != PANE_BORDER_TYPE_JOINED_ACTIVE);
+	return (type != PANE_BORDER_TYPE_JOINED_ACTIVE &&
+		type != PANE_BORDER_TYPE_JOINED_ACTIVE_ONLY);
 }
 
 /* Return if a given pane border type joins adjacent borders. */
@@ -296,14 +297,16 @@ static int
 redraw_pane_border_joins(int type)
 {
 	return (type == PANE_BORDER_TYPE_JOINED ||
-		type == PANE_BORDER_TYPE_JOINED_ACTIVE);
+		type == PANE_BORDER_TYPE_JOINED_ACTIVE ||
+		type == PANE_BORDER_TYPE_JOINED_ACTIVE_ONLY);
 }
 
 /* Return if a given pane border type joins adjacent borders. */
 static int
 redraw_pane_border_draws_inactive(int type)
 {
-	return (type != PANE_BORDER_TYPE_SEPARATE_ACTIVE);
+	return (type != PANE_BORDER_TYPE_SEPARATE_ACTIVE &&
+		type != PANE_BORDER_TYPE_JOINED_ACTIVE_ONLY);
 }
 
 /* Make redraw flags into a string. */
