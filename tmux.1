@@ -6828,6 +6828,16 @@ Run when a client switches to a light theme.
 Run when a client switches to a dark theme.
 .It command\-error
 Run when a command fails.
+.It key\-table\-changed
+Run when a client's key table is changed, for example when the prefix key is
+pressed, after the following key, or with
+.Ic switch\-client
+.Fl T .
+The new and old key tables are available as the
+.Ql hook_key_table
+and
+.Ql hook_old_key_table
+formats.
 .It marked\-pane\-changed
 Run when the marked pane is set or cleared.
 .It pane\-activity
