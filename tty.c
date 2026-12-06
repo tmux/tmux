@@ -1,4 +1,4 @@
-/* $OpenBSD: tty.c,v 1.511 2026/12/04 13:51:23 nicm Exp $ */
+/* $OpenBSD: tty.c,v 1.512 2026/12/06 10:56:52 nicm Exp $ */
 
 /*
  * Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -3034,7 +3034,7 @@ tty_colours_us(struct tty *tty, const struct grid_cell *gc)
 		if ((~c & COLOUR_FLAG_256) && (c >= 90 && c <= 97))
 			c -= 82;
 		tty_putcode_i(tty, TTYC_SETULC1, c & ~COLOUR_FLAG_256);
-		return;
+		goto save;
 	}
 
 	/*
