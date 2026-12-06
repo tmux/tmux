@@ -114,18 +114,60 @@ server_client_check_nested(struct client *c)
 	return (0);
 }
 
+/* Fire client key table changed. */
+static void
+server_client_fire_key_table_changed(struct client *c, const char *old)
+{
+	struct event_payload	*ep;
+	struct cmd_find_state	 fs;
+
+	ep = event_payload_create();
+	cmd_find_from_client(&fs, c, 0);
+	event_payload_set_target(ep, &fs);
+	event_payload_set_client(ep, "client", c);
+	if (fs.s != NULL)
+		event_payload_set_session(ep, "session", fs.s);
+	if (fs.w != NULL)
+		event_payload_set_window(ep, "window", fs.w);
+	if (fs.wl != NULL)
+		event_payload_set_int(ep, "window_index", fs.wl->idx);
+	else if (fs.idx != -1)
+		event_payload_set_int(ep, "window_index", fs.idx);
+	if (fs.wp != NULL)
+		event_payload_set_pane(ep, "pane", fs.wp);
+	event_payload_set_string(ep, "key_table", "%s", c->keytable->name);
+	event_payload_set_string(ep, "old_key_table", "%s", old);
+	events_fire("key-table-changed", ep);
+}
+
 /* Set client key table. */
 void
 server_client_set_key_table(struct client *c, const char *name)
 {
+	struct key_table	*table;
+	char			*old = NULL;
+
 	if (name == NULL)
 		name = server_client_get_key_table(c);
 
+	/*
+	 * Reference the new table before releasing the old one, and copy the
+	 * old name, since releasing it may free it. The table is swapped even
+	 * if the name is the same, because the old table may have been removed.
+	 */
+	table = key_bindings_get_table(name, 1);
+	table->references++;
+	if (strcmp(c->keytable->name, table->name) != 0)
+		old = xstrdup(c->keytable->name);
 	key_bindings_unref_table(c->keytable);
-	c->keytable = key_bindings_get_table(name, 1);
-	c->keytable->references++;
+	c->keytable = table;
 	if (gettimeofday(&c->keytable->activity_time, NULL) != 0)
 		fatal("gettimeofday failed");
+
+	if (old != NULL) {
+		server_client_fire_key_table_changed(c, old);
+		free(old);
+	}
 }
 
 static uint64_t

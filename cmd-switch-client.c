@@ -62,7 +62,6 @@ cmd_switch_client_exec(struct cmd *self, struct cmdq_item *item)
 	struct window		*w;
 	struct window_pane	*wp;
 	const char		*tablename;
-	struct key_table	*table;
 	struct sort_criteria	 sort_crit;
 	uid_t			 uid;
 
@@ -107,14 +106,11 @@ cmd_switch_client_exec(struct cmd *self, struct cmdq_item *item)
 
 	tablename = args_get(args, 'T');
 	if (tablename != NULL) {
-		table = key_bindings_get_table(tablename, 0);
-		if (table == NULL) {
+		if (key_bindings_get_table(tablename, 0) == NULL) {
 			cmdq_error(item, "table %s doesn't exist", tablename);
 			return (CMD_RETURN_ERROR);
 		}
-		table->references++;
-		key_bindings_unref_table(tc->keytable);
-		tc->keytable = table;
+		server_client_set_key_table(tc, tablename);
 		return (CMD_RETURN_NORMAL);
 	}
 
