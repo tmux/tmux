@@ -111,6 +111,8 @@ try:
             b"\033]4;99;rgb:0101/0202/0303", b"\033]4;99;invalid"),
         ("clipboard", "\\033]52;c;?\\033\\\\", b"]52;",
             b"\033]52;c;UmVxdWVzdA==", b"\033]52;c;!!!!"),
+        ("clipboard-empty", "\\033]52;c;?\\033\\\\", b"]52;",
+            b"\033]52;c;", b"\033]52;c"),
     ]
     with tempfile.TemporaryDirectory() as directory:
         output = os.path.join(directory, "reply")
