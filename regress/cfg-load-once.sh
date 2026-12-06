@@ -12,40 +12,44 @@ TERM=screen
 
 TMPDIR=$(test_tmpdir) || exit 1
 TMUX="$TEST_TMUX -S$TMPDIR/tmux.sock"
+OUTER="$TEST_TMUX -S$TMPDIR/outer.sock -f/dev/null"
 
 cleanup()
 {
 	touch $TMPDIR/go
+	stop_server $OUTER || exit 1
 	stop_server $TMUX || exit 1
 	rm -rf "$TMPDIR"
 }
 trap cleanup 0 1 15
 
-# The run-shell holds the configuration until the go file exists.
+# Hold the configuration until the go file exists.
 cat <<EOF >$TMPDIR/conf
 set -ga @runs x
 new-session -d -s keep
-run-shell 'touch $TMPDIR/started; i=0; while [ ! -f $TMPDIR/go ] && [ \$i -lt 100 ]; do sleep 0.1; i=\$((i + 1)); done'
+run-shell 'touch $TMPDIR/started; while [ ! -f $TMPDIR/go ]; do sleep 0.1; done'
 set -g @late 1
 EOF
 
-cd $TMPDIR || exit 1
-$TMUX -v -f$TMPDIR/conf new-session -d -s first </dev/null &
+# The server holds the control client's output open until it sees the loss.
+mkfifo $TMPDIR/control || exit 1
+cat <$TMPDIR/control >/dev/null &
+reader=$!
+$TMUX -C -f$TMPDIR/conf new-session -d -s first </dev/null >$TMPDIR/control &
 pid=$!
 wait_until test -f $TMPDIR/started || exit 1
-kill $pid
+kill $pid || exit 1
 wait $pid
-log=$(echo $TMPDIR/tmux-server-*.log)
-wait_until grep -q 'lost client' $log || exit 1
+wait_for_exit $reader && wait $reader || exit 1
 
-# The second client must identify before the configuration is released.
-$TMUX new-session -d -s second \; display -p '#{@runs} #{@late}' \
-	</dev/null >$TMPDIR/out &
-pid=$!
-wait_until grep -q "name is client-$pid\$" $log || exit 1
+# The -CC opening sequence acknowledges the second client before its
+# command runs. Record what the command sees when startup releases it.
+$OUTER new-session -d \
+    "read start; exec $TMUX -CC set -gF @seen '#{@runs} #{@late}'" || exit 1
+$OUTER pipe-pane -O "cat >$TMPDIR/out" || exit 1
+$OUTER send-keys Enter || exit 1
+wait_until grep -Fq "$(printf '\033P1000p')" $TMPDIR/out || exit 1
 touch $TMPDIR/go
-wait $pid || exit 1
-
-[ "$(cat $TMPDIR/out)" = "x 1" ] || exit 1
+wait_for_output "x 1" $TMUX show -gqv @seen || exit 1
 
 exit 0

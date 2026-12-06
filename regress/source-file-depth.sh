@@ -54,7 +54,8 @@ cat <<EOF >$TMP/self.conf
 set -gF @n "#{e|+:#{?@n,#{@n},0},1}"
 source-file $TMP/self.conf
 EOF
-timeout 20 $TMUX2 -f$TMP/self.conf new-session -d ||
+perl -e 'alarm 20; exec @ARGV or die $!' \
+    $TMUX2 -f$TMP/self.conf new-session -d ||
     fail "self.conf did not stop"
 n=$($TMUX2 show -gv @n)
 [ "$n" = 51 ] || fail "self.conf ran $n times, expected 51"
