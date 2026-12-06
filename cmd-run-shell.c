@@ -1,4 +1,4 @@
-/* $OpenBSD: cmd-run-shell.c,v 1.97 2026/11/27 07:30:08 nicm Exp $ */
+/* $OpenBSD: cmd-run-shell.c,v 1.98 2026/12/06 11:06:20 nicm Exp $ */
 
 /*
  * Copyright (c) 2009 Tiago Cunha <me@tiagocunha.org>
@@ -145,7 +145,7 @@ cmd_run_shell_exec(struct cmd *self, struct cmdq_item *item)
 			cdata->cmd = format_expand(ft, cmd);
 			format_free(ft);
 		}
-	} else {
+	} else if (args_count(args) != 0) {
 		cdata->state = args_make_commands_prepare(self, item, 0, NULL,
 		    wait, 1);
 	}
