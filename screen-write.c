@@ -1,4 +1,4 @@
-/* $OpenBSD: screen-write.c,v 1.327 2026/12/02 12:09:48 nicm Exp $ */
+/* $OpenBSD: screen-write.c,v 1.328 2026/12/06 11:01:27 nicm Exp $ */
 
 /*
  * Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -1435,7 +1435,9 @@ screen_write_flush_pending(struct window_pane *wp)
 	struct screen_write_ctx	 ctx;
 	struct screen		*s = &wp->base;
 
-	if (s->write_start != s->write_end || s->scroll_lines != 0) {
+	if (wp->screen != &wp->base)
+		screen_write_clear_pending(wp);
+ 	else if (s->write_start != s->write_end || s->scroll_lines != 0) {
 		screen_write_start_pane(&ctx, wp, s);
 		ctx.flags |= SCREEN_WRITE_PENDING;
 		screen_write_stop(&ctx);
