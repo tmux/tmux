@@ -170,6 +170,7 @@ server_client_create(int fd)
 	setblocking(fd, 0);
 
 	c = xcalloc(1, sizeof *c);
+	c->tty.client = c;
 	c->tty.fg = c->tty.bg = -1;
 	c->references = 1;
 	c->peer = proc_add_peer(server_proc, fd, server_client_dispatch, c);
@@ -207,6 +208,7 @@ server_client_create(int fd)
 
 	c->click_wp = -1;
 
+	TAILQ_INIT(&c->tty.clipboard_queries);
 	TAILQ_INIT(&c->input_requests);
 
 	TAILQ_INSERT_TAIL(&clients, c, entry);
@@ -441,6 +443,8 @@ server_client_lost(struct client *c)
 
 	cmd_wait_for_client_lost(c);
 	cmdq_next(c);
+
+	tty_clipboard_cancel(&c->tty);
 
 	if (c->flags & CLIENT_ATTACHED) {
 		server_client_attached_lost(c);
@@ -3149,6 +3153,7 @@ server_client_dispatch(struct imsg *imsg, void *arg)
 	case MSG_EXITING:
 		if (datalen != 0)
 			goto bad;
+		tty_clipboard_cancel(&c->tty);
 		server_client_set_session(c, NULL);
 		recalculate_sizes();
 		tty_close(&c->tty);

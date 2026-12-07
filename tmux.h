@@ -1346,6 +1346,16 @@ struct input_request_clipboard_data {
 /* Request sent to client on behalf of pane. */
 TAILQ_HEAD(input_requests, input_request);
 
+/* Pending client clipboard query. */
+struct tty_clipboard_query {
+	char				 clip;
+	char				*bufname;
+	u_int				 order;
+	uint64_t			 deadline;
+	TAILQ_ENTRY(tty_clipboard_query) entry;
+};
+TAILQ_HEAD(tty_clipboard_queries, tty_clipboard_query);
+
 /* Offsets into pane buffer. */
 struct window_pane_offset {
 	size_t	used;
@@ -1893,6 +1903,7 @@ struct tty {
 	struct client	*client;
 	struct event	 start_timer;
 	struct event	 clipboard_timer;
+	struct tty_clipboard_queries clipboard_queries;
 	char		*program_status_last;
 	time_t		 last_requests;
 
@@ -2427,6 +2438,7 @@ struct client {
 	enum client_theme	 active_theme;
 
 	struct input_requests	 input_requests;
+	u_int			 request_order;
 
 #define CLIENT_TERMINAL 0x1
 #define CLIENT_LOGIN 0x2
@@ -3101,7 +3113,10 @@ int	tty_fake_bce(const struct tty *, const struct grid_cell *, u_int);
 void	tty_clear_line(struct tty *, const struct grid_cell *, u_int, u_int,
 	    u_int, u_int, int);
 void	tty_repeat_space(struct tty *, u_int);
-void	tty_clipboard_query(struct tty *);
+void	tty_clipboard_query(struct tty *, char, const char *);
+void	tty_clipboard_complete(struct tty *, struct tty_clipboard_query *, int,
+	    const char *);
+void	tty_clipboard_cancel(struct tty *);
 void	tty_putcode(struct tty *, enum tty_code_code);
 void	tty_putcode_i(struct tty *, enum tty_code_code, int);
 void	tty_putcode_ii(struct tty *, enum tty_code_code, int, int);
@@ -3617,7 +3632,9 @@ void	 input_reply(struct input_ctx *, int, const char *,
 void	 input_reply_clipboard(struct bufferevent *, const char *, size_t,
 	     const char *, char);
 void	 input_set_buffer_size(size_t);
-void	 input_request_reply(struct client *, enum input_request_type, void *);
+int	 input_request_reply(struct client *, enum input_request_type, void *);
+int	 input_request_clipboard_before(struct client *,
+	     struct input_request_clipboard_data *, u_int);
 void	 input_cancel_requests(struct client *);
 
 /* input-key.c */
