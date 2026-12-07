@@ -118,24 +118,27 @@ for scrollbar in off left right; do
 		for neighbour in 0 1; do
 			reset_pane
 			case "$corner" in
-			*-left) x=$((left + neighbour)); dw=-2; dx=2 ;;
-			*-right) x=$((right - neighbour)); dw=2; dx=0 ;;
+			*-left) x=$((left + neighbour)) ;;
+			*-right) x=$((right - neighbour)) ;;
 			esac
 			case "$corner" in
-			top-*) y=$top; dh=-2; dy=2 ;;
-			bottom-*) y=$bottom; dh=2; dy=0 ;;
+			top-*) y=$top ;;
+			bottom-*) y=$bottom ;;
 			esac
-			if [ "$neighbour" -eq 1 ]; then
-				case "$corner" in
-				top-*) dx=2; dy=2; dw=0; dh=0 ;;
-				esac
-			fi
+
+			# Expected changes to x, y, width and height.
+			case "$corner:$neighbour" in
+			top-left:0) set -- 2 2 -2 -2 ;;
+			top-right:0) set -- 0 2 2 -2 ;;
+			top-*:1) set -- 2 2 0 0 ;;
+			bottom-left:*) set -- 2 0 -2 2 ;;
+			bottom-right:*) set -- 0 0 2 2 ;;
+			esac
 			mouse 0 "$x" "$y" M
 			mouse 32 "$((x + 1))" "$((y + 1))" M
 			mouse 32 "$((x + 2))" "$((y + 2))" M
 			mouse 0 "$((x + 2))" "$((y + 2))" m
-			check_geometry "$corner neighbour=$neighbour" \
-			    "$dx" "$dy" "$dw" "$dh"
+			check_geometry "$corner neighbour=$neighbour" "$@"
 		done
 	done
 

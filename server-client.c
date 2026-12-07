@@ -812,6 +812,7 @@ server_client_pane_border_side(struct window_pane *wp,
 {
 	struct window	*w = wp->window;
 	int		 sb_w, sb_pad, bdr_top, bdr_bottom, bdr_left, bdr_right;
+	int		 right_limit;
 
 	if (!window_pane_is_visible(fwp))
 		return (NULL);
@@ -842,7 +843,13 @@ server_client_pane_border_side(struct window_pane *wp,
 		if ((window_pane_is_floating(wp) || separate) && px == bdr_left)
 			return ("Left");
 	}
-	if (px >= bdr_left && px <= bdr_right) {
+
+	/* Include the scrollbar in floating pane borders. */
+	if (window_pane_is_floating(fwp))
+		right_limit = bdr_right;
+	else
+		right_limit = fwp->xoff + fwp->sx;
+	if (px >= bdr_left && px <= right_limit) {
 		/* Cells beside floating bottom corners also resize. */
 		if (py == bdr_bottom && window_pane_is_floating(fwp)) {
 			if (px == bdr_left + 1)
