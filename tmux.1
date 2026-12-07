@@ -1,4 +1,4 @@
-.\" $OpenBSD: tmux.1,v 1.1214 2026/12/07 11:13:38 nicm Exp $
+.\" $OpenBSD: tmux.1,v 1.1215 2026/12/07 14:08:07 nicm Exp $
 .\"
 .\" Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
 .\"
@@ -3425,10 +3425,14 @@ The
 command works only if at least one client is attached.
 .Tg joinp
 .It Xo Ic join\-pane
-.Op Fl bdfhv
+.Op Fl AbdfhvW
 .Op Fl l Ar size
 .Op Fl s Ar src\-pane
 .Op Fl t Ar dst\-pane
+.Op Fl x Ar width
+.Op Fl y Ar height
+.Op Fl X Ar x\-position
+.Op Fl Y Ar y\-position
 .Xc
 .D1 Pq alias: Ic joinp
 Like
@@ -3454,7 +3458,25 @@ is omitted and a marked pane is present (see
 .Fl m ) ,
 the marked pane is used rather than the current pane.
 .Pp
-If
+With
+.Fl W ,
+.Ar src\-pane
+is moved into the target window as a floating pane.
+.Fl A
+keeps it visible above a zoomed pane.
+.Fl x
+and
+.Fl y
+set its size, and
+.Fl X
+and
+.Fl Y
+set its position, as for
+.Ic new\-pane .
+.Pp
+Without
+.Fl W ,
+if
 .Ar src\-pane
 is floating and
 .Ar dst\-pane
@@ -3632,7 +3654,7 @@ or
 reverses the sort order.
 .Tg movep
 .It Xo Ic move\-pane
-.Op Fl bdfhMv
+.Op Fl AbdfhMvW
 .Op Fl D Op Ar lines
 .Op Fl l Ar size
 .Op Fl L Op Ar columns
@@ -3641,14 +3663,18 @@ reverses the sort order.
 .Op Fl s Ar src\-pane
 .Op Fl t Ar dst\-pane
 .Op Fl U Op Ar lines
+.Op Fl x Ar width
+.Op Fl y Ar height
 .Op Fl X Ar x\-position
 .Op Fl Y Ar y\-position
 .Op Fl z Ar z\-index
 .Xc
 .D1 Pq alias: Ic movep
-Does the same as
-.Ic join\-pane ,
-except if given
+Works like
+.Ic join\-pane .
+When
+.Fl W
+is omitted,
 .Fl D ,
 .Fl L ,
 .Fl P ,
@@ -3658,7 +3684,7 @@ except if given
 .Fl Y
 or
 .Fl z
-in which case move the target floating pane.
+moves the target floating pane.
 .Fl D ,
 .Fl L ,
 .Fl R

@@ -1,4 +1,4 @@
-/* $OpenBSD: cmd-join-pane.c,v 1.80 2026/11/21 13:29:34 nicm Exp $ */
+/* $OpenBSD: cmd-join-pane.c,v 1.81 2026/12/07 14:08:07 nicm Exp $ */
 
 /*
  * Copyright (c) 2011 George Nachman <tmux@georgester.com>
@@ -40,8 +40,9 @@ const struct cmd_entry cmd_join_pane_entry = {
 	.description = "Move a pane into another window.",
 	.alias = "joinp",
 
-	.args = { "bdfhvp:l:s:t:", 0, 0, NULL },
-	.usage = "[-bdfhv] [-l size] " CMD_SRCDST_PANE_USAGE,
+	.args = { "Abdfhl:p:s:t:vWx:X:y:Y:", 0, 0, NULL },
+	.usage = "[-AbdfhvW] [-l size] " CMD_SRCDST_PANE_USAGE " [-x width] "
+		 "[-y height] [-X x-position] [-Y y-position]",
 
 	.source = { 's', CMD_FIND_PANE, CMD_FIND_DEFAULT_MARKED },
 	.target = { 't', CMD_FIND_PANE, 0 },
@@ -55,10 +56,11 @@ const struct cmd_entry cmd_move_pane_entry = {
 	.description = "Move a pane or reposition a floating pane.",
 	.alias = "movep",
 
-	.args = { "bdD::fhMvl:L::P:R::s:t:U::X:Y:z:", 0, 0, NULL },
-	.usage = "[-bdfhMv] [-D lines] [-l size] [-L columns] [-P position] "
-	         "[-R columns] " CMD_SRCDST_PANE_USAGE " [-U lines] "
-	         "[-X x-position] [-Y y-position] [-z z-index]",
+	.args = { "AbdD::fhl:L::MP:R::s:t:U::vWx:X:y:Y:z:", 0, 0, NULL },
+	.usage = "[-AbdfhMvW] [-D lines] [-l size] [-L columns] [-P position] "
+		 "[-R columns] " CMD_SRCDST_PANE_USAGE " [-U lines] "
+		 "[-x width] [-y height] [-X x-position] [-Y y-position] "
+		 "[-z z-index]",
 
 	.source = { 's', CMD_FIND_PANE, CMD_FIND_DEFAULT_MARKED },
 	.target = { 't', CMD_FIND_PANE, 0 },
@@ -433,6 +435,123 @@ cmd_join_pane_tile(struct cmdq_item *item, struct args *args, struct window *w,
 	return (CMD_RETURN_NORMAL);
 }
 
+static void
+cmd_join_pane_move_to_window(struct window_pane *wp, struct window *dst_w)
+{
+	struct window	*src_w = wp->window;
+	struct options	*oo = wp->options;
+
+	layout_close_pane(wp);
+	server_client_remove_pane(wp);
+	if (src_w != dst_w)
+		window_lost_pane(src_w, wp);
+	TAILQ_REMOVE(&src_w->panes, wp, entry);
+	TAILQ_REMOVE(&src_w->z_index, wp, zentry);
+
+	wp->window = dst_w;
+	options_set_parent(oo, dst_w->options);
+	style_set_scrollbar_style_from_option(&wp->scrollbar_style, oo);
+	wp->flags |= (PANE_STYLECHANGED|PANE_THEMECHANGED);
+}
+
+static enum cmd_retval
+cmd_join_pane_float(struct cmdq_item *item, struct args *args,
+    struct cmd_find_state *source, struct cmd_find_state *target)
+{
+	struct cmd_find_state	*current = cmdq_get_current(item);
+	struct session		*dst_s = target->s;
+	struct winlink		*src_wl = source->wl, *dst_wl = target->wl;
+	struct window		*src_w = src_wl->window;
+	struct window		*dst_w = dst_wl->window;
+	struct window_pane	*src_wp = source->wp, *dst_wp = target->wp;
+	struct options		*oo = src_wp->options;
+	struct layout_cell	*lc;
+	struct layout_geometry	 lg;
+	enum pane_lines		 lines;
+	char			*cause = NULL;
+	int			 src_idx = src_wl->idx, dst_idx = dst_wl->idx;
+	int			 keep_zoom = 0;
+
+	if (src_wp == dst_wp) {
+		if (window_pane_is_floating_with_hidden(src_wp))
+			cmdq_error(item, "pane is already floating");
+		else
+			cmdq_error(item, "same source and target pane");
+		return (CMD_RETURN_ERROR);
+	}
+
+	if (options_get_only(oo, "pane-border-lines") != NULL)
+		lines = options_get_number(oo, "pane-border-lines");
+	else
+		lines = window_get_pane_lines(dst_w);
+
+	lg.sx = UINT_MAX;
+	lg.sy = UINT_MAX;
+	lg.xoff = INT_MAX;
+	lg.yoff = INT_MAX;
+	if (layout_floating_args_parse(item, args, lines, dst_w, &lg,
+	    &cause) != 0) {
+		cmdq_error(item, "failed to float pane: %s", cause);
+		free(cause);
+		return (CMD_RETURN_ERROR);
+	}
+
+	if ((args_has(args, 'A') || dst_w->modal != NULL) &&
+	    src_wp != window_zoomed_pane(dst_w))
+		keep_zoom = 1;
+	if (keep_zoom)
+		window_push_zoom(dst_w, 0, 1);
+	else
+		server_unzoom_window(dst_w);
+	if (src_w != dst_w)
+		server_unzoom_window(src_w);
+
+	cmd_join_pane_move_to_window(src_wp, dst_w);
+	if (args_has(args, 'A'))
+		src_wp->flags |= PANE_FLOATOVERZOOM;
+	else
+		src_wp->flags &= ~PANE_FLOATOVERZOOM;
+
+	TAILQ_INSERT_TAIL(&dst_w->panes, src_wp, entry);
+	if (dst_w->modal != NULL) {
+		TAILQ_INSERT_AFTER(&dst_w->z_index, dst_w->modal, src_wp,
+		    zentry);
+	} else
+		TAILQ_INSERT_HEAD(&dst_w->z_index, src_wp, zentry);
+
+	lc = layout_floating_pane(dst_w, dst_wp, &lg);
+	layout_assign_pane(lc, src_wp, 0);
+	colour_palette_from_option(&src_wp->palette, oo);
+	redraw_invalidate_scene(dst_w);
+
+	if (!args_has(args, 'd')) {
+		window_set_active_pane(dst_w, src_wp, 1);
+		session_select(dst_s, dst_idx);
+		cmd_find_from_session(current, dst_s, 0);
+	}
+	if (keep_zoom)
+		window_pop_zoom(dst_w);
+
+	recalculate_sizes();
+
+	if (!args_has(args, 'd'))
+		server_redraw_session(dst_s);
+	else
+		server_status_session(dst_s);
+
+	window_fire_pane_moved(src_wp, src_w, src_idx, dst_w, dst_idx);
+	if (window_count_panes(src_w, 1) == 0) {
+		server_kill_window(src_w, 1);
+	} else if (src_w != dst_w) {
+		server_redraw_window(src_w);
+		events_fire_window("window-layout-changed", src_w);
+	}
+	server_redraw_window(dst_w);
+	events_fire_window("window-layout-changed", dst_w);
+
+	return (CMD_RETURN_NORMAL);
+}
+
 static enum cmd_retval
 cmd_join_pane_exec(struct cmd *self, struct cmdq_item *item)
 {
@@ -455,7 +574,8 @@ cmd_join_pane_exec(struct cmd *self, struct cmdq_item *item)
 	dst_w = dst_wl->window;
 	dst_idx = dst_wl->idx;
 
-	if (cmd_get_entry(self) == &cmd_move_pane_entry) {
+	if (cmd_get_entry(self) == &cmd_move_pane_entry &&
+	    !args_has(args, 'W')) {
 		if (args_has(args, 'M'))
 			return (cmd_join_pane_mouse_update(item));
 		if (args_has(args, 'P') ||
@@ -487,6 +607,9 @@ cmd_join_pane_exec(struct cmd *self, struct cmdq_item *item)
 		return (CMD_RETURN_ERROR);
 	}
 
+	if (args_has(args, 'W'))
+		return (cmd_join_pane_float(item, args, source, target));
+
 	server_unzoom_window(dst_w);
 	server_unzoom_window(src_w);
 
@@ -511,17 +634,7 @@ cmd_join_pane_exec(struct cmd *self, struct cmdq_item *item)
 		return (CMD_RETURN_ERROR);
 	}
 
-	layout_close_pane(src_wp);
-
-	server_client_remove_pane(src_wp);
-	if (src_w != dst_w)
-		window_lost_pane(src_w, src_wp);
-	TAILQ_REMOVE(&src_w->panes, src_wp, entry);
-	TAILQ_REMOVE(&src_w->z_index, src_wp, zentry);
-
-	src_wp->window = dst_w;
-	options_set_parent(src_wp->options, dst_w->options);
-	src_wp->flags |= (PANE_STYLECHANGED|PANE_THEMECHANGED);
+	cmd_join_pane_move_to_window(src_wp, dst_w);
 	if (flags & SPAWN_BEFORE) {
 		if (flags & SPAWN_FULLSIZE)
 			TAILQ_INSERT_HEAD(&dst_w->panes, src_wp, entry);
