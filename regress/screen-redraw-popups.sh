@@ -16,6 +16,8 @@ TERM=screen
 LC_ALL=C.UTF-8
 export TERM LC_ALL
 
+. ./regress-common.inc
+
 [ -z "$TEST_TMUX" ] && TEST_TMUX=$(readlink -f ../tmux)
 TMUX=
 TMUX2=
@@ -82,6 +84,16 @@ setup
 popup -w20 -h6 -x6 -y3
 compare popup-basic
 
+# Put an X just outside each border. A rocket straddling the border must
+# erase the X and leave the border intact.
+TTY=$($TMUX2 display -p '#{pane_tty}') || exit 1
+printf '\033[2;6HX\033[3;27HX' >"$TTY" || exit 1
+printf '\033[2;6H🚀\033[3;26H🚀\033[14;1HEDGES' >"$TTY" || exit 1
+wait_for_text EDGES $TMUX capturep -p || exit 1
+$TMUX capturep -p -S 1 -E 2 >"$TMP" || exit 1
+sed -n '2,3p' "$RESULTS/popup-basic.result" | diff -u - "$TMP" ||
+    fail "wide character at popup edge"
+
 # Popup over a split: drawn on top of the pane border.
 setup
 $TMUX2 splitw -h "$C" || exit 1
@@ -92,6 +104,13 @@ compare popup-over-split
 setup
 popup -B -w20 -h6 -x6 -y3
 compare popup-noborder
+
+# Write a wide character under POPUP, then a visible marker on the same row.
+TTY=$($TMUX2 display -p '#{pane_tty}') || exit 1
+printf '\033[1;8H🚀\033[1;1HREADY' >"$TTY" || exit 1
+wait_for_text READY $TMUX capturep -p -S 0 -E 0 || exit 1
+ROW=$($TMUX capturep -p -S 0 -E 0) || exit 1
+[ "$ROW" = "READY POPUP" ] || fail "wide character behind popup: got '$ROW'"
 
 # Popup with double border lines.
 setup
