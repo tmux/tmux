@@ -1,4 +1,4 @@
-.\" $OpenBSD: tmux.1,v 1.1212 2026/12/04 13:51:23 nicm Exp $
+.\" $OpenBSD: tmux.1,v 1.1214 2026/12/07 11:13:38 nicm Exp $
 .\"
 .\" Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
 .\"
@@ -14,7 +14,7 @@
 .\" IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING
 .\" OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 .\"
-.Dd $Mdocdate: December 4 2026 $
+.Dd $Mdocdate: December 7 2026 $
 .Dt TMUX 1
 .Os
 .Sh NAME
@@ -6828,6 +6828,8 @@ Run when a client switches to a light theme.
 Run when a client switches to a dark theme.
 .It command\-error
 Run when a command fails.
+.It key\-table\-changed
+Run when a client's key table is changed.
 .It marked\-pane\-changed
 Run when the marked pane is set or cleared.
 .It pane\-activity
@@ -9053,6 +9055,7 @@ option.
 .Op Fl bCE
 .Op Fl c Ar start\-directory
 .Op Fl d Ar delay
+.Op Fl n Ar name
 .Op Fl t Ar target\-pane
 .Op Ar shell\-command Op Ar argument ...
 .Xc
@@ -9085,16 +9088,31 @@ run-shell 'myscript.sh #{1} #{2}' foo bar
 With
 .Fl b ,
 the command is run in the background.
-.Fl d
-waits for
-.Ar delay
-seconds before starting the command.
 .Fl E
 redirects the command's stderr to stdout instead of ignoring it.
 If
 .Fl c
 is given, the current working directory is set to
 .Ar start\-directory .
+.Pp
+.Fl d
+starts a timer that expires after
+.Ar delay
+seconds.
+If a command is given, it runs when the timer expires.
+.Fl n
+names the timer.
+The name is global and may include formats such as
+.Ql #{pane_id}
+or
+.Ql #{session_id} .
+Adding a timer with the same name replaces the pending timer.
+Giving the name without
+.Fl d
+or
+.Ar shell\-command
+cancels any pending timer with that name.
+.Pp
 If
 .Fl C
 is not given, any output to stdout is displayed in view mode (in the pane
