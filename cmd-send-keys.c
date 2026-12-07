@@ -1,4 +1,4 @@
-/* $OpenBSD: cmd-send-keys.c,v 1.84 2026/11/30 07:55:17 nicm Exp $ */
+/* $OpenBSD: cmd-send-keys.c,v 1.85 2026/12/07 12:18:09 nicm Exp $ */
 
 /*
  * Copyright (c) 2008 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -196,8 +196,7 @@ cmd_send_keys_exec(struct cmd *self, struct cmdq_item *item)
 	}
 
 	if (args_has(args, 'N')) {
-		np = args_strtonum_and_expand(args, 'N', 1, UINT_MAX, item,
-			 &cause);
+		np = args_strtonum_and_expand(args, 'N', 1, 1000, item, &cause);
 		if (cause != NULL) {
 			cmdq_error(item, "repeat count %s", cause);
 			free(cause);
