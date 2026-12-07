@@ -1,4 +1,4 @@
-/* $OpenBSD: utf8.c,v 1.82 2026/11/26 15:18:00 nicm Exp $ */
+/* $OpenBSD: utf8.c,v 1.83 2026/12/07 12:05:41 nicm Exp $ */
 
 /*
  * Copyright (c) 2008 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -929,12 +929,12 @@ utf8_strwidth(const struct utf8_data *s, ssize_t n)
 struct utf8_data *
 utf8_fromcstr(const char *src)
 {
-	struct utf8_data	*dst = NULL;
+	struct utf8_data	*dst;
 	size_t			 n = 0;
 	enum utf8_state		 more;
 
+	dst = xreallocarray(NULL, strlen(src) + 1, sizeof *dst);
 	while (*src != '\0') {
-		dst = xreallocarray(dst, n + 1, sizeof *dst);
 		if ((more = utf8_open(&dst[n], *src)) == UTF8_MORE) {
 			while (*++src != '\0' && more == UTF8_MORE)
 				more = utf8_append(&dst[n], *src);
@@ -948,7 +948,6 @@ utf8_fromcstr(const char *src)
 		n++;
 		src++;
 	}
-	dst = xreallocarray(dst, n + 1, sizeof *dst);
 	dst[n].size = 0;
 	return (dst);
 }
