@@ -53,6 +53,7 @@ struct wait_event_item {
 	char				*name;
 	char				*filter;
 	int				 verbose;
+	int				 firing;
 	TAILQ_ENTRY(wait_event_item)	 entry;
 };
 static TAILQ_HEAD(, wait_event_item) wait_event_items =
@@ -232,8 +233,13 @@ cmd_wait_for_event_cb(__unused const char *name, struct event_payload *ep,
 	char			*expanded;
 	int			 flag;
 
-	if (wei->verbose)
+	if (wei->firing)
+		return;
+	if (wei->verbose) {
+		wei->firing = 1;
 		cmd_wait_for_event_print(wei, ep);
+		wei->firing = 0;
+	}
 
 	if (wei->filter != NULL) {
 		ft = format_create(cmdq_get_client(wei->item), wei->item,
