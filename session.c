@@ -1,4 +1,4 @@
-/* $OpenBSD: session.c,v 1.111 2026/12/04 13:51:23 nicm Exp $ */
+/* $OpenBSD: session.c,v 1.112 2026/12/07 11:17:14 nicm Exp $ */
 
 /*
  * Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -227,6 +227,7 @@ session_destroy(struct session *s, int notify, const char *from)
 
 	free((void *)s->cwd);
 
+	options_free_monitors(s->options);
 	session_remove_ref(s, __func__);
 }
 

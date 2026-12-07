@@ -1,4 +1,4 @@
-/* $OpenBSD: options.c,v 1.99 2026/12/04 10:38:07 nicm Exp $ */
+/* $OpenBSD: options.c,v 1.100 2026/12/07 11:17:14 nicm Exp $ */
 
 /*
  * Copyright (c) 2008 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -441,6 +441,19 @@ void
 options_set_monitor_data(struct options_entry *o, void *data)
 {
 	o->monitor_data = data;
+}
+
+void
+options_free_monitors(struct options *oo)
+{
+	struct options_entry	*o;
+
+	RB_FOREACH(o, options_tree, &oo->tree) {
+		if (o->monitor_data != NULL) {
+			hooks_monitor_free(o->monitor_data);
+			o->monitor_data = NULL;
+		}
+	}
 }
 
 void
