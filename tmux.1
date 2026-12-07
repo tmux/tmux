@@ -1,4 +1,4 @@
-.\" $OpenBSD: tmux.1,v 1.1212 2026/12/04 13:51:23 nicm Exp $
+.\" $OpenBSD: tmux.1,v 1.1213 2026/12/07 11:04:05 nicm Exp $
 .\"
 .\" Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
 .\"
@@ -14,7 +14,7 @@
 .\" IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING
 .\" OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 .\"
-.Dd $Mdocdate: December 4 2026 $
+.Dd $Mdocdate: December 7 2026 $
 .Dt TMUX 1
 .Os
 .Sh NAME
@@ -6810,6 +6810,8 @@ Run when a client switches to a light theme.
 Run when a client switches to a dark theme.
 .It command\-error
 Run when a command fails.
+.It key\-table\-changed
+Run when a client's key table is changed.
 .It marked\-pane\-changed
 Run when the marked pane is set or cleared.
 .It pane\-activity

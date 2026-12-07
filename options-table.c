@@ -1,4 +1,4 @@
-/* $OpenBSD: options-table.c,v 1.260 2026/12/04 13:51:23 nicm Exp $ */
+/* $OpenBSD: options-table.c,v 1.261 2026/12/07 11:04:05 nicm Exp $ */
 
 /*
  * Copyright (c) 2011 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -2152,6 +2152,8 @@ const struct options_table_entry options_table[] = {
 	    "Run when a client switches to a dark theme."),
 	OPTIONS_TABLE_HOOK("command-error", "",
 	    "Run when a command fails."),
+	OPTIONS_TABLE_HOOK("key-table-changed", "",
+	    "Run when a client's key table is changed."),
 	OPTIONS_TABLE_HOOK("marked-pane-changed", "",
 	    "Run when the marked pane is set or cleared."),
 	OPTIONS_TABLE_PANE_HOOK("pane-activity", "",
