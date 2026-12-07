@@ -238,7 +238,6 @@ cmd_resize_pane_mouse_resize_move_floating(struct client *c,
 	struct window		*w;
 	struct window_pane	*wp;
 	struct layout_cell	*lc;
-	struct layout_geometry	 old;
 	int			 y, ly, x, lx, sx, sy, new_sx, new_sy;
 	int			 left, right, resizes = 0;
 	int			 new_xoff, new_yoff, old_xoff, old_yoff;
@@ -250,7 +249,6 @@ cmd_resize_pane_mouse_resize_move_floating(struct client *c,
 	}
 	w = wl->window;
 	lc = wp->layout_cell;
-	memcpy(&old, &lc->g, sizeof old);
 	sx = wp->sx;
 	sy = wp->sy;
 	old_xoff = wp->xoff;
@@ -353,17 +351,16 @@ cmd_resize_pane_mouse_resize_move_floating(struct client *c,
 		resizes++;
 	}
 	if (resizes != 0) {
-		/* Advance the grab point only along the edges being resized. */
-		if (lx == right || (ly == old_yoff + sy && lx == right - 1))
-			c->tty.mouse_drag_x += lc->g.sx - old.sx;
-		else
-			c->tty.mouse_drag_x += lc->g.xoff - old.xoff;
-		if (ly == old_yoff + sy)
-			c->tty.mouse_drag_y += lc->g.sy - old.sy;
-		else
-			c->tty.mouse_drag_y += lc->g.yoff - old.yoff;
-
 		layout_fix_panes(w, NULL);
+
+		/* Advance the grab point only along the edges being resized. */
+		c->tty.mouse_drag_x += wp->xoff - old_xoff;
+		c->tty.mouse_drag_y += wp->yoff - old_yoff;
+		if (lx == right || (ly == old_yoff + sy && lx == right - 1))
+			c->tty.mouse_drag_x += wp->sx - sx;
+		if (ly == old_yoff + sy)
+			c->tty.mouse_drag_y += wp->sy - sy;
+
 		window_redraw_floating_pane(wp, old_xoff, old_yoff, sx, sy);
 		server_redraw_window_borders(w);
 	}
