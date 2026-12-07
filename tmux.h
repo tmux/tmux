@@ -1786,6 +1786,25 @@ RB_HEAD(sessions, session);
 #define MOUSE_DRAG(b) ((b) & MOUSE_MASK_DRAG)
 #define MOUSE_RELEASE(b) (((b) & MOUSE_MASK_BUTTONS) == 3)
 
+/* Floating pane mouse actions. */
+enum mouse_resize_action {
+	MOUSE_RESIZE_NONE,
+	MOUSE_RESIZE_MOVE,
+	MOUSE_RESIZE_LEFT,
+	MOUSE_RESIZE_RIGHT,
+	MOUSE_RESIZE_BOTTOM,
+	MOUSE_RESIZE_TOPLEFT,
+	MOUSE_RESIZE_TOPRIGHT,
+	MOUSE_RESIZE_BOTTOMLEFT,
+	MOUSE_RESIZE_BOTTOMRIGHT
+};
+
+/* Keep the floating pane action and geometry for the duration of a drag. */
+struct mouse_resize_state {
+	enum mouse_resize_action action; /* action chosen at drag start */
+	struct layout_geometry	 g;      /* initial cell, window coordinates */
+};
+
 /* Mouse input. */
 struct mouse_event {
 	int		valid;
@@ -1979,6 +1998,7 @@ struct tty {
 	enum key_code_mouse_location mouse_drag_location;
 	u_int		 mouse_drag_x;
 	u_int		 mouse_drag_y;
+	struct mouse_resize_state mouse_resize;
 	int		 mouse_scrolling_flag;
 	int		 mouse_slider_mpos;
 	int              mouse_last_pane;

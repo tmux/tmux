@@ -1,0 +1,146 @@
+#!/bin/sh
+
+# A floating pane keeps the resize edges chosen at the start of a drag.
+
+PATH=/bin:/usr/bin
+TERM=screen
+export PATH TERM
+
+. ./regress-common.inc
+
+[ -z "$TEST_TMUX" ] && TEST_TMUX=$(readlink -f ../tmux)
+INNER="$TEST_TMUX -Lresize-inner-$$ -f/dev/null"
+OUTER="$TEST_TMUX -Lresize-outer-$$ -f/dev/null"
+
+# Stop both servers after each test run.
+cleanup()
+{
+	$OUTER kill-server >/dev/null 2>&1
+	$INNER kill-server >/dev/null 2>&1
+}
+trap cleanup 0 1 15
+
+# Report the failing drag and its geometry.
+fail()
+{
+	echo "$*" >&2
+	exit 1
+}
+
+# Send a mouse event, then wait until the client has processed it.
+mouse()
+{
+	$INNER set -g @mouse-ready '' || exit 1
+	sequence=$(printf '\033[<%s;%s;%s%s\033[24~' \
+	    "$1" "$(($2 + 1))" "$(($3 + 1))" "$4")
+	$OUTER send-keys -t outer:0.0 -l "$sequence" || exit 1
+	wait_for_output done $INNER show -gv @mouse-ready || exit 1
+}
+
+# Reset the pane and find its border coordinates in window cells.
+reset_pane()
+{
+	$INNER resize-pane -t "$FLOAT" -x 22 -y 10 || exit 1
+	$INNER move-pane -t "$FLOAT" -X 30 -Y 10 || exit 1
+	set -- $($INNER display -p -t "$FLOAT" \
+	    '#{pane_left} #{pane_top} #{pane_width} #{pane_height}')
+	start_left=$1
+	start_top=$2
+	start_width=$3
+	start_height=$4
+	left=$(($1 - 1))
+	top=$(($2 - 1))
+	right=$(($1 + $3))
+	bottom=$(($2 + $4))
+	case "$scrollbar" in
+	left) left=$((left - 4)) ;;
+	right) right=$((right + 4)) ;;
+	esac
+}
+
+# Check both the size and position after a completed drag.
+check_geometry()
+{
+	actual=$($INNER display -p -t "$FLOAT" \
+	    '#{pane_left} #{pane_top} #{pane_width} #{pane_height}')
+	expected="$((start_left + $2)) $((start_top + $3))"
+	expected="$expected $((start_width + $4)) $((start_height + $5))"
+	[ "$actual" = "$expected" ] ||
+	    fail "$scrollbar $1: got $actual, expected $expected"
+}
+
+$INNER new-session -d -s inner -x 100 -y 40 'sleep 1000' || exit 1
+$INNER set -g status off || exit 1
+$INNER set -g window-size manual || exit 1
+$INNER set -g mouse on || exit 1
+$INNER set -g pane-border-status off || exit 1
+$INNER set -g pane-scrollbars-style 'width=3,pad=1' || exit 1
+$INNER bind -n F12 set -g @mouse-ready done || exit 1
+FLOAT=$($INNER new-pane -d -PF '#{pane_id}' -x 20 -y 8 -X 30 -Y 10 \
+    'sleep 1000') || exit 1
+$OUTER new-session -d -s outer -x 100 -y 40 'sleep 1000' || exit 1
+$OUTER set -g status off || exit 1
+$OUTER respawn-pane -k -t outer:0.0 "$INNER attach -t inner" || exit 1
+wait_for_clients 1 $INNER || exit 1
+
+for scrollbar in off left right; do
+	if [ "$scrollbar" = off ]; then
+		$INNER set -g pane-scrollbars off || exit 1
+	else
+		$INNER set -g pane-scrollbars on || exit 1
+		$INNER set -g pane-scrollbars-position "$scrollbar" || exit 1
+	fi
+
+	# Cross a bottom corner while dragging a straight edge diagonally.
+	reset_pane
+	mouse 0 "$((left + 8))" "$bottom" M
+	mouse 32 "$right" "$((bottom + 1))" M
+	mouse 32 "$((right + 3))" "$((bottom + 2))" M
+	mouse 0 "$((right + 3))" "$((bottom + 2))" m
+	check_geometry 'bottom edge' 0 0 0 2
+
+	reset_pane
+	mouse 0 "$left" "$((top + 3))" M
+	mouse 32 "$((left - 1))" "$bottom" M
+	mouse 32 "$((left - 2))" "$((bottom + 2))" M
+	mouse 0 "$((left - 2))" "$((bottom + 2))" m
+	check_geometry 'left edge' -2 0 2 0
+
+	reset_pane
+	mouse 0 "$right" "$((top + 3))" M
+	mouse 32 "$((right + 1))" "$bottom" M
+	mouse 32 "$((right + 2))" "$((bottom + 2))" M
+	mouse 0 "$((right + 2))" "$((bottom + 2))" m
+	check_geometry 'right edge' 0 0 2 0
+
+	# Each corner and its inward horizontal neighbour resize both axes.
+	for corner in top-left top-right bottom-left bottom-right; do
+		for neighbour in 0 1; do
+			reset_pane
+			case "$corner" in
+			*-left) x=$((left + neighbour)); dw=-2; dx=2 ;;
+			*-right) x=$((right - neighbour)); dw=2; dx=0 ;;
+			esac
+			case "$corner" in
+			top-*) y=$top; dh=-2; dy=2 ;;
+			bottom-*) y=$bottom; dh=2; dy=0 ;;
+			esac
+			mouse 0 "$x" "$y" M
+			mouse 32 "$((x + 1))" "$((y + 1))" M
+			mouse 32 "$((x + 2))" "$((y + 2))" M
+			mouse 0 "$((x + 2))" "$((y + 2))" m
+			check_geometry "$corner neighbour=$neighbour" \
+			    "$dx" "$dy" "$dw" "$dh"
+		done
+	done
+
+	# The middle of the top border continues to move the whole pane.
+	reset_pane
+	mouse 0 "$((left + 8))" "$top" M
+	mouse 32 "$((left + 9))" "$((top + 1))" M
+	mouse 32 "$((left + 10))" "$((top + 2))" M
+	mouse 0 "$((left + 10))" "$((top + 2))" m
+	check_geometry 'top edge' 2 2 0 0
+done
+
+exit 0
