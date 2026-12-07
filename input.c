@@ -1,4 +1,4 @@
-/* $OpenBSD: input.c,v 1.297 2026/12/02 12:09:48 nicm Exp $ */
+/* $OpenBSD: input.c,v 1.298 2026/12/07 10:42:31 nicm Exp $ */
 
 /*
  * Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -4061,7 +4061,7 @@ input_request_clipboard_reply(struct input_request *ir, void *data)
 	state = options_get_number(global_options, "get-clipboard");
 	if (state == 0 || state == 1)
 		return;
-	if (state == 3) {
+	if (state == 3 && cd->len != 0) {
 		copy = xmalloc(cd->len);
 		memcpy(copy, cd->buf, cd->len);
 		paste_add(NULL, copy, cd->len);

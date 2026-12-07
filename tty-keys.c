@@ -1,4 +1,4 @@
-/* $OpenBSD: tty-keys.c,v 1.229 2026/12/04 13:51:23 nicm Exp $ */
+/* $OpenBSD: tty-keys.c,v 1.230 2026/12/07 10:42:31 nicm Exp $ */
 
 /*
  * Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -1300,8 +1300,8 @@ tty_keys_clipboard(struct tty *tty, const char *buf, size_t len, size_t *size,
 {
 	struct client				*c = tty->client;
 	size_t					 end, terminator = 0, needed;
-	char					*copy, *out, clip = 0;
-	int					 outlen;
+	char					*copy, *out = NULL, clip = 0;
+	int					 outlen = 0;
 	struct input_request_clipboard_data	 cd;
 
 	*size = 0;
@@ -1364,8 +1364,10 @@ tty_keys_clipboard(struct tty *tty, const char *buf, size_t len, size_t *size,
 		buf++;
 		end--;
 	}
-	if (end == 0 || end == 1)
+	if (end == 0)
 		return (0);
+	if (end == 1)
+		goto reply;
 	buf++;
 	end--;
 
@@ -1376,19 +1378,14 @@ tty_keys_clipboard(struct tty *tty, const char *buf, size_t len, size_t *size,
 
 	/* Convert from base64. */
 	needed = ((end + 3) / 4) * 3;
-	if (needed == 0) {
-		free(copy);
-		return (0);
-	}
 	out = xmalloc(needed);
-	if ((outlen = b64_pton(copy, out, needed)) == -1) {
-		free(out);
-		free(copy);
-		return (0);
-	}
+	outlen = b64_pton(copy, out, needed);
 	free(copy);
+	if (outlen == -1)
+		goto out;
 	log_debug("%s: %.*s", __func__, outlen, out);
 
+reply:
 	/* Set reply if any. */
 	cd.buf = out;
 	cd.len = outlen;
@@ -1403,6 +1400,7 @@ tty_keys_clipboard(struct tty *tty, const char *buf, size_t len, size_t *size,
 		tty->flags &= ~TTY_OSC52QUERY;
 	}
 
+out:
 	free(out);
 	return (0);
 }
