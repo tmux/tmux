@@ -224,9 +224,11 @@ cmd_resize_pane_mouse_update(__unused struct cmd *self, struct cmdq_item *item)
 }
 
 /*
- * Resize corners on both axes and straight borders on one axis. The cell
- * beside each bottom corner also resizes both axes. The rest of the top
- * border moves the pane.
+ * Resizes or moves the pane by dragging. Resize a floating pane by dragging
+ * the borders or corners. Grabbing an edge only resizes that axis (special
+ * case). Moves the pane if dragging the top border. Since characters are
+ * generally rectangular, to make it easier to grab a bottom corner, the
+ * horizontal border character next to it is also considered the corner.
  */
 static void
 cmd_resize_pane_mouse_resize_move_floating(struct client *c,
