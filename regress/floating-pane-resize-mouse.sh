@@ -41,7 +41,7 @@ mouse()
 reset_pane()
 {
 	$INNER resize-pane -t "$FLOAT" -x 22 -y 10 || exit 1
-	$INNER move-pane -t "$FLOAT" -X 30 -Y 10 || exit 1
+	$INNER move-pane -t "$FLOAT" -X "${1:-30}" -Y "${2:-10}" || exit 1
 	set -- $($INNER display -p -t "$FLOAT" \
 	    '#{pane_left} #{pane_top} #{pane_width} #{pane_height}')
 	start_left=$1
@@ -162,5 +162,46 @@ wait_for_output done $INNER show -gv @close-button || exit 1
 mouse 32 "$((right + 1))" "$((top + 2))" M
 mouse 0 "$((right + 1))" "$((top + 2))" m
 check_geometry 'close button' 0 0 0 0
+
+# Resize a pane far below the client, with a bottom status line visible.
+$INNER set -g pane-border-status off || exit 1
+$INNER set -g status on || exit 1
+$INNER set -g status-position bottom || exit 1
+$INNER resize-window -x 100 -y 500 || exit 1
+CLIENT=$($INNER list-clients -F '#{client_name}') || exit 1
+$INNER refresh-client -t "$CLIENT" -U 500 || exit 1
+$INNER refresh-client -t "$CLIENT" -D 390 || exit 1
+wait_for_output 390 $INNER display -p -c "$CLIENT" \
+    '#{window_offset_y}' || exit 1
+for part in bottom top-left top; do
+	reset_pane 8 400
+	case "$part" in
+	bottom) x=$((left + 8)); y=$bottom; set -- 0 0 0 2 ;;
+	top-left) x=$left; y=$top; set -- 2 2 -2 -2 ;;
+	top) x=$((left + 8)); y=$top; set -- 2 2 0 0 ;;
+	esac
+	y=$((y - 390))
+	mouse 0 "$x" "$y" M
+	mouse 32 "$((x + 1))" "$((y + 1))" M
+	mouse 32 "$((x + 2))" "$((y + 2))" M
+	mouse 0 "$((x + 2))" "$((y + 2))" m
+	check_geometry "panned $part" "$@"
+done
+
+# A right status column must not clamp a horizontally panned position.
+$INNER set -g side-status right || exit 1
+$INNER set -g side-status-width 3 || exit 1
+$INNER resize-window -x 500 || exit 1
+$INNER refresh-client -t "$CLIENT" -R 390 || exit 1
+wait_for_output 390 $INNER display -p -c "$CLIENT" \
+    '#{window_offset_x}' || exit 1
+reset_pane 400 400
+x=$((right - 390))
+y=$((top + 3 - 390))
+mouse 0 "$x" "$y" M
+mouse 32 "$((x + 1))" "$((y + 1))" M
+mouse 32 "$((x + 2))" "$((y + 2))" M
+mouse 0 "$((x + 2))" "$((y + 2))" m
+check_geometry 'panned right edge' 0 0 2 0
 
 exit 0

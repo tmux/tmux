@@ -265,7 +265,8 @@ cmd_resize_pane_mouse_resize_move_floating(struct client *c,
 		right += wp->scrollbar_style.width + wp->scrollbar_style.pad;
 	}
 
-	y = m->y + m->oy; x = m->x + m->ox;
+	/* Apply status bounds before adding the window offset. */
+	y = m->y; x = m->x;
 	if (m->statusat == 0 && y >= (int)m->statuslines)
 		y -= m->statuslines;
 	else if (m->statusat > 0 && y >= m->statusat)
@@ -274,6 +275,8 @@ cmd_resize_pane_mouse_resize_move_floating(struct client *c,
 		x -= m->sidewidth;
 	else if (m->sideat > 0 && x >= m->sideat)
 		x = m->sideat - 1;
+	y += m->oy;
+	x += m->ox;
 
 	/* Keep the grabbed cell on its border as the pane changes. */
 	lx = c->tty.mouse_drag_x;
