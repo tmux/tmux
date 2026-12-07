@@ -1430,6 +1430,7 @@ struct window_pane {
 #define PANE_CLOSEONCANCEL 0x400000
 #define PANE_UTMP 0x800000
 #define PANE_SYNCSEEN 0x1000000
+#define PANE_STARTDEFERRED 0x2000000
 
 	u_int		 sb_slider_y;
 	u_int		 sb_slider_h;
@@ -2698,6 +2699,7 @@ struct spawn_context {
 #define SPAWN_SPLIT 0x400
 #define SPAWN_MODAL 0x800
 #define SPAWN_FLOATOVERZOOM 0x1000
+#define SPAWN_DEFERSTART 0x2000
 };
 
 /* Paste buffer. */

@@ -161,6 +161,8 @@ cmd_split_window_exec(struct cmd *self, struct cmdq_item *item)
 	}
 	if (empty)
 		flags |= SPAWN_EMPTY;
+	else if (args_has(args, 'M') && is_floating)
+		flags |= SPAWN_DEFERSTART;
 
 	if ((value = args_get(args, 'B')) == NULL)
 		lines = window_get_pane_lines(w);
