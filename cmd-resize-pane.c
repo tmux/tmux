@@ -32,8 +32,6 @@ static enum cmd_retval	cmd_resize_pane_exec(struct cmd *, struct cmdq_item *);
 
 static enum cmd_retval	cmd_resize_pane_mouse_update(struct cmd *,
 			    struct cmdq_item *);
-static void		cmd_resize_pane_mouse_start_floating(struct client *,
-				    struct window_pane *);
 static void		cmd_resize_pane_mouse_resize_move_floating(
 			    struct client *, struct mouse_event *);
 static void		cmd_resize_pane_mouse_resize_tiled(struct client *,
@@ -220,86 +218,52 @@ cmd_resize_pane_mouse_update(__unused struct cmd *self, struct cmdq_item *item)
 	window_redraw_active_switch(w, wp);
 	window_set_active_pane(w, wp, 1);
 
-	cmd_resize_pane_mouse_start_floating(c, wp);
 	c->tty.mouse_drag_update = cmd_resize_pane_mouse_resize_move_floating;
 	cmd_resize_pane_mouse_resize_move_floating(c, &event->m);
 	return (CMD_RETURN_NORMAL);
 }
 
-/* Choose the floating pane action once, using the initial mouse position. */
-static void
-cmd_resize_pane_mouse_start_floating(struct client *c, struct window_pane *wp)
-{
-	struct mouse_resize_state *mrs = &c->tty.mouse_resize;
-	struct window		  *w = wp->window;
-	int			   x, y, left, right, top, bottom;
-
-	x = c->tty.mouse_drag_x;
-	y = c->tty.mouse_drag_y;
-	left = wp->xoff - 1;
-	right = wp->xoff + wp->sx;
-	top = wp->yoff - 1;
-	bottom = wp->yoff + wp->sy;
-	if (window_pane_scrollbar_reserve(wp)) {
-		if (w->sb_pos == PANE_SCROLLBARS_LEFT) {
-			left -= wp->scrollbar_style.width +
-			    wp->scrollbar_style.pad;
-		} else {
-			right += wp->scrollbar_style.width +
-			    wp->scrollbar_style.pad;
-		}
-	}
-
-	/* Include the horizontal cell immediately inside each corner. */
-	mrs->action = MOUSE_RESIZE_NONE;
-	if (y == top || y == bottom) {
-		if (x == left || x == left + 1) {
-			if (y == top)
-				mrs->action = MOUSE_RESIZE_TOPLEFT;
-			else
-				mrs->action = MOUSE_RESIZE_BOTTOMLEFT;
-		} else if (x == right || x == right - 1) {
-			if (y == top)
-				mrs->action = MOUSE_RESIZE_TOPRIGHT;
-			else
-				mrs->action = MOUSE_RESIZE_BOTTOMRIGHT;
-		} else if (y == top)
-			mrs->action = MOUSE_RESIZE_MOVE;
-		else
-			mrs->action = MOUSE_RESIZE_BOTTOM;
-	} else if (x == left)
-		mrs->action = MOUSE_RESIZE_LEFT;
-	else if (x == right)
-		mrs->action = MOUSE_RESIZE_RIGHT;
-	if (mrs->action != MOUSE_RESIZE_NONE)
-		memcpy(&mrs->g, &wp->layout_cell->g, sizeof mrs->g);
-}
-
-/* Move or resize a floating pane relative to the start of its mouse drag. */
+/*
+ * Resize corners on both axes and straight borders on one axis. The cell
+ * beside each bottom corner also resizes both axes. The rest of the top
+ * border moves the pane.
+ */
 static void
 cmd_resize_pane_mouse_resize_move_floating(struct client *c,
     struct mouse_event *m)
 {
-	struct mouse_resize_state *mrs = &c->tty.mouse_resize;
-	struct winlink		  *wl;
-	struct window		  *w;
-	struct window_pane	  *wp;
-	struct layout_cell	  *lc;
-	int			   x, y, dx, dy, sx, sy, new_sx, new_sy;
-	int			   new_xoff, new_yoff, old_xoff, old_yoff;
+	struct winlink		*wl;
+	struct window		*w;
+	struct window_pane	*wp;
+	struct layout_cell	*lc;
+	struct layout_geometry	 old;
+	int			 y, ly, x, lx, sx, sy, new_sx, new_sy;
+	int			 left, right, resizes = 0;
+	int			 new_xoff, new_yoff, old_xoff, old_yoff;
 
 	wp = cmd_mouse_pane(m, NULL, &wl);
-	if (wp == NULL || !window_pane_is_floating(wp)) {
+	if (wp == NULL) {
 		c->tty.mouse_drag_update = NULL;
 		return;
 	}
-	if (mrs->action == MOUSE_RESIZE_NONE)
-		return;
 	w = wl->window;
 	lc = wp->layout_cell;
+	memcpy(&old, &lc->g, sizeof old);
+	sx = wp->sx;
+	sy = wp->sy;
+	old_xoff = wp->xoff;
+	old_yoff = wp->yoff;
+	left = wp->xoff - 1;
+	right = wp->xoff + sx;
+	if (window_pane_scrollbar_reserve(wp) &&
+	    w->sb_pos == PANE_SCROLLBARS_LEFT) {
+		left -= wp->scrollbar_style.width + wp->scrollbar_style.pad;
+	} else if (window_pane_scrollbar_reserve(wp) &&
+	    w->sb_pos == PANE_SCROLLBARS_RIGHT) {
+		right += wp->scrollbar_style.width + wp->scrollbar_style.pad;
+	}
 
-	x = m->x + m->ox;
-	y = m->y + m->oy;
+	y = m->y + m->oy; x = m->x + m->ox;
 	if (m->statusat == 0 && y >= (int)m->statuslines)
 		y -= m->statuslines;
 	else if (m->statusat > 0 && y >= m->statusat)
@@ -308,73 +272,99 @@ cmd_resize_pane_mouse_resize_move_floating(struct client *c,
 		x -= m->sidewidth;
 	else if (m->sideat > 0 && x >= m->sideat)
 		x = m->sideat - 1;
-	dx = x - (int)c->tty.mouse_drag_x;
-	dy = y - (int)c->tty.mouse_drag_y;
 
-	/* Keep the opposite edge fixed when the minimum size is reached. */
-	new_sx = mrs->g.sx;
-	new_sy = mrs->g.sy;
-	new_xoff = mrs->g.xoff;
-	new_yoff = mrs->g.yoff;
-	switch (mrs->action) {
-	case MOUSE_RESIZE_MOVE:
-		new_xoff += dx;
-		break;
-	case MOUSE_RESIZE_LEFT:
-	case MOUSE_RESIZE_TOPLEFT:
-	case MOUSE_RESIZE_BOTTOMLEFT:
-		if (dx > new_sx - PANE_MINIMUM)
-			dx = new_sx - PANE_MINIMUM;
-		new_sx -= dx;
-		new_xoff += dx;
-		break;
-	case MOUSE_RESIZE_RIGHT:
-	case MOUSE_RESIZE_TOPRIGHT:
-	case MOUSE_RESIZE_BOTTOMRIGHT:
-		new_sx += dx;
+	/* Keep the grabbed cell on its border as the pane changes. */
+	lx = c->tty.mouse_drag_x;
+	ly = c->tty.mouse_drag_y;
+
+	if (lx == left && ly == wp->yoff - 1) {
+		/* Top left corner. */
+		new_sx = lc->g.sx + (lx - x);
 		if (new_sx < PANE_MINIMUM)
 			new_sx = PANE_MINIMUM;
-		break;
-	default:
-		break;
-	}
-	switch (mrs->action) {
-	case MOUSE_RESIZE_MOVE:
-		new_yoff += dy;
-		break;
-	case MOUSE_RESIZE_TOPLEFT:
-	case MOUSE_RESIZE_TOPRIGHT:
-		if (dy > new_sy - PANE_MINIMUM)
-			dy = new_sy - PANE_MINIMUM;
-		new_sy -= dy;
-		new_yoff += dy;
-		break;
-	case MOUSE_RESIZE_BOTTOM:
-	case MOUSE_RESIZE_BOTTOMLEFT:
-	case MOUSE_RESIZE_BOTTOMRIGHT:
-		new_sy += dy;
+		new_sy = lc->g.sy + (ly - y);
 		if (new_sy < PANE_MINIMUM)
 			new_sy = PANE_MINIMUM;
-		break;
-	default:
-		break;
+		new_xoff = lc->g.xoff + (x - lx);
+		new_yoff = lc->g.yoff + (y - ly);
+		layout_set_size(lc, new_sx, new_sy, new_xoff, new_yoff);
+		resizes++;
+	} else if (lx == right && ly == wp->yoff - 1) {
+		/* Top right corner. */
+		new_sx = lc->g.sx + (x - lx);
+		if (new_sx < PANE_MINIMUM)
+			new_sx = PANE_MINIMUM;
+		new_sy = lc->g.sy + (ly - y);
+		if (new_sy < PANE_MINIMUM)
+			new_sy = PANE_MINIMUM;
+		new_yoff = lc->g.yoff + (y - ly);
+		layout_set_size(lc, new_sx, new_sy, lc->g.xoff, new_yoff);
+		resizes++;
+	} else if ((lx == left || lx == left + 1) && ly == wp->yoff + sy) {
+		/* Bottom left corner. */
+		new_sx = lc->g.sx + (lx - x);
+		if (new_sx < PANE_MINIMUM)
+			new_sx = PANE_MINIMUM;
+		new_sy = lc->g.sy + (y - ly);
+		if (new_sy < PANE_MINIMUM)
+			return;
+		new_xoff = lc->g.xoff + (x - lx);
+		layout_set_size(lc, new_sx, new_sy, new_xoff, lc->g.yoff);
+		resizes++;
+	} else if ((lx == right || lx == right - 1) && ly == wp->yoff + sy) {
+		/* Bottom right corner. */
+		new_sx = lc->g.sx + (x - lx);
+		if (new_sx < PANE_MINIMUM)
+			new_sx = PANE_MINIMUM;
+		new_sy = lc->g.sy + (y - ly);
+		if (new_sy < PANE_MINIMUM)
+			new_sy = PANE_MINIMUM;
+		layout_set_size(lc, new_sx, new_sy, lc->g.xoff, lc->g.yoff);
+		resizes++;
+	} else if (lx == right) {
+		/* Right border. */
+		new_sx = lc->g.sx + (x - lx);
+		if (new_sx < PANE_MINIMUM)
+			return;
+		layout_set_size(lc, new_sx, lc->g.sy, lc->g.xoff, lc->g.yoff);
+		resizes++;
+	} else if (lx == left) {
+		/* Left border. */
+		new_sx = lc->g.sx + (lx - x);
+		if (new_sx < PANE_MINIMUM)
+			return;
+		new_xoff = lc->g.xoff + (x - lx);
+		layout_set_size(lc, new_sx, lc->g.sy, new_xoff, lc->g.yoff);
+		resizes++;
+	} else if (ly == wp->yoff + sy) {
+		/* Bottom border. */
+		new_sy = lc->g.sy + (y - ly);
+		if (new_sy < PANE_MINIMUM)
+			return;
+		layout_set_size(lc, lc->g.sx, new_sy, lc->g.xoff, lc->g.yoff);
+		resizes++;
+	} else if (ly == wp->yoff - 1) {
+		/* Top border (move instead of resize). */
+		new_xoff = lc->g.xoff + (x - lx);
+		new_yoff = lc->g.yoff + (y - ly);
+		layout_set_size(lc, lc->g.sx, lc->g.sy, new_xoff, new_yoff);
+		resizes++;
 	}
-	if (new_sx == (int)lc->g.sx &&
-	    new_sy == (int)lc->g.sy &&
-	    new_xoff == lc->g.xoff &&
-	    new_yoff == lc->g.yoff) {
-		return;
-	}
+	if (resizes != 0) {
+		/* Advance the grab point only along the edges being resized. */
+		if (lx == right || (ly == old_yoff + sy && lx == right - 1))
+			c->tty.mouse_drag_x += lc->g.sx - old.sx;
+		else
+			c->tty.mouse_drag_x += lc->g.xoff - old.xoff;
+		if (ly == old_yoff + sy)
+			c->tty.mouse_drag_y += lc->g.sy - old.sy;
+		else
+			c->tty.mouse_drag_y += lc->g.yoff - old.yoff;
 
-	/* Redraw the old and new pane positions after applying the geometry. */
-	sx = wp->sx;
-	sy = wp->sy;
-	old_xoff = wp->xoff;
-	old_yoff = wp->yoff;
-	layout_set_size(lc, new_sx, new_sy, new_xoff, new_yoff);
-	layout_fix_panes(w, NULL);
-	window_redraw_floating_pane(wp, old_xoff, old_yoff, sx, sy);
-	server_redraw_window_borders(w);
+		layout_fix_panes(w, NULL);
+		window_redraw_floating_pane(wp, old_xoff, old_yoff, sx, sy);
+		server_redraw_window_borders(w);
+	}
 }
 
 static void

@@ -843,9 +843,8 @@ server_client_pane_border_side(struct window_pane *wp,
 			return ("Left");
 	}
 	if (px >= bdr_left && px <= bdr_right) {
-		/* Cells beside floating corners also resize. */
-		if ((py == bdr_top || py == bdr_bottom) &&
-		    window_pane_is_floating(fwp)) {
+		/* Cells beside floating bottom corners also resize. */
+		if (py == bdr_bottom && window_pane_is_floating(fwp)) {
 			if (px == bdr_left + 1)
 				return ("Left");
 			if (px == bdr_right - 1)
@@ -956,13 +955,15 @@ server_client_check_mouse_in_pane(struct window_pane *wp, int px, int py,
 		    py == wp->yoff - 1 ||
 		    py == wp->yoff + (int)wp->sy)) {
 			/* Floating or separate left, bottom or top border. */
-			*side = server_client_pane_border_side(wp, wp, px, py,
-			    separate);
-			if (*side != NULL &&
-			    !window_pane_is_floating(wp) &&
-			    server_client_outer_border(w, *side, px, py)) {
+			if (px == bdr_left)
+				*side = "Left";
+			else if (py == wp->yoff - 1)
+				*side = "Top";
+			else
+				*side = "Bottom";
+			if (!window_pane_is_floating(wp) &&
+			    server_client_outer_border(w, *side, px, py))
 				*side = NULL;
-			}
 			goto border;
 		} else {
 			/* Must be inside the pane. */

@@ -113,7 +113,7 @@ for scrollbar in off left right; do
 	mouse 0 "$((right + 2))" "$((bottom + 2))" m
 	check_geometry 'right edge' 0 0 2 0
 
-	# Each corner and its inward horizontal neighbour resize both axes.
+	# Only bottom corners include the inward horizontal neighbour.
 	for corner in top-left top-right bottom-left bottom-right; do
 		for neighbour in 0 1; do
 			reset_pane
@@ -125,6 +125,11 @@ for scrollbar in off left right; do
 			top-*) y=$top; dh=-2; dy=2 ;;
 			bottom-*) y=$bottom; dh=2; dy=0 ;;
 			esac
+			if [ "$neighbour" -eq 1 ]; then
+				case "$corner" in
+				top-*) dx=2; dy=2; dw=0; dh=0 ;;
+				esac
+			fi
 			mouse 0 "$x" "$y" M
 			mouse 32 "$((x + 1))" "$((y + 1))" M
 			mouse 32 "$((x + 2))" "$((y + 2))" M
@@ -142,5 +147,17 @@ for scrollbar in off left right; do
 	mouse 0 "$((left + 10))" "$((top + 2))" m
 	check_geometry 'top edge' 2 2 0 0
 done
+
+# The top-right neighbour remains part of the close button's mouse range.
+$INNER set -g pane-scrollbars off || exit 1
+scrollbar=off
+$INNER set -g pane-border-status top || exit 1
+$INNER bind -n MouseDown1Control9 set -g @close-button done || exit 1
+reset_pane
+mouse 0 "$((right - 1))" "$top" M
+wait_for_output done $INNER show -gv @close-button || exit 1
+mouse 32 "$((right + 1))" "$((top + 2))" M
+mouse 0 "$((right + 1))" "$((top + 2))" m
+check_geometry 'close button' 0 0 0 0
 
 exit 0
