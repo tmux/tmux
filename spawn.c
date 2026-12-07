@@ -255,7 +255,7 @@ spawn_pane(struct spawn_context *sc, char **cause)
 	char			  path[PATH_MAX];
 	const char		 *cmd, *tmp, *home = find_home();
 	const char		 *actual_cwd = NULL;
-	int			  argc, signo;
+	int			  argc;
 	u_int			  idx;
 	struct termios		  now;
 	u_int			  hlimit;
@@ -460,8 +460,6 @@ spawn_pane(struct spawn_context *sc, char **cause)
 	sigfillset(&set);
 	sigprocmask(SIG_BLOCK, &set, &oldset);
 
-	new_wp->flags &= ~PANE_STARTDEFERRED;
-
 	/* If the command is empty, don't fork a child process. */
 	if (sc->flags & SPAWN_EMPTY) {
 		new_wp->flags |= PANE_EMPTY;
@@ -507,8 +505,6 @@ spawn_pane(struct spawn_context *sc, char **cause)
 	 * directory back.
 	 */
 	if (new_wp->pid != 0) {
-		if (sc->flags & SPAWN_DEFERSTART)
-			new_wp->flags |= PANE_STARTDEFERRED;
 		if (actual_cwd != NULL &&
 		    chdir(path) != 0 &&
 		    (home == NULL || chdir(home) != 0))
@@ -554,18 +550,6 @@ spawn_pane(struct spawn_context *sc, char **cause)
 	/* Clean up file descriptors and signals and update the environment. */
 	proc_clear_signals(server_proc, 1);
 	closefrom(STDERR_FILENO + 1);
-
-	/* Wait for the final drag size without blocking termination signals. */
-	if (sc->flags & SPAWN_DEFERSTART) {
-		memcpy(&set, &oldset, sizeof set);
-		sigaddset(&set, SIGUSR1);
-		sigprocmask(SIG_SETMASK, &set, NULL);
-		sigemptyset(&set);
-		sigaddset(&set, SIGUSR1);
-		if (sigwait(&set, &signo) != 0)
-			_exit(1);
-	}
-
 	sigprocmask(SIG_SETMASK, &oldset, NULL);
 	log_close();
 	environ_push(child);

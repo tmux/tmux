@@ -22,7 +22,6 @@
 
 #include <errno.h>
 #include <fcntl.h>
-#include <signal.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
@@ -2393,7 +2392,7 @@ server_client_ignore_drag(__unused struct client *c,
 {
 }
 
-/* Apply the last mouse position before starting a drag-created pane. */
+/* Apply the last mouse position to a drag-created pane. */
 static void
 server_client_finish_pane_drag(struct client *c, struct window_pane *wp)
 {
@@ -2429,23 +2428,24 @@ server_client_check_pane_resize(struct window_pane *wp)
 	struct window_pane_resize	*r, *first, *last;
 	struct timeval			 tv = { .tv_usec = 250000 };
 
-	/* Start a drag-created pane after its size is chosen. */
-	if (wp->flags & PANE_STARTDEFERRED) {
+	/* Keep the initial pty size while the pane follows the mouse. */
+	if (wp->flags & PANE_DRAGRESIZE) {
 		TAILQ_FOREACH(c, &clients, entry) {
 			if (c->session != NULL &&
 			    c->tty.mouse_drag_flag != 0 &&
 			    c->tty.mouse_last_pane == (int)wp->id) {
-				if (!MOUSE_RELEASE(c->tty.mouse_last_b))
+				if (!MOUSE_RELEASE(c->tty.mouse_last_b)) {
+					window_pane_clear_resizes(wp, NULL);
 					return;
+				}
 				server_client_finish_pane_drag(c, wp);
 			}
 		}
 
-		/* Apply the final size before releasing the child. */
-		wp->flags &= ~PANE_STARTDEFERRED;
+		/* Tell the running command the final size. */
+		wp->flags &= ~PANE_DRAGRESIZE;
 		window_pane_send_resize(wp, wp->sx, wp->sy);
 		window_pane_clear_resizes(wp, NULL);
-		kill(wp->pid, SIGUSR1);
 		return;
 	}
 
