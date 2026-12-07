@@ -1,4 +1,4 @@
-.\" $OpenBSD: tmux.1,v 1.1213 2026/12/07 11:04:05 nicm Exp $
+.\" $OpenBSD: tmux.1,v 1.1214 2026/12/07 11:13:38 nicm Exp $
 .\"
 .\" Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
 .\"
@@ -9037,6 +9037,7 @@ option.
 .Op Fl bCE
 .Op Fl c Ar start\-directory
 .Op Fl d Ar delay
+.Op Fl n Ar name
 .Op Fl t Ar target\-pane
 .Op Ar shell\-command Op Ar argument ...
 .Xc
@@ -9069,16 +9070,31 @@ run-shell 'myscript.sh #{1} #{2}' foo bar
 With
 .Fl b ,
 the command is run in the background.
-.Fl d
-waits for
-.Ar delay
-seconds before starting the command.
 .Fl E
 redirects the command's stderr to stdout instead of ignoring it.
 If
 .Fl c
 is given, the current working directory is set to
 .Ar start\-directory .
+.Pp
+.Fl d
+starts a timer that expires after
+.Ar delay
+seconds.
+If a command is given, it runs when the timer expires.
+.Fl n
+names the timer.
+The name is global and may include formats such as
+.Ql #{pane_id}
+or
+.Ql #{session_id} .
+Adding a timer with the same name replaces the pending timer.
+Giving the name without
+.Fl d
+or
+.Ar shell\-command
+cancels any pending timer with that name.
+.Pp
 If
 .Fl C
 is not given, any output to stdout is displayed in view mode (in the pane
