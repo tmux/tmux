@@ -1430,7 +1430,6 @@ struct window_pane {
 #define PANE_CLOSEONCANCEL 0x400000
 #define PANE_UTMP 0x800000
 #define PANE_SYNCSEEN 0x1000000
-#define PANE_DRAGRESIZE 0x2000000
 
 	u_int		 sb_slider_y;
 	u_int		 sb_slider_h;

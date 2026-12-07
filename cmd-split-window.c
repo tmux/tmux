@@ -295,8 +295,6 @@ cmd_split_window_exec(struct cmd *self, struct cmdq_item *item)
 	server_redraw_session(s);
 
 	if (args_has(args, 'M') && is_floating) {
-		if (!empty)
-			new_wp->flags |= PANE_DRAGRESIZE;
 		tc->tty.mouse_last_pane = new_wp->id;
 		tc->tty.mouse_drag_update = cmd_split_window_mouse_resize;
 		cmd_split_window_mouse_resize(tc, &event->m);

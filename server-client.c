@@ -31,8 +31,6 @@
 
 static void	server_client_free(int, short, void *);
 static void	server_client_check_pane_resize(struct window_pane *);
-static void	server_client_finish_pane_drag(struct client *,
-		    struct window_pane *);
 static void	server_client_check_pane_buffer(struct window_pane *);
 static void	server_client_check_window_resize(struct window *);
 static key_code	server_client_check_mouse(struct client *, struct key_event *);
@@ -2385,69 +2383,12 @@ server_client_resize_timer(__unused int fd, __unused short events, void *data)
 	evtimer_del(&wp->resize_timer);
 }
 
-/* Ignore queued motion after a drag has physically ended. */
-static void
-server_client_ignore_drag(__unused struct client *c,
-    __unused struct mouse_event *m)
-{
-}
-
-/* Apply the last mouse position to a drag-created pane. */
-static void
-server_client_finish_pane_drag(struct client *c, struct window_pane *wp)
-{
-	struct mouse_event	 m = { 0 };
-
-	if (c->tty.mouse_drag_update == NULL)
-		return;
-
-	m.valid = 1;
-	m.s = c->session->id;
-	m.w = wp->window->id;
-	m.wp = wp->id;
-	m.x = c->tty.mouse_last_x;
-	m.y = c->tty.mouse_last_y;
-	m.ox = c->tty.oox;
-	m.oy = c->tty.ooy;
-	m.statusat = status_at_line(c);
-	m.statuslines = status_line_size(c);
-	m.sideat = status_side_at_column(c);
-	m.sidewidth = status_side_size(c);
-
-	tty_sync_start(&c->tty);
-	c->tty.mouse_drag_update(c, &m);
-	if (c->tty.mouse_drag_update != NULL)
-		c->tty.mouse_drag_update = server_client_ignore_drag;
-}
-
 /* Check if pane should be resized. */
 static void
 server_client_check_pane_resize(struct window_pane *wp)
 {
-	struct client			*c;
 	struct window_pane_resize	*r, *first, *last;
 	struct timeval			 tv = { .tv_usec = 250000 };
-
-	/* Keep the initial pty size while the pane follows the mouse. */
-	if (wp->flags & PANE_DRAGRESIZE) {
-		TAILQ_FOREACH(c, &clients, entry) {
-			if (c->session != NULL &&
-			    c->tty.mouse_drag_flag != 0 &&
-			    c->tty.mouse_last_pane == (int)wp->id) {
-				if (!MOUSE_RELEASE(c->tty.mouse_last_b)) {
-					window_pane_clear_resizes(wp, NULL);
-					return;
-				}
-				server_client_finish_pane_drag(c, wp);
-			}
-		}
-
-		/* Tell the running command the final size. */
-		wp->flags &= ~PANE_DRAGRESIZE;
-		window_pane_send_resize(wp, wp->sx, wp->sy);
-		window_pane_clear_resizes(wp, NULL);
-		return;
-	}
 
 	if (TAILQ_EMPTY(&wp->resize_queue))
 		return;
@@ -3726,12 +3667,7 @@ server_client_remove_pane(struct window_pane *wp)
 	TAILQ_FOREACH(c, &clients, entry) {
 		if (c->tty.mouse_last_pane == (int)wp->id) {
 			c->tty.mouse_last_pane = -1;
-
-			/* Ignore motion until the queued release. */
-			if (c->tty.mouse_drag_update !=
-			    server_client_ignore_drag) {
-				c->tty.mouse_drag_update = NULL;
-			}
+			c->tty.mouse_drag_update = NULL;
 			c->tty.mouse_scrolling_flag = 0;
 		}
 	}
