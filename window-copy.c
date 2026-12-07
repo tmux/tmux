@@ -1,4 +1,4 @@
-/* $OpenBSD: window-copy.c,v 1.457 2026/12/02 13:04:29 nicm Exp $ */
+/* $OpenBSD: window-copy.c,v 1.458 2026/12/07 10:46:37 nicm Exp $ */
 
 /*
  * Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -7789,10 +7789,10 @@ window_copy_drag_update(struct client *c, struct mouse_event *m)
 		return;
 
 	data = wme->data;
-	evtimer_del(&data->dragtimer);
-
-	if (cmd_mouse_at(wp, m, &x, &y, 0) != 0)
+	if (cmd_mouse_at(wp, m, &x, &y, 0) != 0) {
+		evtimer_del(&data->dragtimer);
 		return;
+	}
 	x = window_copy_cursor_unoffset(wme, x);
 	old_cx = data->cx;
 	old_cy = data->cy;
@@ -7800,6 +7800,12 @@ window_copy_drag_update(struct client *c, struct mouse_event *m)
 	window_copy_update_cursor(wme, x, y, 0);
 	if (window_copy_update_selection(wme, 1, 0))
 		window_copy_redraw_selection(wme, old_cy);
+
+	if (old_cy == data->cy &&
+	    old_cx != data->cx &&
+	    (y == 0 || y == screen_size_y(&data->screen) - 1))
+		return;
+	evtimer_del(&data->dragtimer);
 	if (old_cy != data->cy || old_cx == data->cx) {
 		if (y == 0) {
 			evtimer_add(&data->dragtimer, &tv);
