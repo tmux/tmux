@@ -1,4 +1,4 @@
-/* $OpenBSD: tmux.h,v 1.1516 2026/12/07 11:17:14 nicm Exp $ */
+/* $OpenBSD: tmux.h,v 1.1517 2026/12/08 12:46:09 nicm Exp $ */
 
 /*
  * Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -3322,12 +3322,10 @@ enum cmd_retval	 cmd_attach_session(struct cmdq_item *, const char *, int, int,
 struct cmd_parse_result *cmd_parse_from_file(FILE *, struct cmd_parse_input *);
 struct cmd_parse_result *cmd_parse_from_string(const char *,
 		     struct cmd_parse_input *);
-enum cmd_parse_status cmd_parse_and_insert(const char *,
-		     struct cmd_parse_input *, struct cmdq_item *,
-		     struct cmdq_state *, char **);
-enum cmd_parse_status cmd_parse_and_append(const char *,
-		     struct cmd_parse_input *, struct client *,
-		     struct cmdq_state *, char **);
+struct cmdq_item *cmd_parse_and_insert(const char *, struct cmd_parse_input *,
+		     struct cmdq_item *, struct cmdq_state *, char **);
+struct cmdq_item *cmd_parse_and_append(const char *, struct cmd_parse_input *,
+		     struct client *, struct cmdq_state *, char **);
 struct cmd_parse_result *cmd_parse_from_buffer(const void *, size_t,
 		     struct cmd_parse_input *);
 struct cmd_parse_result *cmd_parse_from_arguments(struct args_value *, u_int,
@@ -4154,8 +4152,9 @@ void	 mode_tree_set_prompt(struct mode_tree_data *, struct client *,
 	     mode_tree_prompt_input_cb, prompt_free_cb, void *);
 void	 mode_tree_clear_prompt(struct mode_tree_data *);
 int	 mode_tree_has_prompt(struct mode_tree_data *);
-void	 mode_tree_run_command(struct client *, struct cmd_find_state *,
-	     const char *, const char *);
+struct cmdq_item *mode_tree_run_command(struct client *,
+	     struct cmd_find_state *, const char *, const char *,
+	     struct cmdq_item *);
 
 /* window-buffer.c */
 extern const struct window_mode window_buffer_mode;

@@ -1,4 +1,4 @@
-/* $OpenBSD: server-client.c,v 1.550 2026/12/07 11:04:05 nicm Exp $ */
+/* $OpenBSD: server-client.c,v 1.551 2026/12/08 12:46:09 nicm Exp $ */
 
 /*
  * Copyright (c) 2009 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -2248,6 +2248,7 @@ server_client_handle_key0(struct client *c, struct key_event *event,
 	if (after != NULL) {
 		event->client = c;
 		c->references++;
+
 		item = cmdq_insert_after(after, item);
 		if (next != NULL)
 			*next = item;
@@ -3305,7 +3306,7 @@ server_client_dispatch_command(struct client *c, struct imsg *imsg)
 	char			**argv, *cause;
 	struct cmd_parse_result	 *pr;
 	struct args_value	 *values;
-	struct cmdq_item	 *new_item;
+	struct cmdq_item	 *new_item, *item;
 
 	if (c->flags & CLIENT_EXIT)
 		return (0);
@@ -3325,14 +3326,14 @@ server_client_dispatch_command(struct client *c, struct imsg *imsg)
 	}
 
 	argc = data.argc;
-	if (argc == 0) {
-		new_item = cmdq_get_callback(server_client_default_command,
-		    NULL);
-	} else {
+	if (argc == 0)
+		item = cmdq_get_callback(server_client_default_command, NULL);
+	else {
 		values = args_from_vector(argc, argv);
 		pr = cmd_parse_from_arguments(values, argc, NULL);
 		args_free_values(values, argc);
 		free(values);
+
 		switch (pr->status) {
 		case CMD_PARSE_ERROR:
 			cause = pr->error;
@@ -3341,16 +3342,18 @@ server_client_dispatch_command(struct client *c, struct imsg *imsg)
 			break;
 		}
 		cmd_free_argv(argc, argv);
+
 		if ((c->flags & CLIENT_READONLY) &&
-		    !cmd_list_all_have(pr->cmdlist, CMD_READONLY)) {
-			new_item = cmdq_get_callback(server_client_read_only,
-			    NULL);
-		} else
-			new_item = cmdq_get_command(pr->cmdlist, NULL);
+		    !cmd_list_all_have(pr->cmdlist, CMD_READONLY))
+			item = cmdq_get_callback(server_client_read_only, NULL);
+		else
+			item = cmdq_get_command(pr->cmdlist, NULL);
 		cmd_list_free(pr->cmdlist);
 	}
-	cmdq_append(c, new_item);
-	cmdq_append(c, cmdq_get_callback(server_client_command_done, NULL));
+
+	item = cmdq_append(c, item);
+	new_item = cmdq_get_callback(server_client_command_done, NULL);
+	cmdq_insert_after(item, new_item);
 
 	return (0);
 
