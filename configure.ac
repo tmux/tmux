@@ -141,6 +141,53 @@ AC_COMPILE_IFELSE([AC_LANG_SOURCE(
 )
 AM_CONDITIONAL(IS_SUNCC, test "x$found_suncc" = xyes)
 
+# Native Windows (mingw-w64) has no POSIX layer. compat/win32.h declares what
+# tmux needs, compat/win32-*.c provides it and the directory compat/win32
+# holds stand-ins for the system headers that do not exist.
+case "$host_os" in
+	*mingw*)
+		win32_include=-I`cd "$srcdir" && pwd`/compat/win32
+		# Windows 10 version 1903 is the oldest with all that is used
+		# (AF_UNIX sockets, pseudo consoles, UTF-8 as the code page).
+		win32_include="$win32_include -D_WIN32_WINNT=0x0A00"
+		win32_include="$win32_include -DNTDDI_VERSION=0x0A000007"
+		SAVED_CPPFLAGS="$win32_include $SAVED_CPPFLAGS"
+		CPPFLAGS="$win32_include $CPPFLAGS"
+		LIBS="$LIBS -lws2_32 -liphlpapi -lbcrypt -luserenv -ladvapi32 -lpthread"
+		# In compat/win32-*.c, so not to be looked for or replaced.
+		ac_cv_func_closefrom=yes
+		ac_cv_func_flock=yes
+		ac_cv_func_getdtablesize=yes
+		ac_cv_func_getpeereid=yes
+		ac_cv_func_setenv=yes
+		ac_cv_func_daemon=yes
+		ac_cv_have_decl_daemon=yes
+		ac_cv_func_clock_gettime=yes
+		# The terminal description is built in (compat/win32-term.c):
+		# there is no terminfo database to read, so no curses even if
+		# one is installed.
+		LIBTINFOW_CFLAGS=" "
+		LIBTINFOW_LIBS=" "
+		ac_cv_func_tiparm_s=yes
+		ac_cv_func_tiparm=no
+		# POSIX regular expressions are not in the C library.
+		AC_SEARCH_LIBS(
+			regcomp,
+			[systre regex],
+			[LIBS="$LIBS -ltre -lintl -liconv"],
+			[AC_MSG_ERROR("regcomp not found")],
+			[-ltre -lintl -liconv]
+		)
+		# libevent has callbacks take an intptr_t descriptor on Windows.
+		AM_CFLAGS="$AM_CFLAGS -Wno-incompatible-function-pointer-types"
+		# For the manifest.
+		AC_CHECK_TOOL([WINDRES], [windres])
+		# There is no fork, so no forkpty: see win32_spawn().
+		ac_cv_search_fdforkpty="none required"
+		ac_cv_search_forkpty="none required"
+		;;
+esac
+
 # Check for various headers. Alternatives included from compat.h.
 AC_CHECK_HEADERS([ \
 	bitstring.h \
@@ -186,6 +233,7 @@ AC_REPLACE_FUNCS([ \
 	clock_gettime \
 	closefrom \
 	explicit_bzero \
+	fnmatch \
 	freezero \
 	getdtablecount \
 	getdtablesize \
@@ -1161,6 +1209,10 @@ case "$host_os" in
 		AC_MSG_RESULT(cygwin)
 		PLATFORM=cygwin
 		;;
+	*mingw*)
+		AC_MSG_RESULT(win32)
+		PLATFORM=win32
+		;;
 	*haiku*)
 		AC_MSG_RESULT(haiku)
 		PLATFORM=haiku
@@ -1181,6 +1233,7 @@ AM_CONDITIONAL(IS_OPENBSD, test "x$PLATFORM" = xopenbsd)
 AM_CONDITIONAL(IS_SUNOS, test "x$PLATFORM" = xsunos)
 AM_CONDITIONAL(IS_HPUX, test "x$PLATFORM" = xhpux)
 AM_CONDITIONAL(IS_CYGWIN, test "x$PLATFORM" = xcygwin)
+AM_CONDITIONAL(IS_WIN32, test "x$PLATFORM" = xwin32)
 AM_CONDITIONAL(IS_HAIKU, test "x$PLATFORM" = xhaiku)
 AM_CONDITIONAL(IS_UNKNOWN, test "x$PLATFORM" = xunknown)
 
