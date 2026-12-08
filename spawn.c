@@ -482,7 +482,12 @@ spawn_pane(struct spawn_context *sc, char **cause)
 		actual_cwd = "/";
 
 	/* Fork the new process. */
+#ifdef _WIN32
+	new_wp->pid = win32_spawn_pane(new_wp->shell, new_wp->argc,
+	    new_wp->argv, child, actual_cwd, &ws, &new_wp->fd, new_wp->tty);
+#else
 	new_wp->pid = fdforkpty(ptm_fd, &new_wp->fd, new_wp->tty, NULL, &ws);
+#endif
 	if (new_wp->pid == -1) {
 		xasprintf(cause, "fork failed: %s", strerror(errno));
 		if (actual_cwd != NULL &&

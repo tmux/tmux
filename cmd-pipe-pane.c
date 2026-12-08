@@ -124,7 +124,12 @@ cmd_pipe_pane_exec(struct cmd *self, struct cmdq_item *item)
 	/* Fork the child. */
 	sigfillset(&set);
 	sigprocmask(SIG_BLOCK, &set, &oldset);
-	switch ((wp->pipe_pid = fork())) {
+#ifdef _WIN32
+	wp->pipe_pid = win32_spawn_pipe(cmd, pipe_fd[1], in, out);
+#else
+	wp->pipe_pid = fork();
+#endif
+	switch (wp->pipe_pid) {
 	case -1:
 		sigprocmask(SIG_SETMASK, &oldset, NULL);
 		cmdq_error(item, "fork error: %s", strerror(errno));

@@ -109,6 +109,13 @@ job_run(const char *cmd, int argc, char **argv, struct environ *e,
 	sigfillset(&set);
 	sigprocmask(SIG_BLOCK, &set, &oldset);
 
+#ifdef _WIN32
+	memset(&ws, 0, sizeof ws);
+	ws.ws_col = sx;
+	ws.ws_row = sy;
+	pid = win32_spawn_job(shell, cmd, argc, argv, env, cwd, flags, &ws,
+	    out, &master, tty);
+#else
 	if (flags & JOB_PTY) {
 		memset(&ws, 0, sizeof ws);
 		ws.ws_col = sx;
@@ -119,6 +126,7 @@ job_run(const char *cmd, int argc, char **argv, struct environ *e,
 			goto fail;
 		pid = fork();
 	}
+#endif
 	if (cmd == NULL) {
 		cmd_log_argv(argc, argv, "%s:", __func__);
 		log_debug("%s: cwd=%s, shell=%s", __func__,

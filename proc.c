@@ -377,6 +377,9 @@ proc_fork_and_daemon(int *fd)
 	pid_t	pid;
 	int	pair[2];
 
+#ifdef _WIN32
+	return (win32_spawn_server(fd));
+#endif
 	if (socketpair(AF_UNIX, SOCK_STREAM, PF_UNSPEC, pair) != 0)
 		fatal("socketpair failed");
 	switch (pid = fork()) {
