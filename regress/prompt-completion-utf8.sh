@@ -30,3 +30,11 @@ $TMUX set -s 'command-alias[101]' 'audit-ê=list-keys' || exit 1
 open_prompt audit- || exit 1
 $TMUX2 send-keys Tab Enter || exit 1
 wait_for_output 'audit-' $TMUX show -gv @result || exit 1
+
+# Backspace removes the trailing space and then the whole completed character.
+$TMUX set -s 'command-alias[102]' 'wide-選=list-keys' || exit 1
+open_prompt wide- || exit 1
+$TMUX2 send-keys Tab BSpace || exit 1
+wait_for_text 'cmd wide-' $TMUX2 capture-pane -p || exit 1
+$TMUX2 send-keys BSpace x || exit 1
+wait_for_text 'cmd wide-x' $TMUX2 capture-pane -p || exit 1

@@ -1031,7 +1031,7 @@ static int
 prompt_replace_complete(struct prompt *pr, const char *s)
 {
 	char			 word[64], *allocated = NULL;
-	size_t			 size, n, off, idx, used;
+	size_t			 size, n, off, idx, used, length;
 	struct utf8_data	*first, *last, *ud;
 
 	/* Work out where the cursor currently is. */
@@ -1082,15 +1082,17 @@ prompt_replace_complete(struct prompt *pr, const char *s)
 	size -= last - first;
 
 	/* Insert the new word. */
-	size += strlen(s);
+	ud = utf8_fromcstr(s);
+	length = utf8_strlen(ud);
+	size += length;
 	off = first - pr->buffer;
 	pr->buffer = xreallocarray(pr->buffer, size + 1,
 	    sizeof *pr->buffer);
 	first = pr->buffer + off;
-	memmove(first + strlen(s), first, n * sizeof *pr->buffer);
-	for (idx = 0; idx < strlen(s); idx++)
-		utf8_set(&first[idx], s[idx]);
-	pr->index = (first - pr->buffer) + strlen(s);
+	memmove(first + length, first, n * sizeof *pr->buffer);
+	memcpy(first, ud, length * sizeof *ud);
+	pr->index = off + length;
+	free(ud);
 
 	free(allocated);
 	return (1);
