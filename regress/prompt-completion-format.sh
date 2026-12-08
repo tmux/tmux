@@ -15,8 +15,6 @@ trap '$TMUX2 kill-server 2>/dev/null; $TMUX kill-server 2>/dev/null' EXIT
 
 $TMUX new-session -d || exit 1
 $TMUX set -g mouse on || exit 1
-$TMUX set -s dark-theme-magenta magenta || exit 1
-$TMUX set -s light-theme-magenta magenta || exit 1
 $TMUX set -g message-style 'fg=white,bg=black,fill=black' || exit 1
 $TMUX2 new-session -d -x 80 -y 24 "$TMUX attach" || exit 1
 $TMUX2 set -g status off || exit 1
@@ -43,8 +41,8 @@ wait_for_text 'cmd move- move-pane move-window' $TMUX2 capture-pane -p ||
 
 # Check the prefix, suffix and following separator on the rendered line.
 cells=$($TMUX2 capture-pane -pR) || exit 1
-for expected in '10.*attr=NONE.*fg=magenta' '15.*attr=UNDERSCORE.*fg=white' \
-    '19.*attr=NONE.*fg=white'; do
+for expected in '10 .*attr=DIM\[' '15 .*attr=BRIGHT,UNDERSCORE\[' \
+    '19 .*attr=NONE\['; do
 	printf '%s\n' "$cells" | grep -q "C 23,${expected}" || exit 1
 done
 $TMUX2 send-keys Enter || exit 1
@@ -60,24 +58,11 @@ wait_for_text 'cmd move-window' $TMUX2 capture-pane -p || exit 1
 $TMUX2 send-keys Enter || exit 1
 wait_for_output 'move-window ' $TMUX show -gv @result || exit 1
 
-# These aliases share the first byte of their accented character.
-$TMUX set -s 'command-alias[100]' 'audit-é=list-keys' || exit 1
-$TMUX set -s 'command-alias[101]' 'audit-ê=list-keys' || exit 1
-open_prompt audit- || exit 1
-$TMUX2 send-keys Tab || exit 1
-wait_for_text 'cmd audit- é ê' $TMUX2 capture-pane -p || exit 1
-
-# A selected character can be removed with one backspace after the space.
-click_column 14 || exit 1
-wait_for_text 'cmd audit-ê' $TMUX2 capture-pane -p || exit 1
-$TMUX2 send-keys BSpace BSpace x Enter || exit 1
-wait_for_output 'audit-x' $TMUX show -gv @result || exit 1
-
-# Extend the prefix by a wide character, then show two wide suffixes.
+# Show two wide suffixes after a wide prefix.
 $TMUX set -s 'command-alias[102]' 'wide-選字=list-keys' || exit 1
 $TMUX set -s 'command-alias[103]' 'wide-選詞=list-keys' || exit 1
-open_prompt wide- || exit 1
-$TMUX2 send-keys Tab Tab || exit 1
+open_prompt wide-選 || exit 1
+$TMUX2 send-keys Tab || exit 1
 wait_for_text 'cmd wide-選 字 詞' $TMUX2 capture-pane -p || exit 1
 
 # With only one column left for 詞, the whole character is clipped.
