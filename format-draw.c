@@ -899,6 +899,8 @@ format_draw1(struct screen_write_ctx *octx, const struct format_style *fs,
 					more = utf8_append(ud, *cp);
 				if (more != UTF8_DONE)
 					cp -= ud->have;
+				else
+					cp = utf8_join_cluster(ud, cp);
 			}
 
 			/* Not a UTF-8 character - ASCII or not valid. */
@@ -1515,6 +1517,104 @@ format_draw_lines(struct screen_write_ctx *octx, const struct grid_cell *base,
 	return (y);
 }
 
+/*
+ * Apply a #[] to a style. Return 1 if format_draw would move drawing to
+ * another part of the line: into or out of the list or one of its markers,
+ * to another alignment outside the list, or onto a new line.
+ */
+static int
+format_apply_style(struct style *sy, const char *cp, const char *end)
+{
+	struct style		 saved;
+	enum style_list		 before, after;
+	char			*copy;
+	int			 error;
+
+	style_copy(&saved, sy);
+	sy->nl = 0;
+	copy = xstrndup(cp, end - cp);
+	error = style_parse(sy, &grid_default_cell, copy);
+	free(copy);
+	if (error != 0) {
+		/* format_draw ignores a #[] it cannot parse. */
+		style_copy(sy, &saved);
+		return (0);
+	}
+	if (sy->nl)
+		return (1);
+
+	/* Outside the list, format_draw ignores focus and markers. */
+	if (saved.list == STYLE_LIST_OFF && sy->list != STYLE_LIST_ON)
+		sy->list = STYLE_LIST_OFF;
+
+	/* The focus is part of the list. */
+	before = (saved.list == STYLE_LIST_FOCUS) ? STYLE_LIST_ON : saved.list;
+	after = (sy->list == STYLE_LIST_FOCUS) ? STYLE_LIST_ON : sy->list;
+	if (before != after)
+		return (1);
+	if (after != STYLE_LIST_OFF)
+		return (0);
+
+	/* No alignment is the same as left. */
+	if (saved.align == STYLE_ALIGN_DEFAULT)
+		saved.align = STYLE_ALIGN_LEFT;
+	return ((sy->align == STYLE_ALIGN_DEFAULT ?
+	    STYLE_ALIGN_LEFT : sy->align) != saved.align);
+}
+
+/*
+ * Join a cluster in the same way as utf8_join_cluster, but carry on across any
+ * #[] inside it which leave drawing in the same part of the line, because the
+ * cluster is then drawn joined. The style is updated for any #[] joined.
+ */
+static const char *
+format_join_cluster(struct utf8_data *ud, const char *cp, struct style *sy)
+{
+	struct style	 tmp;
+	const char	*end, *next;
+
+	if (!utf8_starts_cluster(ud))
+		return (cp);
+	for (;;) {
+		cp = utf8_join_cluster(ud, cp);
+		style_copy(&tmp, sy);
+		next = cp;
+		while (next[0] == '#' && next[1] == '[') {
+			end = format_skip(next + 2, "]");
+			if (end == NULL)
+				return (cp);
+			if (format_apply_style(&tmp, next + 2, end))
+				return (cp);
+			next = end + 1;
+		}
+		if (next == cp || (end = utf8_join_cluster(ud, next)) == next)
+			return (cp);
+		style_copy(sy, &tmp);
+		cp = end;
+	}
+}
+
+/* Copy a cluster, or only the #[] inside it if it is not wanted. */
+static char *
+format_copy_cluster(char *out, const char *cp, const char *end, int wanted)
+{
+	const char	*style;
+
+	if (wanted) {
+		memcpy(out, cp, end - cp);
+		return (out + (end - cp));
+	}
+	for (; cp < end; cp++) {
+		if (cp[0] != '#' || cp[1] != '[')
+			continue;
+		style = format_skip(cp + 2, "]");
+		memcpy(out, cp, style + 1 - cp);
+		out += style + 1 - cp;
+		cp = style;
+	}
+	return (out);
+}
+
 /* Get width, taking #[] into account. */
 u_int
 format_width(const char *expanded)
@@ -1523,7 +1623,11 @@ format_width(const char *expanded)
 	u_int			 n, leading_width, width = 0;
 	struct utf8_data	 ud;
 	enum utf8_state		 more;
+	struct style		 sy;
+	int			 clusters;
 
+	style_set(&sy, &grid_default_cell);
+	clusters = (utf8_cluster_mode() != UNICODE_CLUSTER_SEPARATE);
 	cp = expanded;
 	while (*cp != '\0') {
 		if (*cp == '#') {
@@ -1534,13 +1638,17 @@ format_width(const char *expanded)
 				end = format_skip(cp + 2, "]");
 				if (end == NULL)
 					return (0);
+				if (clusters)
+					format_apply_style(&sy, cp + 2, end);
 				cp = end + 1;
 			}
 		} else if ((more = utf8_open(&ud, *cp)) == UTF8_MORE) {
 			while (*++cp != '\0' && more == UTF8_MORE)
 				more = utf8_append(&ud, *cp);
-			if (more == UTF8_DONE)
+			if (more == UTF8_DONE) {
+				cp = format_join_cluster(&ud, cp, &sy);
 				width += ud.width;
+			}
 		} else if (*cp > 0x1f && *cp < 0x7f) {
 			width++;
 			cp++;
@@ -1559,11 +1667,15 @@ char *
 format_trim_left(const char *expanded, u_int limit)
 {
 	char			*copy, *out;
-	const char		*cp = expanded, *end;
+	const char		*cp = expanded, *end, *start;
 	u_int			 n, width = 0, leading_width;
 	struct utf8_data	 ud;
 	enum utf8_state		 more;
+	struct style		 sy;
+	int			 clusters;
 
+	style_set(&sy, &grid_default_cell);
+	clusters = (utf8_cluster_mode() != UNICODE_CLUSTER_SEPARATE);
 	out = copy = xcalloc(2, strlen(expanded) + 1);
 	while (*cp != '\0') {
 		if (width >= limit)
@@ -1586,6 +1698,8 @@ format_trim_left(const char *expanded, u_int limit)
 				end = format_skip(cp + 2, "]");
 				if (end == NULL)
 					break;
+				if (clusters)
+					format_apply_style(&sy, cp + 2, end);
 				memcpy(out, cp, end + 1 - cp);
 				out += (end + 1 - cp);
 				cp = end + 1;
@@ -1594,10 +1708,10 @@ format_trim_left(const char *expanded, u_int limit)
 			while (*++cp != '\0' && more == UTF8_MORE)
 				more = utf8_append(&ud, *cp);
 			if (more == UTF8_DONE) {
-				if (width + ud.width <= limit) {
-					memcpy(out, ud.data, ud.size);
-					out += ud.size;
-				}
+				start = cp - ud.size;
+				cp = format_join_cluster(&ud, cp, &sy);
+				out = format_copy_cluster(out, start, cp,
+				    width + ud.width <= limit);
 				width += ud.width;
 			} else {
 				cp -= ud.have;
@@ -1620,12 +1734,16 @@ char *
 format_trim_right(const char *expanded, u_int limit)
 {
 	char			*copy, *out;
-	const char		*cp = expanded, *end;
+	const char		*cp = expanded, *end, *start;
 	u_int			 width = 0, total_width, skip, n;
 	u_int			 leading_width, copy_width;
 	struct utf8_data	 ud;
 	enum utf8_state		 more;
+	struct style		 sy;
+	int			 clusters;
 
+	style_set(&sy, &grid_default_cell);
+	clusters = (utf8_cluster_mode() != UNICODE_CLUSTER_SEPARATE);
 	total_width = format_width(expanded);
 	if (total_width <= limit)
 		return (xstrdup(expanded));
@@ -1656,6 +1774,8 @@ format_trim_right(const char *expanded, u_int limit)
 				end = format_skip(cp + 2, "]");
 				if (end == NULL)
 					break;
+				if (clusters)
+					format_apply_style(&sy, cp + 2, end);
 				memcpy(out, cp, end + 1 - cp);
 				out += (end + 1 - cp);
 				cp = end + 1;
@@ -1664,10 +1784,10 @@ format_trim_right(const char *expanded, u_int limit)
 			while (*++cp != '\0' && more == UTF8_MORE)
 				more = utf8_append(&ud, *cp);
 			if (more == UTF8_DONE) {
-				if (width >= skip) {
-					memcpy(out, ud.data, ud.size);
-					out += ud.size;
-				}
+				start = cp - ud.size;
+				cp = format_join_cluster(&ud, cp, &sy);
+				out = format_copy_cluster(out, start, cp,
+				    width >= skip);
 				width += ud.width;
 			} else {
 				cp -= ud.have;

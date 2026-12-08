@@ -326,21 +326,28 @@ prompt_draw_space(struct screen_write_ctx *ctx, const struct grid_cell *base)
 	screen_write_putc(ctx, &gc, ' ');
 }
 
-/* Redraw character. Return 1 if can continue redrawing, 0 otherwise. */
+/*
+ * Redraw character. Its width is cw, which is what it adds to the previous
+ * cell if joined is set (part of a cluster). Characters joined to a cell which
+ * was skipped are skipped too. Return 1 if can continue redrawing, 0
+ * otherwise.
+ */
 static int
 prompt_redraw_character(struct screen_write_ctx *ctx, u_int offset,
     u_int pwidth, u_int *width, struct grid_cell *gc,
-    const struct utf8_data *ud)
+    const struct utf8_data *ud, u_int cw, int joined, int *skipped)
 {
 	u_char	ch;
 
-	if (*width < offset) {
-		*width += ud->width;
+	if (*width < offset || (joined && *skipped)) {
+		*width += cw;
+		*skipped = 1;
 		return (1);
 	}
-	if (*width >= offset + pwidth)
+	*skipped = 0;
+	if (*width >= offset + pwidth && (!joined || cw != 0))
 		return (0);
-	*width += ud->width;
+	*width += cw;
 	if (*width > offset + pwidth)
 		return (0);
 
@@ -367,7 +374,7 @@ prompt_redraw_character(struct screen_write_ctx *ctx, u_int offset,
 static int
 prompt_redraw_quote(const struct prompt *pr, u_int pcursor, u_int input_x,
     struct screen_write_ctx *ctx, u_int offset, u_int pw, u_int *w,
-    struct grid_cell *gc)
+    struct grid_cell *gc, int *skipped)
 {
 	struct utf8_data	ud;
 
@@ -375,7 +382,8 @@ prompt_redraw_quote(const struct prompt *pr, u_int pcursor, u_int input_x,
 	    pcursor >= offset &&
 	    ctx->s->cx == input_x + pcursor - offset) {
 		utf8_set(&ud, '^');
-		return (prompt_redraw_character(ctx, offset, pw, w, gc, &ud));
+		return (prompt_redraw_character(ctx, offset, pw, w, gc, &ud,
+		    ud.width, 0, skipped));
 	}
 	return (1);
 }
@@ -386,8 +394,9 @@ prompt_draw_complete(struct prompt *pr, struct screen_write_ctx *ctx, u_int ax,
     u_int aw, u_int cx, u_int py, const struct grid_cell *base)
 {
 	struct grid_cell	 gc;
-	struct utf8_data	*ud;
-	u_int			 avail, width, i;
+	struct utf8_data	*ud, last;
+	u_int			 avail, width, i, cw;
+	int			 joined;
 
 	if (pr->complete_display == NULL)
 		return;
@@ -402,13 +411,15 @@ prompt_draw_complete(struct prompt *pr, struct screen_write_ctx *ctx, u_int ax,
 	screen_write_cursormove(ctx, cx, py, 0);
 
 	width = 0;
+	last.size = 0;
 	ud = utf8_fromcstr(pr->complete_display);
 	for (i = 0; ud[i].size != 0; i++) {
-		if (width + ud[i].width > avail)
+		cw = utf8_add_to_cell(&last, &ud[i], &joined);
+		if (width + cw > avail)
 			break;
 		utf8_copy(&gc.data, &ud[i]);
 		screen_write_cell(ctx, &gc);
-		width += ud[i].width;
+		width += cw;
 	}
 	free(ud);
 }
@@ -642,7 +653,9 @@ prompt_draw(struct prompt *pr, struct prompt_draw_data *pd)
 	struct grid_cell	 gc;
 	struct prompt_layout	 pl;
 	struct style		 sy;
-	u_int			 i, width, pcursor;
+	struct utf8_data	 last;
+	u_int			 i, width, pcursor, cw;
+	int			 joined, skipped;
 	char			*expanded;
 
 	prompt_set_cursor(pr, ctx->s);
@@ -670,17 +683,21 @@ prompt_draw(struct prompt *pr, struct prompt_draw_data *pd)
 
 		screen_write_cursormove(ctx, pl.input_x, py, 0);
 		width = 0;
+		skipped = 0;
+		last.size = 0;
 		for (i = 0; pr->buffer[i].size != 0; i++) {
 			if (!prompt_redraw_quote(pr, pcursor, pl.input_x,
 			    ctx, pl.input_offset, pl.input_width, &width,
-			    &gc))
+			    &gc, &skipped))
 				break;
+			cw = utf8_add_to_cell(&last, &pr->buffer[i], &joined);
 			if (!prompt_redraw_character(ctx, pl.input_offset,
-			    pl.input_width, &width, &gc, &pr->buffer[i]))
+			    pl.input_width, &width, &gc, &pr->buffer[i], cw,
+			    joined, &skipped))
 				break;
 		}
 		prompt_redraw_quote(pr, pcursor, pl.input_x, ctx,
-		    pl.input_offset, pl.input_width, &width, &gc);
+		    pl.input_offset, pl.input_width, &width, &gc, &skipped);
 
 		prompt_draw_complete(pr, ctx, pl.content_x, pl.content_width,
 		    pl.cursor_x, py, &gc);
@@ -692,13 +709,14 @@ prompt_draw(struct prompt *pr, struct prompt_draw_data *pd)
 enum prompt_key_result
 prompt_mouse(struct prompt *pr, u_int x, u_int ax, u_int aw, int *redraw)
 {
-	struct utf8_data	*ud;
 	enum prompt_key_result	 result;
 	struct prompt_layout	 pl;
 	struct style		 sy;
 	char			*expanded;
-	u_int			 pwidth, width, target;
+	struct utf8_data	 last;
+	u_int			 pwidth, width, target, cw;
 	size_t			 idx;
+	int			 joined;
 
 	if (x < ax || x >= ax + aw)
 		return (PROMPT_KEY_NOT_HANDLED);
@@ -725,12 +743,14 @@ prompt_mouse(struct prompt *pr, u_int x, u_int ax, u_int aw, int *redraw)
 	if (target > pwidth)
 		target = pwidth;
 
+	/* Stop at the start of a cell, not inside a cluster. */
 	width = 0;
+	last.size = 0;
 	for (idx = 0; pr->buffer[idx].size != 0; idx++) {
-		ud = &pr->buffer[idx];
-		if (width >= target)
+		cw = utf8_add_to_cell(&last, &pr->buffer[idx], &joined);
+		if (width >= target && !joined)
 			break;
-		width += ud->width;
+		width += cw;
 	}
 	if (pr->flags & PROMPT_COMMANDMODE &&
 	    idx != 0 &&

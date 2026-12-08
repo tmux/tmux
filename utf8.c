@@ -934,15 +934,47 @@ utf8_strlen(const struct utf8_data *s)
 u_int
 utf8_strwidth(const struct utf8_data *s, ssize_t n)
 {
-	ssize_t	i;
-	u_int	width = 0;
+	struct utf8_data	last;
+	ssize_t			i;
+	u_int			width = 0;
+	int			joined;
 
+	last.size = 0;
 	for (i = 0; s[i].size != 0; i++) {
 		if (n != -1 && n == i)
 			break;
-		width += s[i].width;
+		width += utf8_add_to_cell(&last, &s[i], &joined);
 	}
 	return (width);
+}
+
+/*
+ * Add a character to the last cell of a string, joining clusters into one cell
+ * in the same way as utf8_join_cluster. Return the width the character adds
+ * and set joined if it went into the last cell. The cell starts empty.
+ */
+u_int
+utf8_add_to_cell(struct utf8_data *last, const struct utf8_data *ud,
+    int *joined)
+{
+	u_int	width = last->width, added;
+
+	if (last->size != 0 &&
+	    last->size + ud->size <= sizeof last->data &&
+	    utf8_starts_cluster(last) &&
+	    (utf8_join(last, ud, &width) ||
+	    (ud->width == 0 && !utf8_is_vs(ud)))) {
+		memcpy(last->data + last->size, ud->data, ud->size);
+		last->size += ud->size;
+		last->have = last->size;
+		added = width - last->width;
+		last->width = width;
+		*joined = 1;
+		return (added);
+	}
+	memcpy(last, ud, sizeof *last);
+	*joined = 0;
+	return (ud->width);
 }
 
 /*
@@ -1006,6 +1038,7 @@ utf8_cstrwidth(const char *s)
 			while (*++s != '\0' && more == UTF8_MORE)
 				more = utf8_append(&tmp, *s);
 			if (more == UTF8_DONE) {
+				s = utf8_join_cluster(&tmp, s);
 				width += tmp.width;
 				continue;
 			}

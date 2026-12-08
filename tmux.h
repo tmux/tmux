@@ -143,6 +143,11 @@ struct winlink;
 #define VISUAL_ON 1
 #define VISUAL_BOTH 2
 
+/* Unicode cluster option values. */
+#define UNICODE_CLUSTER_OFF 0
+#define UNICODE_CLUSTER_ON 1
+#define UNICODE_CLUSTER_SEPARATE 2
+
 /* Key modifier bits. */
 #define KEYC_META            0x00100000000000ULL
 #define KEYC_CTRL            0x00200000000000ULL
@@ -4345,6 +4350,14 @@ int		 utf8_has_zwj(const struct utf8_data *);
 int		 utf8_is_zwj(const struct utf8_data *);
 int		 utf8_is_vs(const struct utf8_data *);
 int		 utf8_is_hangul_filler(const struct utf8_data *);
+void		 utf8_update_cluster_mode(void);
+int		 utf8_cluster_mode(void);
+int		 utf8_starts_cluster(const struct utf8_data *);
+int		 utf8_join(const struct utf8_data *,
+		    const struct utf8_data *, u_int *);
+const char	*utf8_join_cluster(struct utf8_data *, const char *);
+u_int		 utf8_add_to_cell(struct utf8_data *,
+		    const struct utf8_data *, int *);
 int		 utf8_should_combine(const struct utf8_data *,
 		    const struct utf8_data *);
 enum hanguljamo_state hanguljamo_check_state(const struct utf8_data *,

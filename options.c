@@ -1525,6 +1525,8 @@ options_push_changes(struct options *oo, const char *name)
 	}
 	if (strcmp(name, "codepoint-widths") == 0)
 		utf8_update_width_cache();
+	if (strcmp(name, "unicode-cluster-wide") == 0)
+		utf8_update_cluster_mode();
 	if (strcmp(name, "input-buffer-size") == 0)
 		input_set_buffer_size(options_get_number(global_options, name));
 	if (strcmp(name, "history-limit") == 0) {

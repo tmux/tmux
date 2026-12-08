@@ -600,8 +600,10 @@ screen_write_strlen(const char *fmt, ...)
 				ptr++;
 			ptr++;
 
-			if (more == UTF8_DONE)
+			if (more == UTF8_DONE) {
+				ptr = (u_char *)utf8_join_cluster(&ud, ptr);
 				size += ud.width;
+			}
 		} else {
 			if (*ptr == '\t' || (*ptr > 0x1f && *ptr < 0x7f))
 				size++;
@@ -755,6 +757,7 @@ screen_write_vnputs(struct screen_write_ctx *ctx, ssize_t maxlen,
 
 			if (more != UTF8_DONE)
 				continue;
+			ptr = (u_char *)utf8_join_cluster(ud, ptr);
 			if (maxlen > 0 && size + ud->width > (size_t)maxlen) {
 				while (size < (size_t)maxlen) {
 					screen_write_putc(ctx, &gc, ' ');
@@ -3300,7 +3303,7 @@ screen_write_combine(struct screen_write_ctx *ctx, const struct grid_cell *gc)
 	struct grid		*gd = s->grid;
 	const struct utf8_data	*ud = &gc->data;
 	struct options		*oo = global_options;
-	u_int			 i, n, cx = s->cx, cy = s->cy, vis;
+	u_int			 i, n, cx = s->cx, cy = s->cy, vis, width;
 	u_int			 sx = screen_size_x(s);
 	struct grid_cell	 last, tmp_gc;
 	struct tty_ctx		 ttyctx;
@@ -3343,11 +3346,15 @@ screen_write_combine(struct screen_write_ctx *ctx, const struct grid_cell *gc)
 		return (zero_width);
 
 	/*
-	 * Check if we need to combine characters. This could be a Korean
-	 * Hangul Jamo character, zero width (set above), a modifier character
-	 * (with an existing Unicode character) or a previous ZWJ.
+	 * Check if we need to combine characters. This could be an Indic
+	 * conjunct or spacing mark, a Korean Hangul Jamo character, zero width
+	 * (set above), a modifier character (with an existing Unicode
+	 * character) or a previous ZWJ.
 	 */
-	if (!zero_width) {
+	if (utf8_join(&last.data, ud, &width)) {
+		if (width > last.data.width)
+			force_wide = 1;
+	} else if (!zero_width) {
 		switch (hanguljamo_check_state(&last.data, ud)) {
 		case HANGULJAMO_STATE_NOT_COMPOSABLE:
 			return (1);
