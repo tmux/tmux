@@ -1303,8 +1303,8 @@ const struct options_table_entry options_table[] = {
 	{ .name = "prompt-completion-format",
 	  .type = OPTIONS_TABLE_STRING,
 	  .scope = OPTIONS_TABLE_SESSION,
-	  .default_str = "#[fg=thememagenta]#{q/e:completion_prefix}"
-			 "#[default,underscore]#{q/e:completion_suffix}",
+	  .default_str = "#[dim]#{q/e:completion_prefix}"
+			 "#[default,bold,underscore]#{q/e:completion_suffix}",
 	  .text = "Format of each inline command prompt completion."
 	},
 
