@@ -1,4 +1,4 @@
-/* $OpenBSD: cmd.c,v 1.191 2026/12/04 10:38:54 nicm Exp $ */
+/* $OpenBSD: cmd.c,v 1.192 2026/12/08 15:32:02 nicm Exp $ */
 
 /*
  * Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -221,7 +221,7 @@ const struct cmd_entry *cmd_table[] = {
 struct cmd {
 	const struct cmd_entry	 *entry;
 	struct args		 *args;
-	u_int			  group;
+	int			  flags;
 
 	char			 *file;
 	u_int			  line;
@@ -230,9 +230,6 @@ struct cmd {
 	TAILQ_ENTRY(cmd)	  qentry;
 };
 TAILQ_HEAD(cmds, cmd);
-
-/* Next group number for new command list. */
-static u_int cmd_list_next_group = 1;
 
 /* Log an argument vector. */
 void printflike(3, 4)
@@ -403,11 +400,11 @@ cmd_get_args(struct cmd *cmd)
 	return (cmd->args);
 }
 
-/* Get group for command. */
-u_int
-cmd_get_group(struct cmd *cmd)
+/* Get flags for command. */
+int
+cmd_get_flags(struct cmd *cmd)
 {
-	return (cmd->group);
+	return (cmd->flags);
 }
 
 /* Get file and line for command. */
@@ -568,6 +565,7 @@ cmd_copy(struct cmd *cmd, int argc, char **argv)
 	new_cmd = xcalloc(1, sizeof *new_cmd);
 	new_cmd->entry = cmd->entry;
 	new_cmd->args = args_copy(cmd->args, argc, argv);
+	new_cmd->flags = cmd->flags;
 
 	if (cmd->file != NULL)
 		new_cmd->file = xstrdup(cmd->file);
@@ -600,7 +598,6 @@ cmd_list_new(void)
 
 	cmdlist = xcalloc(1, sizeof *cmdlist);
 	cmdlist->references = 1;
-	cmdlist->group = cmd_list_next_group++;
 	cmdlist->list = xcalloc(1, sizeof *cmdlist->list);
 	TAILQ_INIT(cmdlist->list);
 	return (cmdlist);
@@ -610,7 +607,6 @@ cmd_list_new(void)
 void
 cmd_list_append(struct cmd_list *cmdlist, struct cmd *cmd)
 {
-	cmd->group = cmdlist->group;
 	TAILQ_INSERT_TAIL(cmdlist->list, cmd, qentry);
 }
 
@@ -621,7 +617,7 @@ cmd_list_append_all(struct cmd_list *cmdlist, struct cmd_list *from)
 	struct cmd	*cmd;
 
 	TAILQ_FOREACH(cmd, from->list, qentry)
-		cmd->group = cmdlist->group;
+		cmd->flags &= ~CMD_STARTSEQUENCE;
 	TAILQ_CONCAT(cmdlist->list, from->list, qentry);
 }
 
@@ -629,8 +625,11 @@ cmd_list_append_all(struct cmd_list *cmdlist, struct cmd_list *from)
 void
 cmd_list_move(struct cmd_list *cmdlist, struct cmd_list *from)
 {
+	struct cmd	*first = TAILQ_FIRST(from->list);
+
+	if (first != NULL)
+		first->flags |= CMD_STARTSEQUENCE;
 	TAILQ_CONCAT(cmdlist->list, from->list, qentry);
-	cmdlist->group = cmd_list_next_group++;
 }
 
 /* Free a command list. */
@@ -657,7 +656,6 @@ cmd_list_copy(const struct cmd_list *cmdlist, int argc, char **argv)
 	struct cmd	*cmd;
 	struct cmd_list	*new_cmdlist;
 	struct cmd	*new_cmd;
-	u_int		 group = cmdlist->group;
 	char		*s;
 
 	s = cmd_list_print(cmdlist, 0);
@@ -666,10 +664,6 @@ cmd_list_copy(const struct cmd_list *cmdlist, int argc, char **argv)
 
 	new_cmdlist = cmd_list_new();
 	TAILQ_FOREACH(cmd, cmdlist->list, qentry) {
-		if (cmd->group != group) {
-			new_cmdlist->group = cmd_list_next_group++;
-			group = cmd->group;
-		}
 		new_cmd = cmd_copy(cmd, argc, argv);
 		cmd_list_append(new_cmdlist, new_cmd);
 	}
@@ -690,7 +684,7 @@ cmd_list_print(const struct cmd_list *cmdlist, int flags)
 	size_t		 len;
 	const char	*separator;
 	int		 escaped = flags & CMD_LIST_PRINT_ESCAPED;
-	int		 no_groups = flags & CMD_LIST_PRINT_NO_GROUPS;
+	int		 single = flags & CMD_LIST_PRINT_ONESEQUENCE;
 	const char	*single_separator = escaped ? " \\; " : " ; ";
 	const char	*double_separator = escaped ? " \\;\\; " : " ;; ";
 
@@ -707,7 +701,7 @@ cmd_list_print(const struct cmd_list *cmdlist, int flags)
 
 		next = TAILQ_NEXT(cmd, qentry);
 		if (next != NULL) {
-			if (!no_groups && cmd->group != next->group)
+			if (!single && (next->flags & CMD_STARTSEQUENCE))
 				separator = double_separator;
 			else
 				separator = single_separator;

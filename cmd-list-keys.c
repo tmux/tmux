@@ -1,4 +1,4 @@
-/* $OpenBSD: cmd-list-keys.c,v 1.81 2026/11/21 12:52:38 nicm Exp $ */
+/* $OpenBSD: cmd-list-keys.c,v 1.82 2026/12/08 15:32:02 nicm Exp $ */
 
 /*
  * Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -160,7 +160,7 @@ cmd_list_keys_format_add_key_binding(struct format_tree *ft,
 	format_add(ft, "key_string", "%s", key_string_lookup_key(bd->key, 0));
 
 	s = cmd_list_print(bd->cmdlist, CMD_LIST_PRINT_ESCAPED|
-	    CMD_LIST_PRINT_NO_GROUPS);
+	    CMD_LIST_PRINT_ONESEQUENCE);
 	format_add(ft, "key_command", "%s", s);
 	free(s);
 }

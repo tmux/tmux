@@ -1,4 +1,4 @@
-/* $OpenBSD: cmd-queue.c,v 1.128 2026/11/27 07:30:08 nicm Exp $ */
+/* $OpenBSD: cmd-queue.c,v 1.129 2026/12/08 15:32:02 nicm Exp $ */
 
 /*
  * Copyright (c) 2013 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -41,6 +41,11 @@ enum cmdq_guard_state {
 	CMDQ_GUARD_OPEN,
 };
 
+/* One execution of a command sequence. */
+struct cmdq_seq {
+	u_int			 references;
+};
+
 /* Command queue item. */
 struct cmdq_item {
 	char			*name;
@@ -51,7 +56,7 @@ struct cmdq_item {
 	struct client		*target_client;
 
 	enum cmdq_type		 type;
-	u_int			 group;
+	struct cmdq_seq		*seq;
 
 	u_int			 number;
 	time_t			 time;
@@ -494,6 +499,10 @@ cmdq_offer_key(struct cmdq_item *item)
 static void
 cmdq_remove(struct cmdq_item *item)
 {
+	struct cmdq_seq	*seq = item->seq;
+
+	if (seq != NULL && --seq->references == 0)
+		free(seq);
 	if (item->client != NULL)
 		server_client_unref(item->client);
 	if (item->cmdlist != NULL)
@@ -506,18 +515,16 @@ cmdq_remove(struct cmdq_item *item)
 	free(item);
 }
 
-/* Remove all subsequent items that match this item's group. */
+/* Remove the remaining commands in a failed sequence. */
 static void
-cmdq_remove_group(struct cmdq_item *item)
+cmdq_remove_sequence(struct cmdq_item *item)
 {
 	struct cmdq_item	*this, *next;
 
-	if (item->group == 0)
-		return;
 	this = TAILQ_NEXT(item, entry);
 	while (this != NULL) {
 		next = TAILQ_NEXT(this, entry);
-		if (this->group == item->group)
+		if (this->seq == item->seq)
 			cmdq_remove(this);
 		this = next;
 	}
@@ -535,6 +542,7 @@ struct cmdq_item *
 cmdq_get_command(struct cmd_list *cmdlist, struct cmdq_state *state)
 {
 	struct cmdq_item	*item, *first = NULL, *last = NULL;
+	struct cmdq_seq		*seq = NULL;
 	struct cmd		*cmd;
 	const struct cmd_entry	*entry;
 	int			 created = 0;
@@ -554,14 +562,18 @@ cmdq_get_command(struct cmd_list *cmdlist, struct cmdq_state *state)
 		xasprintf(&item->name, "[%s/%p]", entry->name, item);
 		item->type = CMDQ_COMMAND;
 
-		item->group = cmd_get_group(cmd);
+		if (seq == NULL || (cmd_get_flags(cmd) & CMD_STARTSEQUENCE))
+			seq = xcalloc(1, sizeof *seq);
+		seq->references++;
+
+		item->seq = seq;
 		item->state = cmdq_link_state(state);
 
 		item->cmdlist = cmdlist;
 		item->cmd = cmd;
 
 		cmdlist->references++;
-		log_debug("%s: %s group %u", __func__, item->name, item->group);
+		log_debug("%s: %s sequence %p", __func__, item->name, seq);
 
 		if (first == NULL)
 			first = item;
@@ -655,7 +667,7 @@ cmdq_fire_command(struct cmdq_item *item)
 		cmdq_add_message(item);
 	if (log_get_level() > 1) {
 		tmp = cmd_print(cmd);
-		log_debug("%s %s: (%u) %s", __func__, name, item->group, tmp);
+		log_debug("%s %s: (%p) %s", __func__, name, item->seq, tmp);
 		free(tmp);
 	}
 
@@ -756,7 +768,6 @@ cmdq_get_callback1(const char *name, cmdq_cb cb, void *data)
 	xasprintf(&item->name, "[%s/%p]", name, item);
 	item->type = CMDQ_CALLBACK;
 
-	item->group = 0;
 	item->state = cmdq_new_state(NULL, NULL, 0);
 
 	item->cb = cb;
@@ -839,12 +850,8 @@ cmdq_next(struct client *c)
 			case CMDQ_COMMAND:
 				retval = cmdq_fire_command(item);
 
-				/*
-				 * If a command returns an error, remove any
-				 * subsequent commands in the same group.
-				 */
 				if (retval == CMD_RETURN_ERROR)
-					cmdq_remove_group(item);
+					cmdq_remove_sequence(item);
 				break;
 			case CMDQ_CALLBACK:
 				retval = cmdq_fire_callback(item);

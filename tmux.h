@@ -1,4 +1,4 @@
-/* $OpenBSD: tmux.h,v 1.1517 2026/12/08 12:46:09 nicm Exp $ */
+/* $OpenBSD: tmux.h,v 1.1518 2026/12/08 15:32:02 nicm Exp $ */
 
 /*
  * Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -2128,7 +2128,6 @@ struct cmd_find_state {
 /* List of commands. */
 struct cmd_list {
 	int		 references;
-	u_int		 group;
 	struct cmds	*list;
 };
 
@@ -2156,7 +2155,7 @@ struct cmd_parse_input {
 #define CMD_PARSE_PARSEONLY 0x2
 #define CMD_PARSE_NOALIAS 0x4
 #define CMD_PARSE_VERBOSE 0x8
-#define CMD_PARSE_ONEGROUP 0x10
+#define CMD_PARSE_ONESEQUENCE 0x10
 
 	const char		*file;
 	u_int			 line;
@@ -3286,7 +3285,8 @@ char		*cmd_stringify_argv(int, char **);
 char		*cmd_get_alias(const char *);
 const struct cmd_entry *cmd_get_entry(struct cmd *);
 struct args	*cmd_get_args(struct cmd *);
-u_int		 cmd_get_group(struct cmd *);
+#define CMD_STARTSEQUENCE 0x1
+int		 cmd_get_flags(struct cmd *);
 void		 cmd_get_source(struct cmd *, const char **, u_int *);
 int		 cmd_get_parse_flags(struct cmd *);
 struct cmd	*cmd_parse(struct args_value *, u_int, const char *, u_int, int,
@@ -3301,7 +3301,7 @@ void		 cmd_list_append_all(struct cmd_list *, struct cmd_list *);
 void		 cmd_list_move(struct cmd_list *, struct cmd_list *);
 void		 cmd_list_free(struct cmd_list *);
 #define CMD_LIST_PRINT_ESCAPED 0x1
-#define CMD_LIST_PRINT_NO_GROUPS 0x2
+#define CMD_LIST_PRINT_ONESEQUENCE 0x2
 char		*cmd_list_print(const struct cmd_list *, int);
 struct cmd	*cmd_list_first(struct cmd_list *);
 struct cmd	*cmd_list_next(struct cmd *);
