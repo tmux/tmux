@@ -64,6 +64,10 @@
 #undef __dead
 #endif
 
+#ifndef PATH_IS_ABSOLUTE
+#define PATH_IS_ABSOLUTE(path) (*(path) == '/')
+#endif
+
 #ifndef __unused
 #define __unused __attribute__ ((__unused__))
 #endif
