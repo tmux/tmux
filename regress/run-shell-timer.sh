@@ -42,19 +42,21 @@ wait_for_output fired $TMUX show-options -gqv @out ||
 	fail "basic timer did not fire"
 
 # Scheduling another timer with the same name replaces the first globally.
+# Queue each timer and its replacement or cancellation together so client
+# startup time cannot let the first timer fire in between.
 $TMUX set-option -g @out '' || fail "reset @out failed"
 $TMUX run-shell -b -C -t "$p0" -d 0.2 -n debounce \
-	'set-option -gF @out "#{@out}old"' || fail "schedule old failed"
-$TMUX run-shell -b -C -t "$p1" -d 0.3 -n debounce \
-	'set-option -gF @out "#{@out}new"' || fail "schedule new failed"
+	'set-option -ga @out old' \; \
+	run-shell -b -C -t "$p1" -d 0.3 -n debounce \
+	'set-option -ga @out new' || fail "replace debounce timer failed"
 wait_for_output new $TMUX show-options -gqv @out ||
 	fail "replacement timer did not fire"
 
 # Omitting -d and command cancels a timer; a missing name is a no-op.
 $TMUX set-option -g @cancelled '' || fail "reset @cancelled failed"
 $TMUX run-shell -b -C -t "$p0" -d 0.2 -n cancelme \
-	'set-option -g @cancelled bad' || fail "schedule cancelme failed"
-$TMUX run-shell -n cancelme || fail "cancel cancelme failed"
+	'set-option -g @cancelled bad' \; \
+	run-shell -n cancelme || fail "cancel cancelme failed"
 $TMUX run-shell -n nonexistent ||
 	fail "cancel nonexistent should succeed"
 
@@ -62,15 +64,15 @@ $TMUX run-shell -n nonexistent ||
 $TMUX set-option -g @p0 '' || fail "reset @p0 failed"
 $TMUX set-option -g @p1 '' || fail "reset @p1 failed"
 $TMUX run-shell -b -C -t "$p0" -d 0.2 -n 'mytimer_#{pane_id}' \
-	'set-option -g @p0 ran' || fail "schedule p0 timer failed"
-$TMUX run-shell -b -C -t "$p1" -d 0.2 -n 'mytimer_#{pane_id}' \
-	'set-option -g @p1 ran' || fail "schedule p1 timer failed"
-$TMUX run-shell -t "$p0" -n 'mytimer_#{pane_id}' ||
+	'set-option -g @p0 ran' \; \
+	run-shell -b -C -t "$p1" -d 0.3 -n 'mytimer_#{pane_id}' \
+	'set-option -g @p1 ran' \; \
+	run-shell -t "$p0" -n 'mytimer_#{pane_id}' ||
 	fail "cancel p0 timer failed"
 wait_for_output ran $TMUX show-options -gqv @p1 ||
 	fail "p1 timer did not fire after cancelling p0"
 
-# The surviving timer was scheduled after both cancelled timers.
+# The surviving timer's deadline is later than both cancelled timers'.
 val=$($TMUX show-options -gqv @cancelled)
 [ -z "$val" ] || fail "cancelled timer fired: '$val'"
 val=$($TMUX show-options -gqv @p0)
@@ -82,10 +84,10 @@ $TMUX new-session -d -s other 'exec sleep 100' ||
 $TMUX set-option -g @s0 '' || fail "reset @s0 failed"
 $TMUX set-option -g @s1 '' || fail "reset @s1 failed"
 $TMUX run-shell -b -C -t main -d 0.2 -n 'mytimer_#{session_id}' \
-	'set-option -g @s0 ran' || fail "schedule main session timer failed"
-$TMUX run-shell -b -C -t other -d 0.2 -n 'mytimer_#{session_id}' \
-	'set-option -g @s1 ran' || fail "schedule other session timer failed"
-$TMUX run-shell -t main -n 'mytimer_#{session_id}' ||
+	'set-option -g @s0 ran' \; \
+	run-shell -b -C -t other -d 0.3 -n 'mytimer_#{session_id}' \
+	'set-option -g @s1 ran' \; \
+	run-shell -t main -n 'mytimer_#{session_id}' ||
 	fail "cancel main session timer failed"
 wait_for_output ran $TMUX show-options -gqv @s1 ||
 	fail "other session timer did not fire after cancelling main"
