@@ -1369,8 +1369,9 @@ tty_clear_line(struct tty *tty, const struct grid_cell *defaults, u_int py,
 	if (nx == 0)
 		return;
 
-	/* If genuine BCE is available, can try escape sequences. */
-	if (!wrapped && nx >= 10 && !tty_fake_bce(tty, defaults, bg)) {
+	/* Erase sequences preserve the background but discard other styles. */
+	if (!wrapped && nx >= 10 && tty->cell.attr == 0 &&
+	    tty->cell.link == 0 && !tty_fake_bce(tty, defaults, bg)) {
 		/* Off the end of the line, use EL if available. */
 		if (px + nx >= tty->sx && tty_term_has(tty->term, TTYC_EL)) {
 			tty_cursor(tty, px, py);

@@ -110,6 +110,20 @@ sleep 1
 CLIENT=$($TMUX2 list-clients -F '#{client_name}' | head -1)
 [ -n "$CLIENT" ] || fail "no inner client"
 
+# Clip a rocket at each edge of a floating pane. The result should look
+# like the second row, which has two styled spaces in place of each rocket.
+WINDOW=$($TMUX2 neww -PF '#{window_id}' \
+    "printf '\033[44mL     \033[46m%s\033[0m.....\033[4;31;44;7m%s\033[0mR\n' 🚀 🚀 '  ' '  '; exec sleep 100") || exit 1
+$TMUX2 new-pane -d -B none -X7 -Y0 -x7 -y2 \
+    "printf 'F\nF'; exec sleep 100" || exit 1
+sleep 1
+capture
+check_grep '^L  *F  *R$'
+want=$($TMUX capturep -peS1 -E1) || exit 1
+got=$($TMUX capturep -peS0 -E0) || exit 1
+[ "$got" = "$want" ] || fail "clipped wide characters changed cell styles"
+$TMUX2 killw -t "$WINDOW" || exit 1
+
 # A variation selector which widens the previous character must use window
 # coordinates when checking visibility in a pane with a nonzero x offset.
 $TMUX2 set -s variation-selector-always-wide on || exit 1
@@ -204,6 +218,19 @@ sleep 1
 capturen
 check_line 1 "cdef"
 $TMUX2 refresh -t"$CLIENT" -L 8 || exit 1
+
+# Show the first and last 10 cells of a 16-cell underlined tab. At this
+# width the renderer can use an erase sequence, which drops the underline.
+$TMUX resizew -x10 -y6 || exit 1
+$TMUX2 respawnp -k \
+    "printf '\033[4m%16s\033[0m\r\033[3g\033[17G\033H\r\t\r'; exec sleep 100" || exit 1
+for move in -c '-R 6'; do
+	$TMUX2 refresh -t"$CLIENT" $move || exit 1
+	sleep 1
+	captureen
+	check_line 1 "$(printf '\033[4m%10s' '')"
+done
+$TMUX2 capturep -pNS0 -E0 | grep -q "$(printf '\t')" || fail "expected a tab in the pane"
 
 # Horizontal clipping that starts in or near a wide character should not draw
 # partial padding or stale cells.
