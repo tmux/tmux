@@ -1749,8 +1749,6 @@ tty_keys_extended_device_attributes(struct tty *tty, const char *buf,
 	char		 tmp[128];
 
 	*size = 0;
-	if (tty->flags & TTY_HAVEXDA)
-		return (-1);
 
 	/* First four bytes are always \033P>|. */
 	if (buf[0] != '\033')
@@ -1782,6 +1780,12 @@ tty_keys_extended_device_attributes(struct tty *tty, const char *buf,
 		return (-1);
 	*size = 5 + i;
 	if (i == 0 || !apply)
+		return (0);
+	/*
+	 * A reply that is no longer waited for is still a reply and not
+	 * something typed: some terminals answer after the primary DA reply.
+	 */
+	if (tty->flags & TTY_HAVEXDA)
 		return (0);
 	tmp[i - 1] = '\0';
 
