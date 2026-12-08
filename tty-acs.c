@@ -208,6 +208,14 @@ tty_acs_needed(struct tty *tty)
 		return (0);
 
 	/*
+	 * If ambiguous width characters are two columns wide, the UTF-8 line
+	 * drawing and special characters would be too (and break borders), so
+	 * use ACS, which falls back to ASCII if the terminal has none.
+	 */
+	if (utf8_ambiguous_is_wide())
+		return (1);
+
+	/*
 	 * If the U8 flag is present, it marks whether a terminal supports
 	 * UTF-8 and ACS together.
 	 *

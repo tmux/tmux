@@ -99,6 +99,16 @@ window_get_border_cell(struct window_pane *wp, enum pane_lines pane_lines,
 {
 	u_int	idx;
 
+	/*
+	 * If ambiguous width characters are two columns wide, the Unicode
+	 * borders would be too, so use the default borders (which use ACS).
+	 */
+	if (utf8_ambiguous_is_wide() &&
+	    (pane_lines == PANE_LINES_DOUBLE ||
+	    pane_lines == PANE_LINES_HEAVY ||
+	    pane_lines == PANE_LINES_ROUNDED))
+		pane_lines = PANE_LINES_SINGLE;
+
 	switch (pane_lines) {
 	case PANE_LINES_NUMBER:
 		if (cell_type == CELL_NONE) {

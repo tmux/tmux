@@ -883,6 +883,16 @@ static void
 screen_write_box_border_set(enum box_lines lines, int cell_type,
     struct grid_cell *gc)
 {
+	/*
+	 * If ambiguous width characters are two columns wide, the Unicode
+	 * borders would be too, so use the default borders (which use ACS).
+	 */
+	if (utf8_ambiguous_is_wide() &&
+	    (lines == BOX_LINES_DOUBLE ||
+	    lines == BOX_LINES_HEAVY ||
+	    lines == BOX_LINES_ROUNDED))
+		lines = BOX_LINES_DEFAULT;
+
 	switch (lines) {
 	case BOX_LINES_NONE:
 		break;
