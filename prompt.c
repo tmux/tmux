@@ -1657,7 +1657,7 @@ prompt_complete_commands(u_int *size, const char *s, int at_start)
 
 /* Find longest prefix. */
 static char *
-prompt_complete_prefix(char **list, u_int size)
+prompt_complete_prefix(char **list, u_int size, size_t len)
 {
 	char	 *out;
 	u_int	  i;
@@ -1667,10 +1667,14 @@ prompt_complete_prefix(char **list, u_int size)
 		return (NULL);
 	out = xstrdup(list[0]);
 	for (i = 1; i < size; i++) {
-		for (j = 0; out[j] != '\0' && list[i][j] != '\0'; j++) {
+		for (j = len; out[j] != '\0' && list[i][j] != '\0'; j++) {
 			if (out[j] != list[i][j])
 				break;
 		}
+
+		/* Back up if the matches differ within a UTF-8 character. */
+		while (j > len && (list[0][j] & 0xc0) == 0x80)
+			j--;
 		out[j] = '\0';
 	}
 	return (out);
@@ -1750,7 +1754,7 @@ prompt_complete(struct prompt *pr, const char *word, u_int offset)
 	if (size == 1)
 		xasprintf(&out, "%s ", list[0]);
 	else
-		out = prompt_complete_prefix(list, size);
+		out = prompt_complete_prefix(list, size, strlen(word));
 	if (out != NULL && strcmp(word, out) == 0) {
 		free(out);
 		out = NULL;
