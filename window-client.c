@@ -1,4 +1,4 @@
-/* $OpenBSD: window-client.c,v 1.56 2026/11/28 09:21:28 nicm Exp $ */
+/* $OpenBSD: window-client.c,v 1.57 2026/12/08 12:46:09 nicm Exp $ */
 
 /*
  * Copyright (c) 2017 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -544,6 +544,7 @@ window_client_key(struct window_mode_entry *wme, struct client *c,
 	struct mode_tree_data		*mtd = data->data;
 	struct window_client_itemdata	*item;
 	int				 finished;
+	const char			*command = data->command;
 
 	finished = mode_tree_key(mtd, c, &key, m, NULL, NULL);
 	switch (key) {
@@ -570,7 +571,7 @@ window_client_key(struct window_mode_entry *wme, struct client *c,
 		break;
 	case '\r':
 		item = mode_tree_get_current(mtd);
-		mode_tree_run_command(c, NULL, data->command, item->ttyname);
+		mode_tree_run_command(c, NULL, command, item->ttyname, NULL);
 		finished = 1;
 		break;
 	}

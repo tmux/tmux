@@ -1,4 +1,4 @@
-/* $OpenBSD: window-tree.c,v 1.103 2026/12/02 15:08:43 nicm Exp $ */
+/* $OpenBSD: window-tree.c,v 1.104 2026/12/08 12:46:09 nicm Exp $ */
 
 /*
  * Copyright (c) 2017 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -124,6 +124,7 @@ struct window_tree_modedata {
 	u_int				  item_size;
 
 	const char			 *entered;
+	struct cmdq_item		 *after;
 
 	struct cmd_find_state		  fs;
 	enum window_tree_type		  type;
@@ -1285,12 +1286,15 @@ window_tree_command_each(void *modedata, void *itemdata, struct client *c,
 	struct window_tree_modedata	*data = modedata;
 	struct window_tree_itemdata	*item = itemdata;
 	char				*name;
+	const char			*entered = data->entered;
 	struct cmd_find_state		 fs;
+	struct cmdq_item		*new_item;
 
 	name = window_tree_get_target(item, &fs);
-	if (name != NULL)
-		mode_tree_run_command(c, &fs, data->entered, name);
+	new_item = mode_tree_run_command(c, &fs, entered, name, data->after);
 	free(name);
+	if (new_item != NULL)
+		data->after = new_item;
 }
 
 static enum cmd_retval
@@ -1312,6 +1316,7 @@ window_tree_command_callback(struct client *c, void *modedata, const char *s,
     __unused enum prompt_key_result key)
 {
 	struct window_tree_modedata	*data = modedata;
+	struct cmdq_item		*done;
 
 	if (s == NULL || *s == '\0' || data->dead)
 		return (PROMPT_CLOSE);
@@ -1322,7 +1327,12 @@ window_tree_command_callback(struct client *c, void *modedata, const char *s,
 	data->entered = NULL;
 
 	data->references++;
-	cmdq_append(c, cmdq_get_callback(window_tree_command_done, data));
+	done = cmdq_get_callback(window_tree_command_done, data);
+	if (data->after != NULL) {
+		cmdq_insert_after(data->after, done);
+		data->after = NULL;
+	} else
+		cmdq_append(c, done);
 
 	return (PROMPT_CLOSE);
 }
@@ -1352,7 +1362,7 @@ window_tree_rename_callback(struct client *c, void *arg, const char *s,
 	struct window_tree_rename	*rename = arg;
 	struct window_tree_modedata	*data = rename->data;
 	char				*name, *command, *error;
-	enum cmd_parse_status		 status;
+	struct cmdq_item		*item, *new_item;
 
 	if (s == NULL ||
 	    data->dead ||
@@ -1363,15 +1373,17 @@ window_tree_rename_callback(struct client *c, void *arg, const char *s,
 	name = args_escape(s);
 	xasprintf(&command, "%s %s", rename->command, name);
 	free(name);
-	status = cmd_parse_and_append(command, NULL, c, NULL, &error);
+	item = cmd_parse_and_append(command, NULL, c, NULL, &error);
 	free(command);
-	if (status == CMD_PARSE_ERROR) {
-		cmdq_append(c, cmdq_get_error(error));
+	if (item == NULL) {
+		item = cmdq_append(c, cmdq_get_error(error));
 		free(error);
 	}
 
 	data->references++;
-	cmdq_append(c, cmdq_get_callback(window_tree_command_done, data));
+	new_item = cmdq_get_callback(window_tree_command_done, data);
+	cmdq_insert_after(item, new_item);
+
 	return (PROMPT_CLOSE);
 }
 
@@ -1671,8 +1683,7 @@ again:
 		break;
 	case '\r':
 		name = window_tree_get_target(item, &fs);
-		if (name != NULL)
-			mode_tree_run_command(c, NULL, data->command, name);
+		mode_tree_run_command(c, NULL, data->command, name, NULL);
 		finished = 1;
 		free(name);
 		break;
