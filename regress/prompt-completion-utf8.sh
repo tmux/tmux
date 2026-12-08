@@ -28,7 +28,9 @@ open_prompt()
 $TMUX set -s 'command-alias[100]' 'audit-é=list-keys' || exit 1
 $TMUX set -s 'command-alias[101]' 'audit-ê=list-keys' || exit 1
 open_prompt audit- || exit 1
-$TMUX2 send-keys Tab Enter || exit 1
+$TMUX2 send-keys Tab || exit 1
+wait_for_text 'cmd audit-' $TMUX2 capture-pane -p || exit 1
+$TMUX2 send-keys Enter || exit 1
 wait_for_output 'audit-' $TMUX show -gv @result || exit 1
 
 # Backspace removes the trailing space and then the whole completed character.
