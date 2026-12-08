@@ -164,7 +164,7 @@ parse_window_name(const char *in)
 			*ptr-- = '\0';
 	}
 
-	if (*name == '/')
+	if (PATH_IS_ABSOLUTE(name))
 		name = basename(name);
 	name = clean_name(name, 0);
 	free(copy);

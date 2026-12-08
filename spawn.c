@@ -293,7 +293,7 @@ spawn_pane(struct spawn_context *sc, char **cause)
 			cwd = format_single(item, sc->cwd, c, ts, NULL, NULL);
 		else
 			cwd = xstrdup(sc->cwd);
-		if (*cwd != '/') {
+		if (!PATH_IS_ABSOLUTE(cwd)) {
 			xasprintf(&new_cwd, "%s%s%s",
 			    server_client_get_cwd(c, ts),
 			    *cwd != '\0' ? "/" : "", cwd);
