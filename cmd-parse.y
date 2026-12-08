@@ -1,4 +1,4 @@
-/* $OpenBSD: cmd-parse.y,v 1.65 2026/12/08 12:46:09 nicm Exp $ */
+/* $OpenBSD: cmd-parse.y,v 1.66 2026/12/08 15:32:02 nicm Exp $ */
 
 /*
  * Copyright (c) 2019 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -1023,15 +1023,10 @@ cmd_parse_build_commands(struct cmd_parse_commands *cmds,
 	}
 	cmd_parse_log_commands(cmds, __func__);
 
-	/*
-	 * Parse each command into a command list. Create a new command list
-	 * for each line (unless the flag is set) so they get a new group (so
-	 * the queue knows which ones to remove if a command fails when
-	 * executed).
-	 */
+	/* By default, an error skips only the rest of the current line. */
 	result = cmd_list_new();
 	TAILQ_FOREACH(cmd, cmds, entry) {
-		if (((~pi->flags & CMD_PARSE_ONEGROUP) && cmd->line != line)) {
+		if ((~pi->flags & CMD_PARSE_ONESEQUENCE) && cmd->line != line) {
 			if (current != NULL) {
 				cmd_parse_print_commands(pi, current);
 				cmd_list_move(result, current);
@@ -1103,11 +1098,11 @@ cmd_parse_from_string(const char *s, struct cmd_parse_input *pi)
 	}
 
 	/*
-	 * When parsing a string, put commands in one group even if there are
+	 * When parsing a string, use one sequence even if there are
 	 * multiple lines. This means { a \n b } is identical to "a ; b" when
 	 * given as an argument to another command.
 	 */
-	pi->flags |= CMD_PARSE_ONEGROUP;
+	pi->flags |= CMD_PARSE_ONESEQUENCE;
 	return (cmd_parse_from_buffer(s, strlen(s), pi));
 }
 
