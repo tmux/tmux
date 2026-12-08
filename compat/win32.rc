@@ -1,0 +1,6 @@
+/*
+ * The manifest of tmux.exe: it makes UTF-8 the code page of the process
+ * (Windows 10 version 1903 and later), so that file names, the environment
+ * and the console are UTF-8 as tmux expects.
+ */
+1 24 "win32.manifest"
