@@ -1,4 +1,4 @@
-/* $OpenBSD: tmux.h,v 1.1522 2026/12/09 15:31:13 nicm Exp $ */
+/* $OpenBSD: tmux.h,v 1.1523 2026/12/09 18:27:45 nicm Exp $ */
 
 /*
  * Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -2322,6 +2322,7 @@ typedef void (*prompt_free_cb)(void *);
 
 /* Prompt create data. */
 struct prompt_create_data {
+	struct client		*c;
 	struct cmd_find_state	*fs;
 	const char		*prompt;
 	const char		*input;

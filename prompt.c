@@ -1,4 +1,4 @@
-/* $OpenBSD: prompt.c,v 1.14 2026/12/09 16:10:26 nicm Exp $ */
+/* $OpenBSD: prompt.c,v 1.15 2026/12/09 18:27:45 nicm Exp $ */
 
 /*
  * Copyright (c) 2026 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -33,6 +33,7 @@ struct prompt_completion {
 };
 
 struct prompt {
+	struct client		 *c;
 	char			 *string;
 	struct utf8_data	 *buffer;
 	struct cmd_find_state	  state;
@@ -164,6 +165,21 @@ prompt_set_options(struct prompt_create_data *pd, struct session *s)
 	pd->word_separators = options_get_string(oo, "word-separators");
 }
 
+/* Create a format tree for the prompt's client and target. */
+static struct format_tree *
+prompt_create_format(struct prompt *pr, int flags)
+{
+	struct cmd_find_state	*fs = &pr->state;
+	struct format_tree	*ft;
+
+	ft = format_create(pr->c, NULL, FORMAT_NONE, flags);
+	if (cmd_find_valid_state(fs))
+		format_defaults(ft, pr->c, fs->s, fs->wl, fs->wp);
+	else
+		format_defaults(ft, pr->c, NULL, NULL, NULL);
+	return (ft);
+}
+
 /* Create prompt. */
 struct prompt *
 prompt_create(const struct prompt_create_data *pd)
@@ -174,14 +190,13 @@ prompt_create(const struct prompt_create_data *pd)
 	char			*tmp;
 
 	pr = xcalloc(1, sizeof *pr);
+	pr->c = pd->c;
 
-	if (pd->fs != NULL) {
-		ft = format_create_from_state(NULL, NULL, pd->fs);
+	if (pd->fs != NULL)
 		cmd_find_copy_state(&pr->state, pd->fs);
-	} else {
-		ft = format_create_defaults(NULL, NULL, NULL, NULL, NULL);
+	else
 		cmd_find_clear_state(&pr->state, 0);
-	}
+	ft = prompt_create_format(pr, 0);
 
 	if (input == NULL)
 		input = "";
@@ -290,10 +305,7 @@ prompt_update(struct prompt *pr, const char *msg, const char *input)
 	struct format_tree	*ft;
 	char			*tmp;
 
-	if (cmd_find_valid_state(&pr->state))
-		ft = format_create_from_state(NULL, NULL, &pr->state);
-	else
-		ft = format_create_defaults(NULL, NULL, NULL, NULL, NULL);
+	ft = prompt_create_format(pr, 0);
 
 	free(pr->string);
 	pr->string = xstrdup(msg);
@@ -438,11 +450,11 @@ prompt_format_tree(struct prompt *pr)
 {
 	struct format_tree	*ft;
 	char			*tmp;
+	int			 flags = 0;
 
-	if (cmd_find_valid_state(&pr->state))
-		ft = format_create_from_state(NULL, NULL, &pr->state);
-	else
-		ft = format_create_defaults(NULL, NULL, NULL, NULL, NULL);
+	if (pr->c != NULL)
+		flags = FORMAT_STATUS;
+	ft = prompt_create_format(pr, flags);
 	tmp = utf8_tocstr(pr->buffer);
 	format_add(ft, "prompt_input", "%s", tmp);
 	free(tmp);
