@@ -358,9 +358,17 @@ case "$value" in
 *) fail "window tree command target was '$value'" ;;
 esac
 
-# Tag both disposable windows and kill them through the tagged confirmation
-# callback. The mode-hosting window is outside the filter and survives.
-$TMUX send-keys -t aaa:0 g j t j t X || fail "tagged kill keys failed"
+# Each tagged window must finish both commands before the next one starts.
+$TMUX send-keys -t aaa:0 g j t j t : || fail "tagged command prompt failed"
+wait_for '(2 tagged)'
+$TMUX send-keys -t aaa:0 -l 'set -ag @tag-order A ; set -ag @tag-order B' ||
+	fail "could not enter tagged commands"
+$TMUX send-keys -t aaa:0 Enter || exit 1
+wait_for_output ABAB $TMUX show -gqv @tag-order ||
+	fail "tagged commands ran out of order"
+
+# Kill both disposable windows. The mode-hosting window survives.
+$TMUX send-keys -t aaa:0 X || fail "tagged kill keys failed"
 wait_for 'Kill 2 tagged?'
 $TMUX send-keys -t aaa:0 y || fail "tagged kill confirmation failed"
 i=0
