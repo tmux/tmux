@@ -285,6 +285,33 @@ try:
         os.write(fd, b"Z")
         wait_pane(b"Z", ("queued-timer",))
 
+        # When both staggered requests time out without a reply, the re-armed
+        # timer must still expire the second request and flush its queued reply.
+        expected = da1 + da1
+        for attempt in range(3):
+            drain(fd)
+            respawn("stty raw -echo min 1 time 50; "
+                "printf '\\033]4;96;?\\033\\\\'; sleep 0.3; "
+                "printf '\\033[c\\033]4;95;?\\033\\\\\\033[c'; "
+                "dd bs=1 count=%d 2>/dev/null >%s; exec cat -v" %
+                (len(expected), shlex.quote(output)), output)
+            read_until(fd, b"\033]4;95;?\033\\")
+            got = wait_file(output, len(da1))
+            if got != da1:
+                continue
+            time.sleep(.05)
+            with open(output, "rb") as f:
+                got = f.read()
+            if got != da1:
+                continue
+            got = wait_file(output, len(expected), timeout=1)
+            if got == expected:
+                break
+        else:
+            raise AssertionError(("queued-rearm", expected, got))
+        os.write(fd, b"Z")
+        wait_pane(b"Z", ("queued-rearm",))
+
         # Completing a later request on a second client must leave an earlier
         # pending request on the first client intact and keep trailing DA1
         # queued behind it; detaching the second client must flush queued

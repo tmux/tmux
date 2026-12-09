@@ -135,7 +135,7 @@ struct input_ctx {
 #define INPUT_LAST 0x2
 
 	struct input_requests		requests;
-	u_int				request_count;
+	uint64_t			request_deadline;
 	struct event			request_timer;
 
 	/* Input since the last ground state, for capture-pane -P. */
@@ -153,7 +153,8 @@ struct input_ctx {
 /* Helper functions. */
 struct input_transition;
 static void	input_request_timer_callback(int, short, void *);
-static void	input_start_request_timer(struct input_ctx *);
+static void	input_arm_request_timer(struct input_ctx *, uint64_t,
+		    uint64_t);
 static void	input_flush_queue(struct input_ctx *);
 static struct input_request *input_make_request(struct input_ctx *,
 		    enum input_request_type);
@@ -883,6 +884,7 @@ input_free(struct input_ctx *ictx)
 
 	TAILQ_FOREACH_SAFE(ir, &ictx->requests, entry, ir1)
 		input_free_request(ir);
+	ictx->request_deadline = 0;
 	event_del(&ictx->request_timer);
 
 	input_clear_params(ictx);
@@ -3987,8 +3989,10 @@ input_request_timer_callback(__unused int fd, __unused short events, void *arg)
 {
 	struct input_ctx	*ictx = arg;
 	struct input_request	*ir, *ir1;
-	uint64_t		 t = get_timer();
+	uint64_t		 t = get_timer(), earliest = 0;
 	int			 blocked = 0;
+
+	ictx->request_deadline = 0;
 
 	TAILQ_FOREACH_SAFE(ir, &ictx->requests, entry, ir1) {
 		if (ir->type == INPUT_REQUEST_QUEUE) {
@@ -4008,17 +4012,30 @@ input_request_timer_callback(__unused int fd, __unused short events, void *arg)
 		 * later deadlines.
 		 */
 		blocked = 1;
+		if (earliest == 0 || ir->deadline < earliest)
+			earliest = ir->deadline;
 	}
-	if (blocked)
-		input_start_request_timer(ictx);
+	if (earliest != 0)
+		input_arm_request_timer(ictx, earliest, t);
 }
 
-/* Start the request timer. */
+/* Arm the request timer for the earliest pending deadline. */
 static void
-input_start_request_timer(struct input_ctx *ictx)
+input_arm_request_timer(struct input_ctx *ictx, uint64_t deadline,
+    uint64_t now)
 {
-	struct timeval	tv = { .tv_sec = 0, .tv_usec = 100000 };
+	struct timeval	tv;
+	uint64_t	left;
 
+	ictx->request_deadline = deadline;
+	if (deadline <= now) {
+		tv.tv_sec = 0;
+		tv.tv_usec = 0;
+	} else {
+		left = deadline - now;
+		tv.tv_sec = left / 1000;
+		tv.tv_usec = (left % 1000) * 1000;
+	}
 	event_add(&ictx->request_timer, &tv);
 }
 
@@ -4041,15 +4058,17 @@ static struct input_request *
 input_make_request(struct input_ctx *ictx, enum input_request_type type)
 {
 	struct input_request	*ir;
+	uint64_t		 now;
 
 	ir = xcalloc(1, sizeof *ir);
 	ir->type = type;
 	ir->ictx = ictx;
-	ictx->request_count++;
 	if (type != INPUT_REQUEST_QUEUE) {
-		ir->deadline = get_timer() + INPUT_REQUEST_TIMEOUT;
-		if (!evtimer_pending(&ictx->request_timer, NULL))
-			input_start_request_timer(ictx);
+		now = get_timer();
+		ir->deadline = now + INPUT_REQUEST_TIMEOUT;
+		if (ictx->request_deadline == 0 ||
+		    ir->deadline < ictx->request_deadline)
+			input_arm_request_timer(ictx, ir->deadline, now);
 	}
 	TAILQ_INSERT_TAIL(&ictx->requests, ir, entry);
 
@@ -4065,10 +4084,11 @@ input_free_request(struct input_request *ir)
 	if (ir->c != NULL)
 		TAILQ_REMOVE(&ir->c->input_requests, ir, centry);
 
-	ictx->request_count--;
 	TAILQ_REMOVE(&ictx->requests, ir, entry);
-	if (ictx->request_count == 0)
+	if (TAILQ_EMPTY(&ictx->requests)) {
+		ictx->request_deadline = 0;
 		event_del(&ictx->request_timer);
+	}
 
 	free(ir->data);
 	free(ir);
