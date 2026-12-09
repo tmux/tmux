@@ -1,4 +1,4 @@
-/* $OpenBSD: prompt.c,v 1.11 2026/11/30 07:35:19 nicm Exp $ */
+/* $OpenBSD: prompt.c,v 1.12 2026/12/09 08:19:27 nicm Exp $ */
 
 /*
  * Copyright (c) 2026 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -1031,7 +1031,7 @@ static int
 prompt_replace_complete(struct prompt *pr, const char *s)
 {
 	char			 word[64], *allocated = NULL;
-	size_t			 size, n, off, idx, used;
+	size_t			 size, n, off, idx, used, length;
 	struct utf8_data	*first, *last, *ud;
 
 	/* Work out where the cursor currently is. */
@@ -1082,15 +1082,17 @@ prompt_replace_complete(struct prompt *pr, const char *s)
 	size -= last - first;
 
 	/* Insert the new word. */
-	size += strlen(s);
+	ud = utf8_fromcstr(s);
+	length = utf8_strlen(ud);
+	size += length;
 	off = first - pr->buffer;
 	pr->buffer = xreallocarray(pr->buffer, size + 1,
 	    sizeof *pr->buffer);
 	first = pr->buffer + off;
-	memmove(first + strlen(s), first, n * sizeof *pr->buffer);
-	for (idx = 0; idx < strlen(s); idx++)
-		utf8_set(&first[idx], s[idx]);
-	pr->index = (first - pr->buffer) + strlen(s);
+	memmove(first + length, first, n * sizeof *pr->buffer);
+	memcpy(first, ud, length * sizeof *ud);
+	pr->index = off + length;
+	free(ud);
 
 	free(allocated);
 	return (1);
@@ -1657,7 +1659,7 @@ prompt_complete_commands(u_int *size, const char *s, int at_start)
 
 /* Find longest prefix. */
 static char *
-prompt_complete_prefix(char **list, u_int size)
+prompt_complete_prefix(char **list, u_int size, size_t len)
 {
 	char	 *out;
 	u_int	  i;
@@ -1667,10 +1669,14 @@ prompt_complete_prefix(char **list, u_int size)
 		return (NULL);
 	out = xstrdup(list[0]);
 	for (i = 1; i < size; i++) {
-		for (j = 0; out[j] != '\0' && list[i][j] != '\0'; j++) {
+		for (j = len; out[j] != '\0' && list[i][j] != '\0'; j++) {
 			if (out[j] != list[i][j])
 				break;
 		}
+
+		/* Back up if the matches differ within a UTF-8 character. */
+		while (j > len && (list[0][j] & 0xc0) == 0x80)
+			j--;
 		out[j] = '\0';
 	}
 	return (out);
@@ -1750,7 +1756,7 @@ prompt_complete(struct prompt *pr, const char *word, u_int offset)
 	if (size == 1)
 		xasprintf(&out, "%s ", list[0]);
 	else
-		out = prompt_complete_prefix(list, size);
+		out = prompt_complete_prefix(list, size, strlen(word));
 	if (out != NULL && strcmp(word, out) == 0) {
 		free(out);
 		out = NULL;
