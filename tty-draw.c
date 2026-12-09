@@ -1,4 +1,4 @@
-/* $OpenBSD: tty-draw.c,v 1.27 2026/11/30 07:35:19 nicm Exp $ */
+/* $OpenBSD: tty-draw.c,v 1.28 2026/12/09 08:32:16 nicm Exp $ */
 
 /*
  * Copyright (c) 2026 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -213,7 +213,7 @@ tty_draw_line(struct tty *tty, struct screen *s, u_int px, u_int py, u_int nx,
 	struct grid_cell	 gc, ngc, last;
 	struct grid_line	*gl;
 	u_int			 i, j, last_i, cx, ex, width;
-	u_int			 cellsize, bg, end, n;
+	u_int			 cellsize, end, n;
 	int			 flags, empty, wrapped = 0;
 	char			 buf[1000];
 	size_t			 len;
@@ -280,25 +280,21 @@ tty_draw_line(struct tty *tty, struct screen *s, u_int px, u_int py, u_int nx,
 		cx++;
 	}
 	if (cx != 0) {
-		/* Find the previous cell for the background colour. */
+		/* Use the style of the cell that starts this character. */
+		gcp = defaults;
 		for (i = px + 1; i > 0; i--) {
 			grid_view_get_cell(gd, i - 1, py, &gc);
-			if (~gc.flags & GRID_FLAG_PADDING)
+			if (~gc.flags & GRID_FLAG_PADDING) {
+				gcp = &gc;
 				break;
-		}
-		if (i == 0)
-			bg = defaults->bg;
-		else {
-			bg = gc.bg;
-			if (gc.flags & GRID_FLAG_SELECTED) {
-				memcpy(&ngc, &gc, sizeof ngc);
-				if (screen_select_cell(s, &ngc, &gc))
-					bg = ngc.bg;
 			}
 		}
-		tty_attributes(tty, &last, style_ctx);
+		if ((gcp->flags & GRID_FLAG_SELECTED) &&
+		    screen_select_cell(s, &ngc, gcp))
+			gcp = &ngc;
+		tty_attributes(tty, gcp, style_ctx);
 		log_debug("%s: clearing %u padding cells", __func__, cx);
-		tty_clear_line(tty, defaults, aty, atx, cx, bg, 0);
+		tty_clear_line(tty, defaults, aty, atx, cx, gcp->bg, 0);
 		if (cx == ex)
 			goto out;
 		atx += cx;
@@ -356,18 +352,13 @@ tty_draw_line(struct tty *tty, struct screen *s, u_int px, u_int py, u_int nx,
 				/* Work out empty cells. */
 				empty = tty_draw_line_get_empty(gcp, &last,
 				    nx - i);
-				if (empty == 0) {
-					/* Update for codeset if needed. */
+				if (empty == 0)
 					gcp = tty_check_codeset(tty, gcp);
 
-					/* And for selection. */
-					if (gcp->flags & GRID_FLAG_SELECTED) {
-						memcpy(&ngc, gcp, sizeof ngc);
-						if (screen_select_cell(s, &ngc,
-						    gcp))
-							gcp = &ngc;
-					}
-				}
+				/* Keep the selection style on clipped cells. */
+				if ((gcp->flags & GRID_FLAG_SELECTED) &&
+				    screen_select_cell(s, &ngc, gcp))
+					gcp = &ngc;
 			}
 
 			/* Work out the next state. */
@@ -390,8 +381,9 @@ tty_draw_line(struct tty *tty, struct screen *s, u_int px, u_int py, u_int nx,
 		    tty_draw_line_states[current_state],
 		    tty_draw_line_states[next_state]);
 
-		/* If the state has changed, flush any collected data. */
-		if (next_state != current_state) {
+		/* A clipped character also ends the preceding run of spaces. */
+		if (next_state != current_state ||
+		    (empty != 0 && gcp->data.width > nx - i)) {
 			if (current_state == TTY_DRAW_LINE_EMPTY) {
 				tty_attributes(tty, &last, style_ctx);
 				tty_clear_line(tty, defaults, aty, atx + last_i,
