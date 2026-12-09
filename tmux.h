@@ -1,4 +1,4 @@
-/* $OpenBSD: tmux.h,v 1.1519 2026/12/09 11:35:15 nicm Exp $ */
+/* $OpenBSD: tmux.h,v 1.1520 2026/12/09 11:53:05 nicm Exp $ */
 
 /*
  * Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -2329,6 +2329,7 @@ struct prompt_create_data {
 	int			 cmode;
 	int			 command_cmode;
 	const char		*message_format;
+	const char		*completion_format;
 	int			 keys;
 	const char		*word_separators;
 

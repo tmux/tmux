@@ -1,4 +1,4 @@
-/* $OpenBSD: options-table.c,v 1.262 2026/12/09 11:35:15 nicm Exp $ */
+/* $OpenBSD: options-table.c,v 1.263 2026/12/09 11:53:05 nicm Exp $ */
 
 /*
  * Copyright (c) 2011 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -1268,6 +1268,14 @@ const struct options_table_entry options_table[] = {
 	  .separator = ",",
 	  .text = "Style of panes in the status line, except the current "
 		  "pane."
+	},
+
+	{ .name = "prompt-completion-format",
+	  .type = OPTIONS_TABLE_STRING,
+	  .scope = OPTIONS_TABLE_SESSION,
+	  .default_str = "#[dim]#{q/e:completion_prefix}"
+			 "#[default,bold,underscore]#{q/e:completion_suffix}",
+	  .text = "Format of each inline command prompt completion."
 	},
 
 	{ .name = "prompt-cursor-colour",

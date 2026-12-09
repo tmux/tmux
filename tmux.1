@@ -1,4 +1,4 @@
-.\" $OpenBSD: tmux.1,v 1.1216 2026/12/09 11:35:15 nicm Exp $
+.\" $OpenBSD: tmux.1,v 1.1217 2026/12/09 11:53:05 nicm Exp $
 .\"
 .\" Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
 .\"
@@ -5713,6 +5713,16 @@ waits after
 .Ic prefix
 is input before dismissing it.
 Can be set to zero to disable any timeout.
+.It Ic prompt\-completion\-format Ar format
+Set the format for each match shown inline in the command prompt.
+.Ql #{completion_prefix}
+is the text common to all matches and
+.Ql #{completion_suffix}
+is the remainder of the individual match.
+For example, to show only the suffix of each match:
+.Bd -literal -offset indent
+set -g prompt-completion-format '#{q/e:completion_suffix}'
+.Ed
 .It Ic prompt\-cursor\-colour Ar colour
 Set the colour of the cursor in the command prompt.
 .It Ic prompt\-command\-cursor\-colour Ar colour
@@ -7688,6 +7698,8 @@ The following variables are available, where appropriate:
 .It Li "command_list_name" Ta "" Ta "Command name if listing commands"
 .It Li "command_list_name_width" Ta "" Ta "Maximum command name width in list"
 .It Li "command_list_usage" Ta "" Ta "Command usage if listing commands"
+.It Li "completion_prefix" Ta "" Ta "Common prefix of prompt completions"
+.It Li "completion_suffix" Ta "" Ta "Rest of the prompt completion"
 .It Li "config_files" Ta "" Ta "List of configuration files loaded"
 .It Li "cursor_blinking" Ta "" Ta "1 if the cursor is blinking"
 .It Li "copy_cursor_hyperlink" Ta "" Ta "Hyperlink under cursor in copy mode"
