@@ -64,7 +64,7 @@ struct input_request {
 	struct input_ctx		*ictx;
 
 	enum input_request_type		 type;
-	uint64_t			 t;
+	uint64_t			 deadline;
 	enum input_end_type		 end;
 
 	int				 idx;
@@ -3989,7 +3989,7 @@ input_request_timer_callback(__unused int fd, __unused short events, void *arg)
 	uint64_t		 t = get_timer();
 
 	TAILQ_FOREACH_SAFE(ir, &ictx->requests, entry, ir1) {
-		if (ir->t >= t - INPUT_REQUEST_TIMEOUT)
+		if (t < ir->deadline)
 			continue;
 		if (ir->type == INPUT_REQUEST_QUEUE)
 			input_send_reply(ir->ictx, ir->data);
@@ -4017,7 +4017,7 @@ input_make_request(struct input_ctx *ictx, enum input_request_type type)
 	ir = xcalloc (1, sizeof *ir);
 	ir->type = type;
 	ir->ictx = ictx;
-	ir->t = get_timer();
+	ir->deadline = get_timer() + INPUT_REQUEST_TIMEOUT;
 
 	if (++ictx->request_count == 1)
 		input_start_request_timer(ictx);
