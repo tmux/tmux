@@ -1,4 +1,4 @@
-/* $OpenBSD: utf8.c,v 1.84 2026/12/09 11:35:15 nicm Exp $ */
+/* $OpenBSD: utf8.c,v 1.85 2026/12/09 15:31:13 nicm Exp $ */
 
 /*
  * Copyright (c) 2008 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -571,11 +571,7 @@ utf8_copy(struct utf8_data *to, const struct utf8_data *from)
 }
 
 /* Ambiguous ranges from EastAsianWidth.txt (Unicode 18.0.0). */
-struct utf8_ambiguous_range {
-	int	first;
-	int	last;
-};
-static const struct utf8_ambiguous_range utf8_ambiguous_ranges[] = {
+static const struct utf8_range utf8_ambiguous_ranges[] = {
 	{ 0x000A1, 0x000A1 },
 	{ 0x000A4, 0x000A4 },
 	{ 0x000A7, 0x000A8 },
@@ -764,12 +760,12 @@ utf8_ambiguous_is_wide(void)
 	return (utf8_ambiguous_wide);
 }
 
-/* Compare a codepoint with an ambiguous width range. */
+/* Compare a codepoint with a range. */
 static int
-utf8_ambiguous_cmp(const void *key, const void *value)
+utf8_range_cmp(const void *key, const void *value)
 {
-	const struct utf8_ambiguous_range	*range = value;
-	int					 wc = *(const int *)key;
+	const struct utf8_range	*range = value;
+	int			 wc = *(const int *)key;
 
 	if (wc < range->first)
 		return (-1);
@@ -778,15 +774,11 @@ utf8_ambiguous_cmp(const void *key, const void *value)
 	return (0);
 }
 
-/* Does this codepoint have ambiguous East Asian width? */
-static int
-utf8_is_ambiguous(int wc)
+/* Is this codepoint in a sorted range table? */
+int
+utf8_in_ranges(int wc, const struct utf8_range *table, u_int n)
 {
-	const struct utf8_ambiguous_range	*range;
-
-	range = bsearch(&wc, utf8_ambiguous_ranges,
-	    nitems(utf8_ambiguous_ranges), sizeof *range, utf8_ambiguous_cmp);
-	return (range != NULL);
+	return (bsearch(&wc, table, n, sizeof *table, utf8_range_cmp) != NULL);
 }
 
 /* Get width of Unicode character. */
@@ -814,7 +806,9 @@ utf8_width(struct utf8_data *ud, int *width)
 		 */
 		*width = (wc >= 0x80 && wc <= 0x9f) ? 0 : 1;
 	}
-	if (utf8_ambiguous_is_wide() && *width == 1 && utf8_is_ambiguous(wc))
+	if (utf8_ambiguous_is_wide() &&
+	    *width == 1 &&
+	    UTF8_IN_RANGES(wc, utf8_ambiguous_ranges))
 		*width = 2;
 	if (*width >= 0 && *width <= 0xff)
 		return (UTF8_DONE);

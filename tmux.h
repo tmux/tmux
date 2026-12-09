@@ -1,4 +1,4 @@
-/* $OpenBSD: tmux.h,v 1.1521 2026/12/09 12:05:03 nicm Exp $ */
+/* $OpenBSD: tmux.h,v 1.1522 2026/12/09 15:31:13 nicm Exp $ */
 
 /*
  * Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -766,6 +766,13 @@ enum tty_code_code {
 #define MOUSE_PARAM_UTF8_MAX 0x7ff
 #define MOUSE_PARAM_BTN_OFF 0x20
 #define MOUSE_PARAM_POS_OFF 0x21
+
+/* An inclusive range of Unicode codepoints. */
+struct utf8_range {
+	int	first;
+	int	last;
+};
+#define UTF8_IN_RANGES(wc, table) utf8_in_ranges((wc), (table), nitems(table))
 
 /* A single UTF-8 character. */
 typedef u_int utf8_char;
@@ -4292,6 +4299,7 @@ void		 session_theme_changed(struct session *);
 void		 session_update_history(struct session *);
 
 /* utf8.c */
+int		 utf8_in_ranges(int, const struct utf8_range *, u_int);
 enum utf8_state	 utf8_towc(const struct utf8_data *, int *);
 enum utf8_state	 utf8_fromwc(int wc, struct utf8_data *);
 int		 utf8_has_whitespace(const struct utf8_data *);
