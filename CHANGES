@@ -1,5 +1,7 @@
 CHANGES FROM 3.8 TO 3.8a
 
+* Fix redraw of wide characters around popups (from Simone Sestili).
+
 * Fix a crash when killing the session containing a tree mode pane (issue
   5728).
 
