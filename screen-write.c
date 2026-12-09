@@ -1,4 +1,4 @@
-/* $OpenBSD: screen-write.c,v 1.328 2026/12/06 11:01:27 nicm Exp $ */
+/* $OpenBSD: screen-write.c,v 1.329 2026/12/09 11:35:15 nicm Exp $ */
 
 /*
  * Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -872,6 +872,18 @@ static void
 screen_write_box_border_set(enum box_lines lines, int cell_type,
     struct grid_cell *gc)
 {
+	if (utf8_ambiguous_is_wide()) {
+		switch (lines) {
+		case BOX_LINES_DOUBLE:
+		case BOX_LINES_HEAVY:
+		case BOX_LINES_ROUNDED:
+			lines = BOX_LINES_DEFAULT;
+			break;
+		default:
+			break;
+		}
+	}
+
 	switch (lines) {
 	case BOX_LINES_NONE:
 		break;

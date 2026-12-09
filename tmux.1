@@ -1,4 +1,4 @@
-.\" $OpenBSD: tmux.1,v 1.1215 2026/12/07 14:08:07 nicm Exp $
+.\" $OpenBSD: tmux.1,v 1.1216 2026/12/09 11:35:15 nicm Exp $
 .\"
 .\" Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
 .\"
@@ -14,7 +14,7 @@
 .\" IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING
 .\" OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 .\"
-.Dd $Mdocdate: December 7 2026 $
+.Dd $Mdocdate: December 9 2026 $
 .Dt TMUX 1
 .Os
 .Sh NAME
@@ -4969,6 +4969,18 @@ marked with an asterisk.
 .Pp
 Available server options are:
 .Bl -tag -width Ds
+.It Ic ambiguous\-width Ar number
+If set to 1,
+.Nm
+uses the normal width of each character.
+If set to 2, single-column characters with ambiguous East Asian width
+(Unicode Standard Annex #11) occupy two columns, and
+.Nm
+uses the alternate character set (ACS) or ASCII for line drawing and other
+special characters.
+If a character appears in
+.Ic codepoint\-widths ,
+that width is preferred.
 .It Ic backspace Ar key
 Set the key sent by
 .Nm

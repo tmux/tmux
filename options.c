@@ -1,4 +1,4 @@
-/* $OpenBSD: options.c,v 1.100 2026/12/07 11:17:14 nicm Exp $ */
+/* $OpenBSD: options.c,v 1.101 2026/12/09 11:35:15 nicm Exp $ */
 
 /*
  * Copyright (c) 2008 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -1515,8 +1515,12 @@ options_push_changes(struct options *oo, const char *name)
 		RB_FOREACH(w, windows, &windows)
 			options_fit_window(w);
 	}
-	if (strcmp(name, "codepoint-widths") == 0)
+	if (strcmp(name, "codepoint-widths") == 0 ||
+	    strcmp(name, "ambiguous-width") == 0) {
 		utf8_update_width_cache();
+		RB_FOREACH(w, windows, &windows)
+			window_set_fill_cells(w);
+	}
 	if (strcmp(name, "input-buffer-size") == 0)
 		input_set_buffer_size(options_get_number(global_options, name));
 	if (strcmp(name, "history-limit") == 0) {

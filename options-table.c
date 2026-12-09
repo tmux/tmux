@@ -1,4 +1,4 @@
-/* $OpenBSD: options-table.c,v 1.261 2026/12/07 11:04:05 nicm Exp $ */
+/* $OpenBSD: options-table.c,v 1.262 2026/12/09 11:35:15 nicm Exp $ */
 
 /*
  * Copyright (c) 2011 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -349,6 +349,15 @@ const struct options_name_map options_other_names[] = {
 /* Top-level options. */
 const struct options_table_entry options_table[] = {
 	/* Server options. */
+	{ .name = "ambiguous-width",
+	  .type = OPTIONS_TABLE_NUMBER,
+	  .scope = OPTIONS_TABLE_SERVER,
+	  .minimum = 1,
+	  .maximum = 2,
+	  .default_num = 1,
+	  .text = "Width of characters with ambiguous East Asian width."
+	},
+
 	{ .name = "backspace",
 	  .type = OPTIONS_TABLE_KEY,
 	  .scope = OPTIONS_TABLE_SERVER,
