@@ -1,4 +1,4 @@
-/* $OpenBSD: cmd-split-window.c,v 1.156 2026/10/16 08:11:03 nicm Exp $ */
+/* $OpenBSD: cmd-split-window.c,v 1.157 2026/12/09 12:05:03 nicm Exp $ */
 
 /*
  * Copyright (c) 2009 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -325,7 +325,7 @@ cmd_split_window_exec(struct cmd *self, struct cmdq_item *item)
 		 * continue it.
 		 */
 		new_wp->wait_item = item;
-		return (CMD_RETURN_WAIT);
+		return (CMD_RETURN_WAIT_DEFER);
 	}
 	return (CMD_RETURN_NORMAL);
 

@@ -1,4 +1,4 @@
-/* $OpenBSD: cmd-queue.c,v 1.129 2026/12/08 15:32:02 nicm Exp $ */
+/* $OpenBSD: cmd-queue.c,v 1.130 2026/12/09 12:05:03 nicm Exp $ */
 
 /*
  * Copyright (c) 2013 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -41,9 +41,18 @@ enum cmdq_guard_state {
 	CMDQ_GUARD_OPEN,
 };
 
-/* One execution of a command sequence. */
+/*
+ * One execution of a command sequence. On error, the queue removes later
+ * items in the same sequence.
+ *
+ * Each list appended to the queue uses its first sequence as its root.
+ * Commands inserted later inherit the root of the item they follow.
+ * The root holds the item on which all its sequences are waiting, if any.
+ */
 struct cmdq_seq {
 	u_int			 references;
+	struct cmdq_seq		*root;
+	struct cmdq_item	*wait;
 };
 
 /* Command queue item. */
@@ -98,6 +107,7 @@ struct cmdq_state {
 /* Command queue. */
 struct cmdq_list {
 	struct cmdq_item	*item;
+	struct cmdq_item	*waiting;
 	struct cmdq_item_list	 list;
 };
 
@@ -320,56 +330,63 @@ cmdq_merge_formats(struct cmdq_item *item, struct format_tree *ft)
 		format_merge(ft, item->state->formats);
 }
 
-/* Append an item. */
-struct cmdq_item *
-cmdq_append(struct client *c, struct cmdq_item *item)
+/* Put the items on the queue and assign each one to its sequence. */
+static struct cmdq_item *
+cmdq_insert(struct client *c, struct cmdq_list *queue, struct cmdq_item *after,
+    struct cmdq_item *item)
 {
-	struct cmdq_list	*queue = cmdq_get(c);
+	struct cmdq_seq		*seq = NULL, *root = NULL;
 	struct cmdq_item	*next;
 
+	if (after != NULL)
+		root = after->seq->root;
 	do {
 		next = item->next;
 		item->next = NULL;
 
-		if (c != NULL)
-			c->references++;
-		item->client = c;
-
-		item->queue = queue;
-		TAILQ_INSERT_TAIL(&queue->list, item, entry);
-		log_debug("%s %s: %s", __func__, cmdq_name(c), item->name);
-
-		item = next;
-	} while (item != NULL);
-	return (TAILQ_LAST(&queue->list, cmdq_item_list));
-}
-
-/* Insert an item. */
-struct cmdq_item *
-cmdq_insert_after(struct cmdq_item *after, struct cmdq_item *item)
-{
-	struct client		*c = after->client;
-	struct cmdq_list	*queue = after->queue;
-	struct cmdq_item	*next;
-
-	do {
-		next = item->next;
-		item->next = after->next;
-		after->next = item;
+		if (seq == NULL ||
+		    (item->cmd != NULL &&
+		    (cmd_get_flags(item->cmd) & CMD_STARTSEQUENCE))) {
+			seq = xcalloc(1, sizeof *seq);
+			if (root == NULL)
+				root = seq;
+			else
+				root->references++;
+			seq->root = root;
+		}
+		seq->references++;
+		item->seq = seq;
 
 		if (c != NULL)
 			c->references++;
 		item->client = c;
 
 		item->queue = queue;
-		TAILQ_INSERT_AFTER(&queue->list, after, item, entry);
-		log_debug("%s %s: %s after %s", __func__, cmdq_name(c),
-		    item->name, after->name);
+		if (after == NULL)
+			TAILQ_INSERT_TAIL(&queue->list, item, entry);
+		else
+			TAILQ_INSERT_AFTER(&queue->list, after, item, entry);
+		log_debug("%s %s: %s sequence %p", __func__, cmdq_name(c),
+		    item->name, seq);
 
 		after = item;
 		item = next;
 	} while (item != NULL);
 	return (after);
+}
+
+/* Append items with a new root. */
+struct cmdq_item *
+cmdq_append(struct client *c, struct cmdq_item *item)
+{
+	return (cmdq_insert(c, cmdq_get(c), NULL, item));
+}
+
+/* Insert items after an existing item and share its root. */
+struct cmdq_item *
+cmdq_insert_after(struct cmdq_item *after, struct cmdq_item *item)
+{
+	return (cmdq_insert(after->client, after->queue, after, item));
 }
 
 /* Insert a hook. */
@@ -455,8 +472,14 @@ cmdq_close_guard(struct cmdq_item *item, const char *guard)
 void
 cmdq_continue(struct cmdq_item *item)
 {
+	struct cmdq_seq	*root = item->seq->root;
+
 	if (item->guard != CMDQ_GUARD_NONE)
 		cmdq_close_guard(item, "end");
+	if (item->queue->waiting == item)
+		item->queue->waiting = NULL;
+	if (root->wait == item)
+		root->wait = NULL;
 	item->flags &= ~CMDQ_WAITING;
 }
 
@@ -471,11 +494,13 @@ cmdq_prompt_key(struct cmdq_item *item)
 		return (NULL);
 	next = TAILQ_NEXT(item, entry);
 	while (next != NULL) {
-		flags = next->flags;
-		if (flags & CMDQ_WAITING)
-			return (NULL);
-		if ((flags & CMDQ_KEY) && (~flags & CMDQ_KEYOFFERED))
-			return (next);
+		if (next->seq->root->wait == NULL) {
+			flags = next->flags;
+			if (flags & CMDQ_WAITING)
+				return (NULL);
+			if ((flags & CMDQ_KEY) && (~flags & CMDQ_KEYOFFERED))
+				return (next);
+		}
 		next = TAILQ_NEXT(next, entry);
 	}
 	return (NULL);
@@ -500,9 +525,13 @@ static void
 cmdq_remove(struct cmdq_item *item)
 {
 	struct cmdq_seq	*seq = item->seq;
+	struct cmdq_seq	*root = seq->root;
 
-	if (seq != NULL && --seq->references == 0)
+	if (--seq->references == 0) {
+		if (root != seq && --root->references == 0)
+			free(root);
 		free(seq);
+	}
 	if (item->client != NULL)
 		server_client_unref(item->client);
 	if (item->cmdlist != NULL)
@@ -542,7 +571,6 @@ struct cmdq_item *
 cmdq_get_command(struct cmd_list *cmdlist, struct cmdq_state *state)
 {
 	struct cmdq_item	*item, *first = NULL, *last = NULL;
-	struct cmdq_seq		*seq = NULL;
 	struct cmd		*cmd;
 	const struct cmd_entry	*entry;
 	int			 created = 0;
@@ -562,18 +590,12 @@ cmdq_get_command(struct cmd_list *cmdlist, struct cmdq_state *state)
 		xasprintf(&item->name, "[%s/%p]", entry->name, item);
 		item->type = CMDQ_COMMAND;
 
-		if (seq == NULL || (cmd_get_flags(cmd) & CMD_STARTSEQUENCE))
-			seq = xcalloc(1, sizeof *seq);
-		seq->references++;
-
-		item->seq = seq;
 		item->state = cmdq_link_state(state);
 
 		item->cmdlist = cmdlist;
 		item->cmd = cmd;
 
 		cmdlist->references++;
-		log_debug("%s: %s sequence %p", __func__, item->name, seq);
 
 		if (first == NULL)
 			first = item;
@@ -739,7 +761,7 @@ out:
 	 * Defer the reply until the command completes so pane output and
 	 * notifications can reach the client during the wait.
 	 */
-	if (retval == CMD_RETURN_WAIT && item->guard == CMDQ_GUARD_PENDING)
+	if (CMD_RETURN_IS_WAIT(retval) && item->guard == CMDQ_GUARD_PENDING)
 		return (retval);
 
 	if (retval == CMD_RETURN_ERROR) {
@@ -802,6 +824,24 @@ cmdq_fire_callback(struct cmdq_item *item)
 	return (item->cb(item, item->data));
 }
 
+/*
+ * Return the item blocking the queue, or the first item whose root has
+ * no deferred wait.
+ */
+static struct cmdq_item *
+cmdq_next_item(struct cmdq_list *queue)
+{
+	struct cmdq_item	*item;
+
+	if (queue->waiting != NULL)
+		return (queue->waiting);
+	TAILQ_FOREACH(item, &queue->list, entry) {
+		if (item->seq->root->wait == NULL)
+			return (item);
+	}
+	return (NULL);
+}
+
 /* Process next item on command queue. */
 u_int
 cmdq_next(struct client *c)
@@ -820,7 +860,7 @@ cmdq_next(struct client *c)
 
 	log_debug("%s %s: enter", __func__, name);
 	for (;;) {
-		item = queue->item = TAILQ_FIRST(&queue->list);
+		queue->item = item = cmdq_next_item(queue);
 		if (item == NULL)
 			break;
 
@@ -829,7 +869,8 @@ cmdq_next(struct client *c)
 		 * their place. Other waits need an external event to continue.
 		 */
 		if (item->flags & CMDQ_WAITING) {
-			if ((next = cmdq_prompt_key(item)) == NULL)
+			next = cmdq_prompt_key(item);
+			if (next == NULL)
 				goto waiting;
 			if (cmdq_offer_key(next) != 0)
 				continue;
@@ -862,9 +903,18 @@ cmdq_next(struct client *c)
 			}
 			item->flags |= CMDQ_FIRED;
 
-			if (retval == CMD_RETURN_WAIT) {
+			if (CMD_RETURN_IS_WAIT(retval)) {
 				item->flags |= CMDQ_WAITING;
-				goto waiting;
+				if (retval == CMD_RETURN_WAIT ||
+				    c == NULL ||
+				    c->session == NULL ||
+				    (c->flags & CLIENT_CONTROL)) {
+					queue->waiting = item;
+					goto waiting;
+				}
+				item->seq->root->wait = item;
+				items++;
+				continue;
 			}
 			items++;
 		}
@@ -872,7 +922,7 @@ cmdq_next(struct client *c)
 	}
 	queue->item = NULL;
 
-	log_debug("%s %s: exit (empty)", __func__, name);
+	log_debug("%s %s: exit", __func__, name);
 	return (items);
 
 waiting:

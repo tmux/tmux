@@ -1,4 +1,4 @@
-/* $OpenBSD: cmd-run-shell.c,v 1.99 2026/12/07 11:13:38 nicm Exp $ */
+/* $OpenBSD: cmd-run-shell.c,v 1.100 2026/12/09 12:05:03 nicm Exp $ */
 
 /*
  * Copyright (c) 2009 Tiago Cunha <me@tiagocunha.org>
@@ -234,7 +234,7 @@ cmd_run_shell_exec(struct cmd *self, struct cmdq_item *item)
 
 	if (!wait)
 		return (CMD_RETURN_NORMAL);
-	return (CMD_RETURN_WAIT);
+	return (CMD_RETURN_WAIT_DEFER);
 }
 
 static void

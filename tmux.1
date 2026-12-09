@@ -1,4 +1,4 @@
-.\" $OpenBSD: tmux.1,v 1.1217 2026/12/09 11:53:05 nicm Exp $
+.\" $OpenBSD: tmux.1,v 1.1218 2026/12/09 12:05:03 nicm Exp $
 .\"
 .\" Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
 .\"
@@ -487,18 +487,13 @@ This means that arguments can be parsed twice or more - once when the parent
 command (such as
 .Ic if\-shell )
 is parsed and again when it parses and executes its command.
-Commands like
-.Ic if\-shell ,
-.Ic run\-shell
-and
-.Ic display\-panes
-stop execution of subsequent commands on the queue until something happens -
+Some commands block the queue while waiting for input, such as
+.Ic confirm\-before
+when it prompts for confirmation.
+By default,
 .Ic if\-shell
-and
-.Ic run\-shell
-until a shell command finishes and
-.Ic display\-panes
-until a key is pressed.
+waits for the shell command to finish, then runs the selected branch before
+any later commands in the same sequence.
 For example, the following commands:
 .Bd -literal -offset indent
 new\-session; new\-window
@@ -516,6 +511,22 @@ the shell command
 and
 .Ic kill\-session
 in that order.
+.Pp
+After
+.Ic display\-popup ,
+.Ic split\-window Fl W ,
+.Ic if\-shell
+or
+.Ic run\-shell ,
+later commands in the same sequence wait for the pane or job to finish.
+An attached client can run other key bindings during the wait unless it is in
+control mode.
+With
+.Fl b ,
+.Ic if\-shell
+and
+.Ic run\-shell
+run in the background, so later commands can run immediately.
 .Pp
 The
 .Sx COMMANDS

@@ -1,4 +1,4 @@
-/* $OpenBSD: cmd-display-menu.c,v 1.58 2026/10/16 07:59:06 nicm Exp $ */
+/* $OpenBSD: cmd-display-menu.c,v 1.59 2026/12/09 12:05:03 nicm Exp $ */
 
 /*
  * Copyright (c) 2019 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -625,7 +625,7 @@ cmd_display_popup_exec(struct cmd *self, struct cmdq_item *item)
 		cmd_free_argv(sc.argc, sc.argv);
 	environ_free(sc.environ);
 	free(title);
-	return (CMD_RETURN_WAIT);
+	return (CMD_RETURN_WAIT_DEFER);
 
 out:
 	if (sc.argv != NULL)

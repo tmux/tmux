@@ -1,4 +1,4 @@
-/* $OpenBSD: tmux.h,v 1.1520 2026/12/09 11:53:05 nicm Exp $ */
+/* $OpenBSD: tmux.h,v 1.1521 2026/12/09 12:05:03 nicm Exp $ */
 
 /*
  * Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -2136,8 +2136,11 @@ enum cmd_retval {
 	CMD_RETURN_ERROR = -1,
 	CMD_RETURN_NORMAL = 0,
 	CMD_RETURN_WAIT,
+	CMD_RETURN_WAIT_DEFER,
 	CMD_RETURN_STOP
 };
+#define CMD_RETURN_IS_WAIT(r) \
+	((r) == CMD_RETURN_WAIT || (r) == CMD_RETURN_WAIT_DEFER)
 
 /* Command parse result. */
 enum cmd_parse_status {
