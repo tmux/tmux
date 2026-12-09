@@ -1,4 +1,4 @@
-/* $OpenBSD: input.c,v 1.298 2026/12/07 10:42:31 nicm Exp $ */
+/* $OpenBSD: input.c,v 1.299 2026/12/09 08:55:02 nicm Exp $ */
 
 /*
  * Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -3923,7 +3923,7 @@ input_reply_clipboard(struct bufferevent *bev, const char *buf, size_t len,
 void
 input_set_buffer_size(size_t buffer_size)
 {
-	log_debug("%s: %lu -> %lu", __func__, input_buffer_size, buffer_size);
+	log_debug("%s: %zu -> %zu", __func__, input_buffer_size, buffer_size);
 	input_buffer_size = buffer_size;
 }
 
