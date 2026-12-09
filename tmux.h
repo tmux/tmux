@@ -2588,6 +2588,7 @@ struct key_binding {
 
 	int			 flags;
 #define KEY_BINDING_REPEAT 0x1
+	u_int			 order;
 
 	RB_ENTRY(key_binding)	 entry;
 };

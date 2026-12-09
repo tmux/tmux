@@ -3222,6 +3222,7 @@ command works only if at least one client is attached.
 Put a pane into customize mode, where options and key bindings may be browsed
 and modified from a list.
 Option values in the list are shown for the active pane in the current window.
+Key bindings are listed in the order they were bound.
 .Fl Z
 zooms the pane.
 .Fl y
@@ -4630,6 +4631,8 @@ to list from.
 lists only the first matching key.
 .Fl O
 specifies the sort order: one of
+.Ql creation
+(the order the keys were bound),
 .Ql key ,
 .Ql modifier ,
 .Ql name
@@ -4644,7 +4647,9 @@ is given, there are two forms: the default lists keys as
 commands;
 .Fl N
 lists only keys with attached notes and shows only the key and note for each
-key.
+key, in the order the keys were bound unless
+.Fl O
+is given.
 .Pp
 With the default form, all key tables are listed unless specified otherwise.
 .Pp

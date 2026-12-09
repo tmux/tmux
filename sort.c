@@ -326,8 +326,12 @@ sort_key_binding_cmp(const void *a0, const void *b0)
 	case SORT_NAME:
 		result = strcasecmp(a->tablename, b->tablename);
 		break;
-	case SORT_ACTIVITY:
 	case SORT_CREATION:
+		result = strcasecmp(a->tablename, b->tablename);
+		if (result == 0)
+			result = sort_number_cmp(a->order, b->order);
+		break;
+	case SORT_ACTIVITY:
 	case SORT_ORDER:
 	case SORT_SIZE:
 	case SORT_Z:

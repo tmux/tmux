@@ -106,6 +106,7 @@
 	" 'Right' 'r' {resize-pane -x50% -y100%; move-pane -P centre-right}"
 
 static int key_bindings_cmp(struct key_binding *, struct key_binding *);
+static u_int key_bindings_next_order;
 RB_GENERATE_STATIC(key_bindings, key_binding, entry, key_bindings_cmp);
 static int key_table_cmp(struct key_table *, struct key_table *);
 RB_GENERATE_STATIC(key_tables, key_table, entry, key_table_cmp);
@@ -225,8 +226,9 @@ key_bindings_add(const char *name, key_code key, const char *note, int repeat,
     struct cmd_list *cmdlist)
 {
 	struct key_table	*table;
-	struct key_binding	*bd;
+	struct key_binding	*bd, *dd;
 	char			*s;
+	u_int			 order;
 
 	table = key_bindings_get_table(name, 1);
 
@@ -242,13 +244,20 @@ key_bindings_add(const char *name, key_code key, const char *note, int repeat,
 		}
 		return;
 	}
+	/* A key bound again keeps its place, as does a default key. */
 	if (bd != NULL) {
+		order = bd->order;
 		RB_REMOVE(key_bindings, &table->key_bindings, bd);
 		key_bindings_free(bd);
-	}
+	} else if ((dd = key_bindings_get_default(table,
+	    key & ~KEYC_MASK_FLAGS)) != NULL)
+		order = dd->order;
+	else
+		order = key_bindings_next_order++;
 
 	bd = xcalloc(1, sizeof *bd);
 	bd->key = (key & ~KEYC_MASK_FLAGS);
+	bd->order = order;
 	bd->tablename = table->name;
 	if (note != NULL)
 		bd->note = xstrdup(note);
@@ -370,6 +379,7 @@ key_bindings_init_done(__unused struct cmdq_item *item, __unused void *data)
 			if (bd->note != NULL)
 				new_bd->note = xstrdup(bd->note);
 			new_bd->flags = bd->flags;
+			new_bd->order = bd->order;
 			new_bd->cmdlist = bd->cmdlist;
 			new_bd->cmdlist->references++;
 			RB_INSERT(key_bindings, &table->default_key_bindings,
