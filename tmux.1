@@ -5397,19 +5397,14 @@ for all terminal types matching
 The terminal entry value is passed through
 .Xr strunvis 3
 before interpretation.
-.It Xo Ic unicode\-cluster\-wide
-.Op Cm on | off | separate
+.It Xo Ic unicode\-cluster\-width
+.Op Cm 1 | 2 | separate
 .Xc
 How to handle Unicode clusters such as an Indic conjunct (a consonant, a
 virama and another consonant) or a consonant and vowel sign.
 Terminals do not agree on the width of these.
-When set to
-.Cm on ,
-the characters are joined into one character two columns wide, as Ghostty
-draws them.
-When
-.Cm off ,
-they are joined into one character one column wide, as kitty draws them.
+When set to 1 or 2, the characters are joined into one character of that
+many columns: kitty draws them as 1 and Ghostty as 2.
 When
 .Cm separate ,
 the default, each character has its own width.

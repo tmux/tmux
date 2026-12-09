@@ -1,8 +1,9 @@
 #!/bin/sh
 
 # The command prompt must put the cursor after Indic clusters joined by
-# unicode-cluster-wide, draw all of them and what follows them, and put the
-# cursor for a mouse click at the start of a cell.
+# unicode-cluster-width, draw all of them and what follows them, draw none of a
+# cluster which does not fit at the right edge, and put the cursor for a mouse
+# click at the start of a cell.
 
 PATH=/bin:/usr/bin
 TERM=screen
@@ -29,14 +30,15 @@ start()
 	$OUT new -d -x40 -y4 'exec sleep 1000' || exit 1
 	for t in "$IN" "$OUT"; do
 		$t set -s codepoint-widths "$WIDTHS" || exit 1
-		$t set -s unicode-cluster-wide "$mode" || exit 1
+		$t set -s unicode-cluster-width "$mode" || exit 1
 	done
 	$IN set -g status-position top || exit 1
 	$IN set -g mouse on || exit 1
+	$IN set -g status-keys emacs || exit 1
 	$OUT set -g status off || exit 1
 	$OUT respawn-pane -k "TMUX= exec $IN attach" || exit 1
 	sleep 1
-	$IN command-prompt -b -p '>' 'set -g @result "%%"' || exit 1
+	$IN command-prompt -b -p '>' -I "$2" 'set -g @result "%%"' || exit 1
 	sleep 0.5
 }
 
@@ -58,6 +60,23 @@ check()
 	line=$($OUT capture-pane -p -S0 -E0 | sed 's/ *$//')
 	if [ "$actual" != "$cursor" ] || [ "$line" != "> $text" ]; then
 		echo "[FAIL] $1 $2: cursor $actual (want $cursor), [$line]"
+		exit_status=1
+	fi
+	stop
+}
+
+# Start with text which runs past the right edge, go to the start and check
+# the line.
+edge()
+{
+	text=$(printf "$2"); want=$(printf "$3")
+
+	start "$1" "$text"
+	$OUT send-keys C-a || exit 1
+	sleep 1
+	line=$($OUT capture-pane -p -S0 -E0 | sed 's/ *$//')
+	if [ "$line" != "$want" ]; then
+		echo "[FAIL] $1 $2: [$line], expected [$want]"
 		exit_status=1
 	fi
 	stop
@@ -85,18 +104,23 @@ click()
 	stop
 }
 
-check off "$KA$VIRAMA${TA}X" 4
-check on "$KA$VIRAMA${TA}X" 5
-check off "$KA$AA${KA}${AA}X" 5
-check on "$KA$AA${KA}${AA}X" 7
+check 1 "$KA$VIRAMA${TA}X" 4
+check 2 "$KA$VIRAMA${TA}X" 5
+check 1 "$KA$AA${KA}${AA}X" 5
+check 2 "$KA$AA${KA}${AA}X" 7
 check separate "$KA$VIRAMA${TA}X" 5
 check separate "$KA$AA${KA}${AA}X" 5
 
 # Nothing after the last cluster.
-check off "$KA$VIRAMA$TA" 3
-check on "$KA$VIRAMA$TA$AA" 4
+check 1 "$KA$VIRAMA$TA" 3
+check 2 "$KA$VIRAMA$TA$AA" 4
 
-click off "$KA$VIRAMA${TA}X" 3 "$KA$VIRAMA${TA}ZX"
-click on "$KA$VIRAMA${TA}X" 4 "$KA$VIRAMA${TA}ZX"
+# A cluster two columns wide in the last column is not drawn.
+ZEROS=0000000000000000000000000000000000000
+edge 2 "$ZEROS$KA$VIRAMA${TA}Y" "> $ZEROS"
+edge 1 "$ZEROS$KA$VIRAMA${TA}Y" "> $ZEROS$KA$VIRAMA$TA"
+
+click 1 "$KA$VIRAMA${TA}X" 3 "$KA$VIRAMA${TA}ZX"
+click 2 "$KA$VIRAMA${TA}X" 4 "$KA$VIRAMA${TA}ZX"
 
 exit $exit_status

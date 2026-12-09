@@ -3,7 +3,7 @@
 . ./input-common.inc
 
 # Indic conjuncts (consonant, virama, consonant) and spacing marks are joined
-# into one cell when unicode-cluster-wide is on (two columns) or off (one
+# into one cell when unicode-cluster-width is 2 (two columns) or 1 (one
 # column). With separate, the default, each character has its own width.
 
 KA='\340\244\225'
@@ -28,7 +28,7 @@ WIDTHS="$BASE,U+093E=0"
 
 $TMUX new-session -d -s test-setup "$INPUT_HOLD" || exit 1
 $TMUX set -s codepoint-widths "$WIDTHS" || exit 1
-$TMUX set -s unicode-cluster-wide on || exit 1
+$TMUX set -s unicode-cluster-width 2 || exit 1
 
 start_pane conjunct 10 3 "$KA$VIRAMA${TA}X"
 check_capture conjunct 'क्तX'
@@ -133,7 +133,7 @@ check_format '#{=3:@style}' 'aक्#[fg=red]त'
 check_format '#{=-1:@style}' '#[fg=red]b'
 
 # Off: the conjunct is still one cell, but one column wide.
-$TMUX set -s unicode-cluster-wide off || exit 1
+$TMUX set -s unicode-cluster-width 1 || exit 1
 
 start_pane narrow 10 3 "$KA$VIRAMA${TA}X"
 check_capture narrow 'क्तX'
@@ -212,7 +212,7 @@ check_format '#{w:@tone}' 4
 
 # Separate: tmux's usual rules, so the second consonant gets its own cell and
 # the formats count each character.
-$TMUX set -s unicode-cluster-wide separate || exit 1
+$TMUX set -s unicode-cluster-width separate || exit 1
 
 start_pane separate 10 3 "$KA$VIRAMA${TA}X"
 check_capture separate 'क्तX'
@@ -226,7 +226,7 @@ check_cursor separate-sign '4,0'
 check_format '#{w:@text}' 4
 check_format '#{p6:@text}' 'लक्ताX  '
 
-$TMUX set -su unicode-cluster-wide || exit 1
-[ "$($TMUX show -sv unicode-cluster-wide)" = separate ] || exit 1
+$TMUX set -su unicode-cluster-width || exit 1
+[ "$($TMUX show -sv unicode-cluster-width)" = separate ] || exit 1
 
 exit $exit_status

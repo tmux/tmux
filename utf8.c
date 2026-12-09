@@ -957,20 +957,22 @@ u_int
 utf8_add_to_cell(struct utf8_data *last, const struct utf8_data *ud,
     int *joined)
 {
-	u_int	width = last->width, added;
+	u_int	width, added;
 
 	if (last->size != 0 &&
 	    last->size + ud->size <= sizeof last->data &&
-	    utf8_starts_cluster(last) &&
-	    (utf8_join(last, ud, &width) ||
-	    (ud->width == 0 && !utf8_is_vs(ud)))) {
-		memcpy(last->data + last->size, ud->data, ud->size);
-		last->size += ud->size;
-		last->have = last->size;
-		added = width - last->width;
-		last->width = width;
-		*joined = 1;
-		return (added);
+	    utf8_starts_cluster(last)) {
+		width = last->width;
+		if (utf8_join(last, ud, &width) ||
+		    (ud->width == 0 && !utf8_is_vs(ud))) {
+			memcpy(last->data + last->size, ud->data, ud->size);
+			last->size += ud->size;
+			last->have = last->size;
+			added = width - last->width;
+			last->width = width;
+			*joined = 1;
+			return (added);
+		}
 	}
 	memcpy(last, ud, sizeof *last);
 	*joined = 0;

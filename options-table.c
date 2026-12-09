@@ -110,8 +110,8 @@ static const char *options_table_destroy_unattached_list[] = {
 static const char *options_table_detach_on_destroy_list[] = {
 	"off", "on", "no-detached", "previous", "next", NULL
 };
-static const char *options_table_unicode_cluster_wide_list[] = {
-	"off", "on", "separate", NULL
+static const char *options_table_unicode_cluster_width_list[] = {
+	"1", "2", "separate", NULL
 };
 static const char *options_table_extended_keys_list[] = {
 	"off", "on", "always", NULL
@@ -829,14 +829,14 @@ const struct options_table_entry options_table[] = {
 	  .text = "Light theme colour for magenta."
 	},
 
-	{ .name = "unicode-cluster-wide",
+	{ .name = "unicode-cluster-width",
 	  .type = OPTIONS_TABLE_CHOICE,
 	  .scope = OPTIONS_TABLE_SERVER,
-	  .choices = options_table_unicode_cluster_wide_list,
+	  .choices = options_table_unicode_cluster_width_list,
 	  .default_num = UNICODE_CLUSTER_SEPARATE,
 	  .text = "How to handle Unicode clusters such as Indic conjuncts: "
-		  "joined and two columns wide, joined and one column wide, "
-		  "or each character separately."
+		  "joined and one or two columns wide, or each character "
+		  "separately."
 	},
 
 	{ .name = "user-keys",

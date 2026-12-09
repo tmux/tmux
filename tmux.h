@@ -144,8 +144,8 @@ struct winlink;
 #define VISUAL_BOTH 2
 
 /* Unicode cluster option values. */
-#define UNICODE_CLUSTER_OFF 0
-#define UNICODE_CLUSTER_ON 1
+#define UNICODE_CLUSTER_NARROW 0
+#define UNICODE_CLUSTER_WIDE 1
 #define UNICODE_CLUSTER_SEPARATE 2
 
 /* Key modifier bits. */

@@ -210,26 +210,30 @@ static const struct utf8_combined_range utf8_indic_spacing_marks[] = {
 	{ 0x0D4A, 0x0D4C }, { 0x0D57, 0x0D57 }
 };
 
+/* Compare a character with a range for bsearch. */
+static int
+utf8_range_cmp(const void *key, const void *value)
+{
+	int					 wc = *(const int *)key;
+	const struct utf8_combined_range	*range = value;
+
+	if (wc < range->first)
+		return (-1);
+	if (wc > range->last)
+		return (1);
+	return (0);
+}
+
 /* Is this character in a sorted range table? */
 static int
 utf8_in_ranges(const struct utf8_data *ud,
     const struct utf8_combined_range *table, u_int n)
 {
-	u_int	lo = 0, hi = n, mid;
 	int	wc;
 
 	if (utf8_towc(ud, &wc) != UTF8_DONE)
 		return (0);
-	while (lo < hi) {
-		mid = (lo + hi) / 2;
-		if (wc < table[mid].first)
-			hi = mid;
-		else if (wc > table[mid].last)
-			lo = mid + 1;
-		else
-			return (1);
-	}
-	return (0);
+	return (bsearch(&wc, table, n, sizeof *table, utf8_range_cmp) != NULL);
 }
 
 /* Is this an Indic spacing mark? */
@@ -340,18 +344,18 @@ utf8_is_indic_conjunct(const struct utf8_data *last,
 	return (off == last->size && linked && !broken);
 }
 
-/* The unicode-cluster-wide option, kept here as it is needed so often. */
+/* The unicode-cluster-width option, kept here as it is needed so often. */
 static int	utf8_cluster_mode_value = UNICODE_CLUSTER_SEPARATE;
 
-/* Update the unicode-cluster-wide option when it changes. */
+/* Update the unicode-cluster-width option when it changes. */
 void
 utf8_update_cluster_mode(void)
 {
 	utf8_cluster_mode_value = options_get_number(global_options,
-	    "unicode-cluster-wide");
+	    "unicode-cluster-width");
 }
 
-/* Get the unicode-cluster-wide option. */
+/* Get the unicode-cluster-width option. */
 int
 utf8_cluster_mode(void)
 {
@@ -388,7 +392,7 @@ utf8_join(const struct utf8_data *last, const struct utf8_data *ud,
 	    (!utf8_is_indic_spacing_mark(&one) || !utf8_is_indic_letter(last)))
 		return (0);
 	*width = last->width;
-	if (*width == 1 && mode == UNICODE_CLUSTER_ON)
+	if (*width == 1 && mode == UNICODE_CLUSTER_WIDE)
 		*width = 2;
 	return (1);
 }
