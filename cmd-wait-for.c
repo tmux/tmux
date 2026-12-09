@@ -1,4 +1,4 @@
-/* $OpenBSD: cmd-wait-for.c,v 1.25 2026/10/09 13:12:14 nicm Exp $ */
+/* $OpenBSD: cmd-wait-for.c,v 1.26 2026/12/09 18:18:24 nicm Exp $ */
 
 /*
  * Copyright (c) 2013 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -53,6 +53,7 @@ struct wait_event_item {
 	char				*name;
 	char				*filter;
 	int				 verbose;
+	int				 firing;
 	TAILQ_ENTRY(wait_event_item)	 entry;
 };
 static TAILQ_HEAD(, wait_event_item) wait_event_items =
@@ -232,8 +233,13 @@ cmd_wait_for_event_cb(__unused const char *name, struct event_payload *ep,
 	char			*expanded;
 	int			 flag;
 
-	if (wei->verbose)
+	if (wei->firing)
+		return;
+	if (wei->verbose) {
+		wei->firing = 1;
 		cmd_wait_for_event_print(wei, ep);
+		wei->firing = 0;
+	}
 
 	if (wei->filter != NULL) {
 		ft = format_create(cmdq_get_client(wei->item), wei->item,
