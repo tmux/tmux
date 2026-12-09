@@ -1,4 +1,4 @@
-/* $OpenBSD: prompt.c,v 1.13 2026/12/09 11:53:05 nicm Exp $ */
+/* $OpenBSD: prompt.c,v 1.14 2026/12/09 16:10:26 nicm Exp $ */
 
 /*
  * Copyright (c) 2026 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -92,8 +92,6 @@ static struct format_tree *prompt_format_tree(struct prompt *);
 static char	*prompt_expand1(struct prompt *, struct format_tree *);
 static void	 prompt_effective_style(struct prompt *, struct style *,
 		     struct format_tree *);
-static void	 prompt_layout(struct prompt *, u_int, u_int,
-		     struct prompt_layout *, char **, struct style *);
 static int	 prompt_replace_complete(struct prompt *, const char *);
 
 /* Get prompt flags as a string. */
@@ -372,24 +370,23 @@ prompt_redraw_character(struct screen_write_ctx *ctx, u_int offset,
 	return (1);
 }
 
-/*
- * Redraw quote indicator '^' if necessary. Return 1 if can continue redrawing,
- * 0 otherwise.
- */
-static int
-prompt_redraw_quote(const struct prompt *pr, u_int pcursor, u_int input_x,
-    struct screen_write_ctx *ctx, u_int offset, u_int pw, u_int *w,
-    struct grid_cell *gc)
+/* Get the input for display, inserting the quote indicator at the cursor. */
+static const struct utf8_data *
+prompt_display_buffer(struct prompt *pr, struct utf8_data **copy)
 {
-	struct utf8_data	ud;
+	size_t	len;
 
-	if (pr->flags & PROMPT_QUOTENEXT &&
-	    pcursor >= offset &&
-	    ctx->s->cx == input_x + pcursor - offset) {
-		utf8_set(&ud, '^');
-		return (prompt_redraw_character(ctx, offset, pw, w, gc, &ud));
-	}
-	return (1);
+	*copy = NULL;
+	if (~pr->flags & PROMPT_QUOTENEXT)
+		return (pr->buffer);
+
+	len = utf8_strlen(pr->buffer);
+	*copy = xreallocarray(NULL, len + 2, sizeof **copy);
+	memcpy(*copy, pr->buffer, pr->index * sizeof **copy);
+	utf8_set(*copy + pr->index, '^');
+	memcpy(*copy + pr->index + 1, pr->buffer + pr->index,
+	    (len - pr->index + 1) * sizeof **copy);
+	return (*copy);
 }
 
 /* Trim a completion label to whole characters and return its visible width. */
@@ -500,8 +497,8 @@ prompt_effective_style(struct prompt *pr, struct style *sy,
 
 /* Work out where the editable prompt content appears. */
 static void
-prompt_layout(struct prompt *pr, u_int ax, u_int aw, struct prompt_layout *pl,
-    char **expanded, struct style *sy)
+prompt_layout(struct prompt *pr, const struct utf8_data *input, u_int ax,
+    u_int aw, struct prompt_layout *pl, char **expanded, struct style *sy)
 {
 	char	*local = NULL;
 	struct format_tree *ft;
@@ -531,10 +528,8 @@ prompt_layout(struct prompt *pr, u_int ax, u_int aw, struct prompt_layout *pl,
 	if (pl->label_width > aw)
 		pl->label_width = aw;
 
-	pcursor = utf8_strwidth(pr->buffer, pr->index);
-	pwidth = utf8_strwidth(pr->buffer, -1);
-	if (pr->flags & PROMPT_QUOTENEXT)
-		pwidth++;
+	pcursor = utf8_strwidth(input, pr->index);
+	pwidth = utf8_strwidth(input, -1);
 
 	avail = aw - pl->label_width;
 	if (avail == 0) {
@@ -558,7 +553,7 @@ prompt_layout(struct prompt *pr, u_int ax, u_int aw, struct prompt_layout *pl,
 	}
 
 	pl->content_width = pl->label_width + pl->input_width;
-	if (pr->buffer[pr->index].size == 0 &&
+	if (input[pr->index].size == 0 &&
 	    pl->cursor_x == pl->content_width &&
 	    pl->content_width < aw)
 		pl->content_width++;
@@ -665,11 +660,15 @@ prompt_draw(struct prompt *pr, struct prompt_draw_data *pd)
 	struct grid_cell	 gc;
 	struct prompt_layout	 pl;
 	struct style		 sy;
-	u_int			 i, width, pcursor;
+	const struct utf8_data	*input;
+	struct utf8_data	*copy;
+	u_int			 width;
+	size_t			 i;
 	char			*expanded;
 
 	prompt_set_cursor(pr, ctx->s);
-	prompt_layout(pr, ax, aw, &pl, &expanded, &sy);
+	input = prompt_display_buffer(pr, &copy);
+	prompt_layout(pr, input, ax, aw, &pl, &expanded, &sy);
 	memcpy(&gc, &sy.gc, sizeof gc);
 	cx = pd->cursor_x;
 	*cx = pl.cursor_x;
@@ -678,9 +677,7 @@ prompt_draw(struct prompt *pr, struct prompt_draw_data *pd)
 	if (sy.fill != 8)
 		screen_write_clearcharacter(ctx, aw, sy.fill);
 
-	pcursor = utf8_strwidth(pr->buffer, pr->index);
-
-	if (pr->buffer[pr->index].size == 0 && pl.cursor_x - ax < aw) {
+	if (input[pr->index].size == 0 && pl.cursor_x - ax < aw) {
 		screen_write_cursormove(ctx, pl.cursor_x, py, 0);
 		prompt_draw_space(ctx, &gc);
 	}
@@ -693,20 +690,15 @@ prompt_draw(struct prompt *pr, struct prompt_draw_data *pd)
 
 		screen_write_cursormove(ctx, pl.input_x, py, 0);
 		width = 0;
-		for (i = 0; pr->buffer[i].size != 0; i++) {
-			if (!prompt_redraw_quote(pr, pcursor, pl.input_x,
-			    ctx, pl.input_offset, pl.input_width, &width,
-			    &gc))
-				break;
+		for (i = 0; input[i].size != 0; i++) {
 			if (!prompt_redraw_character(ctx, pl.input_offset,
-			    pl.input_width, &width, &gc, &pr->buffer[i]))
+			    pl.input_width, &width, &gc, &input[i]))
 				break;
 		}
-		prompt_redraw_quote(pr, pcursor, pl.input_x, ctx,
-		    pl.input_offset, pl.input_width, &width, &gc);
 
 		prompt_draw_complete(pr, ctx, &pl, py, &gc);
 	}
+	free(copy);
 	free(expanded);
 }
 
@@ -714,45 +706,50 @@ prompt_draw(struct prompt *pr, struct prompt_draw_data *pd)
 enum prompt_key_result
 prompt_mouse(struct prompt *pr, u_int x, u_int ax, u_int aw, int *redraw)
 {
-	struct utf8_data	*ud;
 	enum prompt_key_result	 result;
 	struct prompt_layout	 pl;
 	struct style		 sy;
 	char			*expanded;
+	const struct utf8_data	*input;
+	struct utf8_data	*copy;
 	u_int			 pwidth, width, target;
 	size_t			 idx;
 
 	if (x < ax || x >= ax + aw)
 		return (PROMPT_KEY_NOT_HANDLED);
 
-	prompt_layout(pr, ax, aw, &pl, &expanded, &sy);
+	input = prompt_display_buffer(pr, &copy);
+	prompt_layout(pr, input, ax, aw, &pl, &expanded, &sy);
 	free(expanded);
 
-	if (pl.input_width == 0)
+	if (pl.input_width == 0) {
+		free(copy);
 		return (PROMPT_KEY_HANDLED);
-
-	pwidth = utf8_strwidth(pr->buffer, -1);
-	if (pr->flags & PROMPT_QUOTENEXT)
-		pwidth++;
+	}
 
 	result = prompt_mouse_complete(pr, &pl, x, redraw);
-	if (result != PROMPT_KEY_NOT_HANDLED)
+	if (result != PROMPT_KEY_NOT_HANDLED) {
+		free(copy);
 		return (result);
+	}
 
 	if (x <= pl.input_x)
 		target = pl.input_offset;
 	else
 		target = pl.input_offset + x - pl.input_x;
+	pwidth = utf8_strwidth(input, -1);
 	if (target > pwidth)
 		target = pwidth;
 
 	width = 0;
-	for (idx = 0; pr->buffer[idx].size != 0; idx++) {
-		ud = &pr->buffer[idx];
+	for (idx = 0; input[idx].size != 0; idx++) {
 		if (width >= target)
 			break;
-		width += ud->width;
+		width += input[idx].width;
 	}
+	if (copy != NULL && idx > pr->index)
+		idx--;
+	free(copy);
 	if (pr->flags & PROMPT_COMMANDMODE &&
 	    idx != 0 &&
 	    pr->buffer[idx].size == 0)
