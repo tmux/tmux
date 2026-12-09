@@ -313,9 +313,9 @@ try:
         wait_pane(b"Z", ("queued-rearm",))
 
         # Completing a later request on a second client must leave an earlier
-        # pending request on the first client intact and keep trailing DA1
-        # queued behind it; detaching the second client must flush queued
-        # replies immediately.
+        # pending request on the first client intact and hold the second
+        # reply and trailing DA1 in-place until the first request completes;
+        # detaching the second client must flush queued replies immediately.
         run("set-option", "-g", "@active", "")
         run("bind-key", "-n", "F12", "set-option", "-gF", "@active",
             "#{client_name}")
@@ -341,9 +341,8 @@ try:
             c1 = activate(fd, bool)
             c2 = activate(fd2, lambda n: n and n != c1)
 
-            expected = (b"\033]4;99;rgb:0101/0202/0303\033\\" +
-                b"\033]4;98;rgb:0404/0505/0606\033\\" + da1)
-            reply99 = b"\033]4;99;rgb:0101/0202/0303\033\\"
+            expected = (b"\033]4;98;rgb:0404/0505/0606\033\\" +
+                b"\033]4;99;rgb:0101/0202/0303\033\\" + da1)
             for attempt in range(3):
                 activate(fd, lambda n: n == c1)
                 drain(fd)
@@ -361,14 +360,11 @@ try:
                     f.write(b"\n")
                 read_until(fd2, b"\033]4;99;?\033\\")
 
-                os.write(fd2, reply99)
-                got = wait_file(output, len(reply99), timeout=1)
-                if got != reply99:
-                    continue
+                os.write(fd2, b"\033]4;99;rgb:0101/0202/0303\033\\")
                 time.sleep(.05)
                 with open(output, "rb") as f:
                     got = f.read()
-                if got != reply99:
+                if got != b"":
                     continue
                 os.write(fd, b"\033]4;98;rgb:0404/0505/0606\033\\")
                 got = wait_file(output, len(expected), timeout=1)
