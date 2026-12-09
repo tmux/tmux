@@ -1,4 +1,4 @@
-/* $OpenBSD: tmux.h,v 1.1518 2026/12/08 15:32:02 nicm Exp $ */
+/* $OpenBSD: tmux.h,v 1.1520 2026/12/09 11:53:05 nicm Exp $ */
 
 /*
  * Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -2352,6 +2352,7 @@ struct prompt_create_data {
 	int			 cmode;
 	int			 command_cmode;
 	const char		*message_format;
+	const char		*completion_format;
 	int			 keys;
 	const char		*word_separators;
 
@@ -4327,6 +4328,7 @@ void		 utf8_copy(struct utf8_data *, const struct utf8_data *);
 enum utf8_state	 utf8_open(struct utf8_data *, u_char);
 enum utf8_state	 utf8_append(struct utf8_data *, u_char);
 int		 utf8_isvalid(const char *);
+int		 utf8_ambiguous_is_wide(void);
 size_t		 utf8_strvis(char *, const char *, size_t, int);
 size_t		 utf8_stravis(char **, const char *, int);
 size_t		 utf8_stravisx(char **, const char *, size_t, int);
