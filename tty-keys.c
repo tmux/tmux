@@ -958,7 +958,7 @@ partial_key:
 	if (tty->flags & (TTY_WAITFG|TTY_WAITBG|TTY_OSC52QUERY) ||
 	    tty->flags & (TTY_WINSZQUERY|TTY_WINSZPIXELS) ||
 	    (tty->flags & TTY_ALL_REQUEST_FLAGS) != TTY_ALL_REQUEST_FLAGS ||
-	    !TAILQ_EMPTY(&c->input_requests)) {
+	    input_request_pending(c)) {
 		log_debug("%s: increasing delay (active query)", c->name);
 		if (delay < 500)
 			delay = 500;
@@ -1305,11 +1305,10 @@ static int
 tty_keys_clipboard(struct tty *tty, const char *buf, size_t len, size_t *size,
     int apply)
 {
-	struct client				*c = tty->client;
-	size_t					 end, terminator = 0, needed;
-	char					*copy, *out = NULL, clip = 0;
-	int					 outlen = 0;
-	struct input_request_clipboard_data	 cd;
+	struct client	*c = tty->client;
+	size_t		 end, terminator = 0, needed;
+	char		*copy, *out = NULL, clip = 0;
+	int		 outlen = 0;
 
 	*size = 0;
 
@@ -1394,10 +1393,7 @@ tty_keys_clipboard(struct tty *tty, const char *buf, size_t len, size_t *size,
 
 reply:
 	/* Set reply if any. */
-	cd.buf = out;
-	cd.len = outlen;
-	cd.clip = clip;
-	input_request_reply(c, INPUT_REQUEST_CLIPBOARD, &cd);
+	input_request_clipboard_reply(c, out, outlen, clip);
 
 	/* Create a buffer if requested. */
 	if (tty->flags & TTY_OSC52QUERY) {
@@ -1922,11 +1918,10 @@ static int
 tty_keys_palette(struct tty *tty, const char *buf, size_t len, size_t *size,
     int apply)
 {
-	struct client			 *c = tty->client;
-	u_int				  i;
-	char				  tmp[128], *endptr;
-	int				  idx;
-	struct input_request_palette_data pd;
+	struct client	*c = tty->client;
+	u_int		 i;
+	char		 tmp[128], *endptr;
+	int		 idx, colour;
 
 	*size = 0;
 
@@ -1978,11 +1973,9 @@ tty_keys_palette(struct tty *tty, const char *buf, size_t len, size_t *size,
 		return (0);
 
 	/* Work out the colour. */
-	pd.c = colour_parseX11(endptr + 1);
-	if (pd.c == -1)
+	if ((colour = colour_parseX11(endptr + 1)) == -1)
 		return (0);
-	pd.idx = idx;
-	input_request_reply(c, INPUT_REQUEST_PALETTE, &pd);
+	input_request_palette_reply(c, idx, colour);
 
 	return (0);
 }

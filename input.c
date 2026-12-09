@@ -58,7 +58,8 @@ enum input_end_type {
 	INPUT_END_BEL
 };
 
-/* Request sent by a pane. */
+/* Request barrier or queued local reply on a pane. */
+TAILQ_HEAD(input_requests, input_request);
 struct input_request {
 	struct input_ctx		*ictx;
 	uint64_t			 deadline;
@@ -67,15 +68,20 @@ struct input_request {
 	void			       (*cancel)(void *);
 	void				*data;
 
-	struct client			*c;
-	enum input_request_type		 type;
+	TAILQ_ENTRY(input_request)	 entry;
+};
+#define INPUT_REQUEST_TIMEOUT 500
+
+/* Request sent to a client on behalf of a pane. */
+struct client_request {
+	struct client_requests		*queue;
+	struct input_request		*req;
+
 	enum input_end_type		 end;
 	int				 idx;
 
-	TAILQ_ENTRY(input_request)	 entry;
-	TAILQ_ENTRY(input_request)	 centry;
+	TAILQ_ENTRY(client_request)	 entry;
 };
-#define INPUT_REQUEST_TIMEOUT 500
 
 /* Input parser cell. */
 struct input_cell {
@@ -160,8 +166,8 @@ static void	input_arm_request_timer(struct input_ctx *, uint64_t,
 static void	input_flush_queue(struct input_ctx *);
 static struct input_request *input_request_alloc(struct input_ctx *);
 static void	input_free_request(struct input_request *);
-static int	input_add_request(struct input_ctx *, enum input_request_type,
-		    int);
+static void	input_add_palette_request(struct input_ctx *, int);
+static void	input_add_clipboard_request(struct input_ctx *);
 static int	input_number(char **);
 static int	input_split(struct input_ctx *);
 static size_t	input_csi_parse(struct input_ctx *, const u_char *, size_t);
@@ -3324,7 +3330,7 @@ input_osc_4(struct input_ctx *ictx, const char *p)
 				s = next;
 				continue;
 			}
-			input_add_request(ictx, INPUT_REQUEST_PALETTE, idx);
+			input_add_palette_request(ictx, idx);
 			s = next;
 			continue;
 		}
@@ -3896,7 +3902,7 @@ input_osc_52_reply(struct input_ctx *ictx, char clip)
 		input_queue_reply(ictx, reply);
 		return;
 	}
-	input_add_request(ictx, INPUT_REQUEST_CLIPBOARD, 0);
+	input_add_clipboard_request(ictx);
 }
 
 /*
@@ -4161,21 +4167,23 @@ input_request_complete(struct input_request *ir, char *reply)
 	input_flush_queue(ictx);
 }
 
-/* Cancel callback when a pane barrier is destroyed or times out. */
+/* Cancel callback when a client request barrier is destroyed or times out. */
 static void
-input_cancel_request(void *data)
+input_cancel_client_request(void *data)
 {
-	struct input_request	*ir = data;
+	struct client_request	*cr = data;
 
-	TAILQ_REMOVE(&ir->c->input_requests, ir, centry);
+	TAILQ_REMOVE(cr->queue, cr, entry);
+	free(cr);
 }
 
-/* Detach and complete a client-tracked request. */
+/* Detach and complete a client request. */
 static void
-input_finish_request(struct input_request *ir, char *reply)
+input_finish_client_request(struct client_request *cr, char *reply)
 {
-	TAILQ_REMOVE(&ir->c->input_requests, ir, centry);
-	input_request_complete(ir, reply);
+	TAILQ_REMOVE(cr->queue, cr, entry);
+	input_request_complete(cr->req, reply);
+	free(cr);
 }
 
 /* Find most recently active client viewing the pane's window. */
@@ -4205,107 +4213,120 @@ input_find_request_client(struct input_ctx *ictx)
 	return (c);
 }
 
-/* Add a request. */
-static int
-input_add_request(struct input_ctx *ictx, enum input_request_type type, int idx)
+/* Create a client-tracked request backed by a pane request barrier. */
+static struct client_request *
+input_create_client_request(struct input_ctx *ictx,
+    struct client_requests *queue)
+{
+	struct client_request	*cr;
+
+	cr = xcalloc(1, sizeof *cr);
+	cr->queue = queue;
+	cr->end = ictx->input_end;
+	cr->req = input_request_create(ictx, INPUT_REQUEST_TIMEOUT,
+	    input_cancel_client_request, cr);
+	TAILQ_INSERT_TAIL(queue, cr, entry);
+
+	return (cr);
+}
+
+/* Add a palette (OSC 4) request. */
+static void
+input_add_palette_request(struct input_ctx *ictx, int idx)
 {
 	struct client		*c;
-	struct input_request	*ir;
+	struct client_request	*cr;
 	char			 s[64];
 
 	if ((c = input_find_request_client(ictx)) == NULL)
-		return (-1);
+		return;
 
-	ir = input_request_create(ictx, INPUT_REQUEST_TIMEOUT,
-	    input_cancel_request, NULL);
-	ir->data = ir;
-	ir->c = c;
-	ir->type = type;
-	ir->idx = idx;
-	ir->end = ictx->input_end;
-	TAILQ_INSERT_TAIL(&c->input_requests, ir, centry);
+	cr = input_create_client_request(ictx, &c->palette_requests);
+	cr->idx = idx;
 
-	switch (type) {
-	case INPUT_REQUEST_PALETTE:
-		xsnprintf(s, sizeof s, "\033]4;%d;?\033\\", idx);
-		tty_puts(&c->tty, s);
-		break;
-	case INPUT_REQUEST_CLIPBOARD:
-		tty_putcode_ss(&c->tty, TTYC_MS, "", "?");
-		break;
-	case INPUT_REQUEST_QUEUE:
-		break;
-	}
-
-	return (0);
+	xsnprintf(s, sizeof s, "\033]4;%d;?\033\\", idx);
+	tty_puts(&c->tty, s);
 }
 
-/* Format a palette reply. */
-static char *
-input_request_palette_reply(struct input_request *ir, void *data)
+/* Add a clipboard (OSC 52) request. */
+static void
+input_add_clipboard_request(struct input_ctx *ictx)
 {
-	struct input_request_palette_data	*pd = data;
+	struct client	*c;
 
-	return (input_osc_colour_format(4, pd->idx, pd->c, ir->end));
+	if ((c = input_find_request_client(ictx)) == NULL)
+		return;
+
+	input_create_client_request(ictx, &c->clipboard_requests);
+	tty_putcode_ss(&c->tty, TTYC_MS, "", "?");
 }
 
-/* Handle a clipboard reply and return the formatted reply string. */
-static char *
-input_request_clipboard_reply(struct input_request *ir, void *data)
-{
-	struct input_request_clipboard_data	*cd = data;
-	int					 state;
-	char					*copy;
-
-	state = options_get_number(global_options, "get-clipboard");
-	if (state == 0 || state == 1)
-		return (NULL);
-	if (state == 3 && cd->len != 0) {
-		copy = xmalloc(cd->len);
-		memcpy(copy, cd->buf, cd->len);
-		paste_add(NULL, copy, cd->len);
-	}
-	if (input_get_event(ir->ictx) == NULL)
-		return (NULL);
-
-	return (input_clipboard_format(cd->buf, cd->len,
-	    input_end_string(ir->end), cd->clip));
-}
-
-/* Handle a reply to a request. */
+/* Handle a palette reply from a client. */
 void
-input_request_reply(struct client *c, enum input_request_type type, void *data)
+input_request_palette_reply(struct client *c, int idx, int colour)
 {
-	struct input_request			*ir, *ir1, *found = NULL;
-	struct input_request_palette_data	*pd = data;
-	char					*reply = NULL;
+	struct client_request	*cr, *cr1, *found = NULL;
+	char			*reply;
 
-	TAILQ_FOREACH_SAFE(ir, &c->input_requests, centry, ir1) {
-		if (ir->type == type &&
-		    (type != INPUT_REQUEST_PALETTE || pd->idx == ir->idx)) {
-			found = ir;
+	TAILQ_FOREACH_SAFE(cr, &c->palette_requests, entry, cr1) {
+		if (cr->idx == idx) {
+			found = cr;
 			break;
 		}
-		input_finish_request(ir, NULL);
+		input_finish_client_request(cr, NULL);
 	}
 	if (found == NULL)
 		return;
 
-	if (found->type == INPUT_REQUEST_PALETTE)
-		reply = input_request_palette_reply(found, data);
-	else if (found->type == INPUT_REQUEST_CLIPBOARD)
-		reply = input_request_clipboard_reply(found, data);
-	input_finish_request(found, reply);
+	reply = input_osc_colour_format(4, idx, colour, found->end);
+	input_finish_client_request(found, reply);
+}
+
+/* Handle a clipboard reply from a client. */
+void
+input_request_clipboard_reply(struct client *c, const char *buf, size_t len,
+    char clip)
+{
+	struct client_request	*cr;
+	int			 state;
+	char			*copy, *reply = NULL;
+
+	if ((cr = TAILQ_FIRST(&c->clipboard_requests)) == NULL)
+		return;
+
+	state = options_get_number(global_options, "get-clipboard");
+	if (state != 0 && state != 1) {
+		if (state == 3 && len != 0) {
+			copy = xmalloc(len);
+			memcpy(copy, buf, len);
+			paste_add(NULL, copy, len);
+		}
+		if (input_get_event(cr->req->ictx) != NULL) {
+			reply = input_clipboard_format(buf, len,
+			    input_end_string(cr->end), clip);
+		}
+	}
+	input_finish_client_request(cr, reply);
+}
+
+/* Return whether the client has any pending pane requests. */
+int
+input_request_pending(struct client *c)
+{
+	return (!TAILQ_EMPTY(&c->palette_requests) ||
+	    !TAILQ_EMPTY(&c->clipboard_requests));
 }
 
 /* Cancel pending requests for client. */
 void
 input_cancel_requests(struct client *c)
 {
-	struct input_request	*ir, *ir1;
+	struct client_request	*cr, *cr1;
 
-	TAILQ_FOREACH_SAFE(ir, &c->input_requests, centry, ir1)
-		input_finish_request(ir, NULL);
+	TAILQ_FOREACH_SAFE(cr, &c->palette_requests, entry, cr1)
+		input_finish_client_request(cr, NULL);
+	TAILQ_FOREACH_SAFE(cr, &c->clipboard_requests, entry, cr1)
+		input_finish_client_request(cr, NULL);
 }
 
 /* Report current theme. */
