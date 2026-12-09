@@ -1,4 +1,4 @@
-/* $OpenBSD: cmd-wait-for.c,v 1.26 2026/12/09 18:18:24 nicm Exp $ */
+/* $OpenBSD: cmd-wait-for.c,v 1.27 2026/12/09 18:20:04 nicm Exp $ */
 
 /*
  * Copyright (c) 2013 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -303,11 +303,17 @@ static enum cmd_retval
 cmd_wait_for_event_list(struct cmdq_item *item, const char *name)
 {
 	struct wait_event_item	*wei;
+	char		       **names = NULL;
+	int			 count = 0, i;
 
 	TAILQ_FOREACH(wei, &wait_event_items, entry) {
-		if (strcmp(wei->name, name) == 0)
-			cmdq_print(item, "%s", cmd_wait_for_client_name(wei));
+		if (strcmp(wei->name, name) != 0)
+			continue;
+		cmd_append_argv(&count, &names, cmd_wait_for_client_name(wei));
 	}
+	for (i = 0; i < count; i++)
+		cmdq_print(item, "%s", names[i]);
+	cmd_free_argv(count, names);
 
 	return (CMD_RETURN_NORMAL);
 }
