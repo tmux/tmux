@@ -535,7 +535,8 @@ client_signal(int sig)
 			}
 		}
 	} else if (!client_attached) {
-		if (sig == SIGTERM || sig == SIGHUP)
+		if (sig == SIGTERM || sig == SIGHUP ||
+		    (sig == SIGINT && (~client_flags & CLIENT_CONTROL)))
 			proc_exit(client_proc);
 	} else {
 		switch (sig) {
@@ -570,9 +571,17 @@ client_signal(int sig)
 /* Callback for file write error or close. */
 static void
 client_file_check_cb(__unused struct client *c, __unused const char *path,
-    __unused int error, __unused int closed, __unused struct evbuffer *buffer,
+    int error, __unused int closed, __unused struct evbuffer *buffer,
     __unused void *data)
 {
+	if (!client_attached && (~client_flags & CLIENT_CONTROL) &&
+	    error != 0) {
+		if (error != EPIPE)
+			client_exitval = 1;
+		client_exitflag = 1;
+		proc_exit(client_proc);
+		return;
+	}
 	if (client_exitflag)
 		client_exit();
 }
