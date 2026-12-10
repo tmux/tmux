@@ -26,13 +26,14 @@ fail()
 	exit 1
 }
 
-# Exercise terminal input and keys queued on a different sender client.
+# Exercise terminal, client-injected and directly targeted pane keys.
 check_order()
 {
 	transport=$1
 	sequence=$2
 	label="$transport $sequence"
 	$TMUX select-window -t "$wid" || exit 1
+	$TMUX select-pane -t "$host" || exit 1
 	$TMUX switch-client -c "$client" -t "$sid" || exit 1
 	$TMUX set -g @created_session '' || exit 1
 	$TMUX set -g @created_window '' || exit 1
@@ -46,6 +47,22 @@ check_order()
 		;;
 	injected)
 		$TMUX send-keys -K -c "$client" $sequence || exit 1
+		;;
+	direct|inactive)
+		if [ "$transport" = inactive ]; then
+			$TMUX select-pane -t "$other" || exit 1
+		fi
+		$TMUX send-keys -t "$host" $sequence || exit 1
+		;;
+	literal|hex)
+		text=$(printf '%s' "$sequence" | sed 's/ Enter$//;s/ //g')
+		if [ "$transport" = literal ]; then
+			$TMUX send-keys -lt "$host" \
+			    "$(printf '%s\r' "$text")" || exit 1
+		else
+			bytes=$(printf '%s\r' "$text" | od -An -tx1)
+			$TMUX send-keys -Ht "$host" $bytes || exit 1
+		fi
 		;;
 	esac
 	case "$sequence" in
@@ -79,6 +96,7 @@ $TMUX set -g default-command cat || exit 1
 host=$($TMUX display -p '#{pane_id}')
 sid=$($TMUX display -p '#{session_id}')
 wid=$($TMUX display -p '#{window_id}')
+other=$($TMUX split-window -d -P -F '#{pane_id}' -t "$host" cat) || exit 1
 $TMUX set-hook -g after-new-session \
     'set -gF @created_session "#{session_id}"' || exit 1
 $TMUX set-hook -g after-new-window \
@@ -87,10 +105,21 @@ $TMUX2 new -d -s out -x 80 -y 24 "$TMUX attach -t host" || exit 1
 wait_for_clients 1 $TMUX || fail "client did not attach"
 client=$($TMUX list-clients -F '#{client_name}')
 
-for input in terminal injected; do
+for input in terminal injected direct literal hex inactive; do
 	for keys in 's Enter' 'w Enter' 's w Enter'; do
 		check_order "$input" "$keys"
 	done
 done
+
+# A hook may remove the target before the remaining direct keys are delivered.
+$TMUX select-window -t "$wid" || exit 1
+$TMUX select-pane -t "$host" || exit 1
+$TMUX switch-client -c "$client" -t "$sid" || exit 1
+$TMUX choose-tree -t "$host" -sN || exit 1
+$TMUX set-hook -g after-new-session "kill-pane -t '$host'" || exit 1
+$TMUX send-keys -t "$host" s Enter || exit 1
+wait_for_output 1 $TMUX display -p -t "$wid" '#{window_panes}' ||
+    fail "hook did not remove the target pane"
+$TMUX has -t "$sid" || fail "server exited after the target pane was removed"
 
 exit 0
