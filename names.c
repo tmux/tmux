@@ -1,4 +1,4 @@
-/* $OpenBSD: names.c,v 1.48 2026/06/29 18:17:28 nicm Exp $ */
+/* $OpenBSD: names.c,v 1.49 2026/12/10 07:58:20 nicm Exp $ */
 
 /*
  * Copyright (c) 2009 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -164,7 +164,7 @@ parse_window_name(const char *in)
 			*ptr-- = '\0';
 	}
 
-	if (*name == '/')
+	if (PATH_IS_ABSOLUTE(name))
 		name = basename(name);
 	name = clean_name(name, 0);
 	free(copy);
