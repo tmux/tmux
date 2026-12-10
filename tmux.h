@@ -1255,6 +1255,8 @@ enum pane_lines {
 #define PANE_BORDER_TYPE_JOINED 0
 #define PANE_BORDER_TYPE_SEPARATE 1
 #define PANE_BORDER_TYPE_SEPARATE_ACTIVE 2
+#define PANE_BORDER_TYPE_JOINED_ACTIVE 3
+#define PANE_BORDER_TYPE_JOINED_ACTIVE_ONLY 4
 
 /* Mode returned by window_pane_mode function. */
 #define WINDOW_PANE_NO_MODE 0
