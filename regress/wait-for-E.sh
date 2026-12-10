@@ -13,17 +13,17 @@ OUT=$(test_tmpdir)
 TMUX_TMPDIR="$OUT"
 export TMUX_TMPDIR
 TMUX="$TEST_TMUX -LtestA$$ -f/dev/null"
+TMUX2="$TEST_TMUX -LtestB$$ -f/dev/null"
 
 fail()
 {
 	echo "$*" >&2
-	stop_server $TMUX || exit 1
-	rm -rf "$OUT"
 	exit 1
 }
 
 cleanup()
 {
+	stop_server $TMUX2 || exit 1
 	stop_server $TMUX || exit 1
 	rm -rf "$OUT"
 }
@@ -89,6 +89,11 @@ wait_list()
 		sleep 0.2
 	done
 	fail "wait-for -l $name found no waiters"
+}
+
+listed_names()
+{
+	$TMUX2 capture-pane -p -t outer | awk '/^client-[0-9]+/ { print $1 }'
 }
 
 $TMUX new -d -s wf || fail "new-session failed"
@@ -204,5 +209,76 @@ $TMUX send-keys -t "$target" C-c || fail "send C-c to target failed"
 wait_channel wf-builtin-filtered
 wait "$builtin_filtered_pid" ||
 	fail "filtered wait-for -E pane-exited command failed"
+
+$TMUX new-window -d -t wf -n bg 'exec sleep 100' ||
+	fail "new-window bg failed"
+$TMUX set -g @done 0 || fail "set @done failed"
+$TMUX bind -n F6 'wait-for -E -v pane-mode-entered ; set -g @done 1' ||
+	fail "bind F6 failed"
+$TMUX bind -n F7 \
+	"wait-for -E -v -F '#{==:#{current_mode},copy-mode}' \
+	pane-mode-entered ; set -g @done 2" || fail "bind F7 failed"
+
+$TMUX2 new-session -d -s outer -x80 -y24 "$TMUX attach -t wf" ||
+	fail "new-session outer failed"
+wait_for_clients 1 $TMUX || fail "inner client did not attach"
+attached=$($TMUX list-clients -F '#{client_name}') || exit 1
+
+# One-shot wait-for -E -v on pane-mode-entered.
+$TMUX2 send-keys -t outer F6 || fail "send-keys F6 failed"
+wait_for_output "$attached" $TMUX wait-for -E -l pane-mode-entered ||
+	fail "F6 waiter did not register"
+$TMUX copy-mode -t wf:bg || fail "copy-mode failed"
+wait_for_output 1 $TMUX show -gqv @done ||
+	fail "server crashed or F6 waiter did not finish"
+wait_for_output "" $TMUX wait-for -E -l pane-mode-entered ||
+	fail "F6 waiter was not removed"
+wait_for_output view-mode \
+	$TMUX display-message -p -t wf:0.0 '#{pane_mode}' ||
+	fail "view-mode was not entered"
+wait_for_text "event=pane-mode-entered" $TMUX2 capture-pane -p -t outer ||
+	fail "verbose payload was not printed"
+
+# Exit view-mode and copy-mode, then test filtered wait-for -E -v where the
+# first event opens view-mode (firing pane-mode-entered again) without matching.
+$TMUX copy-mode -q -t wf:0.0 || fail "cancel view-mode failed"
+wait_for_output "" $TMUX display-message -p -t wf:0.0 '#{pane_mode}' ||
+	fail "view-mode did not exit"
+$TMUX copy-mode -q -t wf:bg || fail "cancel copy-mode failed"
+
+$TMUX2 send-keys -t outer F7 || fail "send-keys F7 failed"
+wait_for_output "$attached" $TMUX wait-for -E -l pane-mode-entered ||
+	fail "F7 waiter did not register"
+$TMUX clock-mode -t wf:bg || fail "clock-mode failed"
+wait_for_output view-mode \
+	$TMUX display-message -p -t wf:0.0 '#{pane_mode}' ||
+	fail "view-mode was not entered on non-matching event"
+[ "$($TMUX show -gqv @done)" = 1 ] ||
+	fail "filtered waiter woke on non-matching event"
+output_is "$attached" $TMUX wait-for -E -l pane-mode-entered ||
+	fail "filtered waiter disappeared on non-matching event"
+
+$TMUX copy-mode -q -t wf:bg || fail "cancel clock-mode failed"
+$TMUX copy-mode -t wf:bg || fail "second copy-mode failed"
+wait_for_output 2 $TMUX show -gqv @done ||
+	fail "filtered waiter did not wake on copy-mode"
+wait_for_output "" $TMUX wait-for -E -l pane-mode-entered ||
+	fail "F7 waiter was not removed"
+
+# An attached client should see all matching waiters in registration order.
+$TMUX copy-mode -q -t wf:0.0 || fail "cancel view-mode failed"
+$TMUX wait-for -E @listed &
+first=$!
+wait_for_output "client-$first" $TMUX wait-for -E -l @listed || exit 1
+$TMUX wait-for -E @listed &
+second=$!
+names=$(printf 'client-%s\nclient-%s' "$first" "$second")
+wait_for_output "$names" $TMUX wait-for -E -l @listed || exit 1
+$TMUX bind -n F8 'wait-for -E -l @listed' || exit 1
+$TMUX2 send-keys -t outer F8 || exit 1
+wait_for_output "$names" listed_names || fail "incorrect waiter list"
+$TMUX set-hook -E @listed || exit 1
+wait_for_output "" $TMUX wait-for -E -l @listed || exit 1
+wait "$first" && wait "$second" || fail "listed waiters did not finish"
 
 exit 0
