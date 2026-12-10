@@ -1,3 +1,135 @@
+CHANGES FROM 3.8a TO 3.9
+
+* Improved image support:
+
+  - tmux can receive and display images using the Kitty graphics protocol
+    (Michael Grant).
+
+  - Images now scroll with pane content, are clipped correctly around
+    floating panes and remain visible in copy mode.
+
+  - The configure flag is now --enable-images.
+
+* Floating panes have replaced popups. The display-popup command remains
+  available but now opens a modal floating pane.
+
+* A new side-status option adds a vertical status line on the left or right of
+  the terminal (John DeWyze, issue 5468).
+
+* Performance improvements: tmux sends less data to the terminal during fast
+  output, when scrolling and when moving panes. It skips unchanged cells and
+  redraws only the affected parts of the screen (Michael Grant, Ben Maurer,
+  issue 5611, and Arkadiusz Miśkiewicz, issue 5758).
+
+* Changes to floating panes and layouts:
+
+  - join-pane -W and move-pane -W move a pane to another window as a floating
+    pane and can set its size and position (Conor Taylor, issue 5960);
+
+  - switching windows while a modal pane is open no longer blocks input in
+    the other window (issue 5719);
+
+  - pane-border-type can give each pane its own border or show a border only
+    around the active pane (David Marte, issue 5433);
+
+  - tiled-layout-min-columns sets the minimum number of columns in the tiled
+    layout (Johhny Halfmoon, issue 5879).
+
+* Copy mode improvements:
+
+  - when the shell marks commands with OSC 133, copy mode can select, copy
+    or pipe a command's output, or open it in an editor (Michael Grant);
+
+  - incremental search now supports regular expressions (Charlie Stanley,
+    issue 5772). Copy mode also shows the number of matches (issue 5399);
+
+  - copy-mode-keep-column remembers the cursor column when moving across
+    shorter lines (Michael Grant). Marks now stay on the same character
+    when text wraps after a resize (Leo Henon, issue 5952);
+
+  - copy-mode-cursor-style and copy-mode-cursor-colour control the appearance
+    of the cursor in copy mode (issue 5922).
+
+* switch-mode can sort choices by index, name or activity with -O, reverse
+  the order with -r, or read choices from a file with -f (issues 5696 and
+  5738).
+
+* In tree mode, R renames the selected session or window or changes a pane
+  title (Michael Grant).
+
+* prompt-completion-format controls how command prompt completions appear
+  (Michael Grant).
+
+* A new mouse-pointer option instructs tmux to change the mouse pointer shape
+  according to the pointer-shape and copy-mode-pointer-shape options on
+  terminals which support it (Morten M Neergaard, issue 5918).
+
+* An ambiguous-width option now controls whether East Asian ambiguous width
+  characters occupy one or two columns (issue 5942).
+
+* window-default-command overrides default-command for individual windows
+  (Meriel Sartha Mittelbach).
+
+* run-shell -n names a timer so it can be replaced or cancelled (Conor
+  Taylor, issue 5956).
+
+* The key-table-changed hook now runs when a client changes key tables (Jacob
+  Hanks, issue 5979).
+
+* tmux makes the program name, state and message reported with OSC 7501
+  available as formats and forwards the active pane's status to the terminal (Brian
+  Cosgrove, issues 5830 and 5907).
+
+* display-panes -P prints the selected pane ID.
+
+* refresh-client -q asks the terminal for its size (Charlie Stanley, issue 5766).
+
+CHANGES FROM 3.8 TO 3.8a
+
+* Fix redraw of wide characters around popups (from Simone Sestili).
+
+* Fix a crash when killing the session containing a tree mode pane (issue
+  5728).
+
+* Fix a crash when redrawing a menu after its target pane or session has been
+  destroyed (issue 5722).
+
+* Fix inconsistent zoom state when creating floating panes, including with
+  new-pane -Z (issue 5747).
+
+* Restore command prompt completion for option and layout names (issue 5731).
+
+* Swap the default black and white colours in the light theme.
+
+* Respect the ncv terminal capability when combining attributes and colours
+  (issue 5727).
+
+* Prevent live pane output from overwriting open menus (issue 5593).
+
+* Stop delaying Escape when a terminal does not answer a window size query
+  (issue 5777).
+
+* Preserve copy mode position and selection when displaying pane numbers
+  (issue 5812).
+
+* Show status line menus for inactive windows in the visible window, while
+  keeping menu actions targeted at the clicked window.
+
+* Fix select-layout -E pushing panes outside the window in layouts with
+  nested splits (issue 5776).
+
+* Fix a crash when using a tree mode menu after the client that opened it
+  disconnects (issue 5801).
+
+* Restore bright palette colours for bold text with pane-colours
+  (issue 5883).
+
+* Keep a pane alive when respawn-pane -k -E replaces its process with an
+  empty pane (issue 5701).
+
+* Deliver keys that arrive in the same input batch as the key that opens a
+  prompt (issue 5782).
+
 CHANGES FROM 3.7c TO 3.8
 
 * Many improvements to floating panes:
