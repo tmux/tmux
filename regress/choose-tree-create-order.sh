@@ -124,6 +124,17 @@ $TMUX2 new -d -s out -x 80 -y 24 \
 wait_for_clients 1 $TMUX || fail "client did not attach"
 client=$($TMUX list-clients -F '#{client_name}')
 
+# The after hook must observe the effect of the last direct key.
+$TMUX set-hook -g after-send-keys \
+    'set -gF @mode_after_send "#{pane_in_mode}:#{hook_argument_0}"' || exit 1
+for keys in q 'w Enter'; do
+	$TMUX choose-tree -t "$host" -sN || exit 1
+	$TMUX send-keys -t "$host" $keys || exit 1
+	output_is "0:${keys%% *}" $TMUX show -gqv @mode_after_send ||
+	    fail "after-send-keys ran before $keys finished"
+done
+$TMUX set-hook -gu after-send-keys || exit 1
+
 for input in terminal injected direct literal hex inactive; do
 	for keys in 's Enter' 'w Enter' 's w Enter'; do
 		check_order "$input" "$keys"

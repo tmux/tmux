@@ -175,7 +175,7 @@ cmd_send_keys_inject_key(struct cmdq_item *item, struct cmdq_item *after,
 		tc->references++;
 	if (after == NULL)
 		after = item;
-	after = cmdq_insert_after(after,
+	after = cmdq_insert_before_hook(item, after,
 	    cmdq_get_callback(cmd_send_keys_pane_callback, data));
 	return (after);
 }
