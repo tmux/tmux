@@ -1,4 +1,4 @@
-/* $OpenBSD: prompt.c,v 1.15 2026/12/09 18:27:45 nicm Exp $ */
+/* $OpenBSD: prompt.c,v 1.16 2026/12/10 12:13:43 nicm Exp $ */
 
 /*
  * Copyright (c) 2026 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -348,37 +348,40 @@ prompt_draw_space(struct screen_write_ctx *ctx, const struct grid_cell *base)
 	screen_write_putc(ctx, &gc, ' ');
 }
 
-/* Redraw character. Return 1 if can continue redrawing, 0 otherwise. */
+/* Draw whole cells within the visible columns. Stop at the right edge. */
 static int
-prompt_redraw_character(struct screen_write_ctx *ctx, u_int offset,
+prompt_redraw_cell(struct screen_write_ctx *ctx, u_int offset,
     u_int pwidth, u_int *width, struct grid_cell *gc,
-    const struct utf8_data *ud)
+    const struct utf8_data *ud, size_t n, u_int cw)
 {
 	u_char	ch;
+	size_t	i;
 
 	if (*width < offset) {
-		*width += ud->width;
+		*width += cw;
 		return (1);
 	}
 	if (*width >= offset + pwidth)
 		return (0);
-	*width += ud->width;
+	*width += cw;
 	if (*width > offset + pwidth)
 		return (0);
 
-	ch = *ud->data;
-	if (ud->size == 1 && ch == ' ') {
-		prompt_draw_space(ctx, gc);
-		return (1);
+	for (i = 0; i < n; i++) {
+		ch = *ud[i].data;
+		if (ud[i].size == 1 && ch == ' ') {
+			prompt_draw_space(ctx, gc);
+			continue;
+		}
+		if (ud[i].size == 1 && (ch <= 0x1f || ch == 0x7f)) {
+			gc->data.data[0] = '^';
+			gc->data.data[1] = (ch == 0x7f) ? '?' : ch|0x40;
+			gc->data.size = gc->data.have = 2;
+			gc->data.width = 2;
+		} else
+			utf8_copy(&gc->data, &ud[i]);
+		screen_write_cell(ctx, gc);
 	}
-	if (ud->size == 1 && (ch <= 0x1f || ch == 0x7f)) {
-		gc->data.data[0] = '^';
-		gc->data.data[1] = (ch == 0x7f) ? '?' : ch|0x40;
-		gc->data.size = gc->data.have = 2;
-		gc->data.width = 2;
-	} else
-		utf8_copy(&gc->data, ud);
-	screen_write_cell(ctx, gc);
 	return (1);
 }
 
@@ -674,8 +677,8 @@ prompt_draw(struct prompt *pr, struct prompt_draw_data *pd)
 	struct style		 sy;
 	const struct utf8_data	*input;
 	struct utf8_data	*copy;
-	u_int			 width;
-	size_t			 i;
+	u_int			 width, cw;
+	size_t			 i, n;
 	char			*expanded;
 
 	prompt_set_cursor(pr, ctx->s);
@@ -702,9 +705,11 @@ prompt_draw(struct prompt *pr, struct prompt_draw_data *pd)
 
 		screen_write_cursormove(ctx, pl.input_x, py, 0);
 		width = 0;
-		for (i = 0; input[i].size != 0; i++) {
-			if (!prompt_redraw_character(ctx, pl.input_offset,
-			    pl.input_width, &width, &gc, &input[i]))
+		for (i = 0; input[i].size != 0; i += n) {
+			n = utf8_cellwidth(&input[i], -1, &cw);
+			if (!prompt_redraw_cell(ctx, pl.input_offset,
+			    pl.input_width, &width, &gc, &input[i],
+			    n, cw))
 				break;
 		}
 
@@ -724,7 +729,7 @@ prompt_mouse(struct prompt *pr, u_int x, u_int ax, u_int aw, int *redraw)
 	char			*expanded;
 	const struct utf8_data	*input;
 	struct utf8_data	*copy;
-	u_int			 pwidth, width, target;
+	u_int			 pwidth, width, target, cw;
 	size_t			 idx;
 
 	if (x < ax || x >= ax + aw)
@@ -754,10 +759,10 @@ prompt_mouse(struct prompt *pr, u_int x, u_int ax, u_int aw, int *redraw)
 		target = pwidth;
 
 	width = 0;
-	for (idx = 0; input[idx].size != 0; idx++) {
-		if (width >= target)
-			break;
-		width += input[idx].width;
+	idx = 0;
+	while (input[idx].size != 0 && width < target) {
+		idx += utf8_cellwidth(&input[idx], -1, &cw);
+		width += cw;
 	}
 	if (copy != NULL && idx > pr->index)
 		idx--;

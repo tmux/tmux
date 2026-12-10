@@ -1,4 +1,4 @@
-/* $OpenBSD: utf8.c,v 1.85 2026/12/09 15:31:13 nicm Exp $ */
+/* $OpenBSD: utf8.c,v 1.86 2026/12/10 12:13:43 nicm Exp $ */
 
 /*
  * Copyright (c) 2008 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -1129,17 +1129,30 @@ utf8_strlen(const struct utf8_data *s)
 	return (i);
 }
 
+/* Work out how many UTF-8 characters make up one cell and its width. */
+size_t
+utf8_cellwidth(const struct utf8_data *s, ssize_t n, u_int *width)
+{
+	if (n == 0 || s->size == 0) {
+		*width = 0;
+		return (0);
+	}
+	*width = s->width;
+	return (1);
+}
+
 /* Get UTF-8 string width. */
 u_int
 utf8_strwidth(const struct utf8_data *s, ssize_t n)
 {
-	ssize_t	i;
-	u_int	width = 0;
+	size_t	used;
+	u_int	width = 0, cw;
 
-	for (i = 0; s[i].size != 0; i++) {
-		if (n != -1 && n == i)
-			break;
-		width += s[i].width;
+	while ((used = utf8_cellwidth(s, n, &cw)) != 0) {
+		width += cw;
+		s += used;
+		if (n > 0)
+			n -= used;
 	}
 	return (width);
 }
@@ -1259,6 +1272,7 @@ utf8_rpadcstr(const char *s, u_int width)
 	return (out);
 }
 
+/* Check if a string contains UTF-8 data. */
 int
 utf8_cstrhas(const char *s, const struct utf8_data *ud)
 {
