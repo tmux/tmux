@@ -1,4 +1,4 @@
-/* $OpenBSD: grid.c,v 1.177 2026/12/02 15:11:57 nicm Exp $ */
+/* $OpenBSD: grid.c,v 1.178 2026/12/10 11:51:43 nicm Exp $ */
 
 /*
  * Copyright (c) 2008 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -625,6 +625,17 @@ grid_scroll_history_region(struct grid *gd, u_int upper, u_int lower, u_int bg)
 	gd->scroll_added++;
 }
 
+/* Limit a cell range. */
+static u_int
+grid_clamp_cells(u_int px, u_int nx)
+{
+	if (px >= USHRT_MAX)
+		return (0);
+	if (nx > USHRT_MAX - px)
+		return (USHRT_MAX - px);
+	return (nx);
+}
+
 /* Allocate cell storage for a line. */
 static void
 grid_allocate_cells(struct grid *gd, u_int py, u_int sx)
@@ -638,6 +649,8 @@ grid_allocate_cells(struct grid *gd, u_int py, u_int sx)
 		sx = gd->sx / 2;
 	else if (gd->sx > sx)
 		sx = gd->sx;
+	if (sx > USHRT_MAX)
+		sx = USHRT_MAX;
 
 	allocated = gl->cellsize;
 	if (gl->celldata == NULL && grid_line_cache_used != 0) {
@@ -745,7 +758,7 @@ grid_set_cell(struct grid *gd, u_int px, u_int py, const struct grid_cell *gc)
 	struct grid_line	*gl;
 	struct grid_cell_entry	*gce;
 
-	if (grid_check_y(gd, __func__, py) != 0)
+	if (px >= USHRT_MAX || grid_check_y(gd, __func__, py) != 0)
 		return;
 
 	grid_expand_line(gd, py, px + 1, 8);
@@ -813,11 +826,14 @@ grid_set_cells(struct grid *gd, u_int *px, u_int py, const struct grid_cell *gc,
 	struct grid_cell_entry	*gce = NULL, *dst, entry;
 	struct grid_extd_entry	 gee;
 	u_int			 x = *px, xx, oldsize;
-	size_t			 end = *nx, i = 0;
+	size_t			 end, i = 0;
 	utf8_char		 uc;
 
 	if (grid_check_y(gd, __func__, py) != 0)
 		return (1);
+	end = *nx = grid_clamp_cells(x, *nx);
+	if (end == 0)
+		return (0);
 	gl = &gd->linedata[py];
 	if (!grid_cell_needs_extended(gc)) {
 		grid_store_cell(&entry, gc, 0);
@@ -899,6 +915,9 @@ grid_clear(struct grid *gd, u_int px, u_int py, u_int nx, u_int ny, u_int bg)
 		return;
 	}
 
+	nx = grid_clamp_cells(px, nx);
+	if (nx == 0)
+		return;
 	if (grid_check_y(gd, __func__, py) != 0)
 		return;
 	if (grid_check_y(gd, __func__, py + ny - 1) != 0)
@@ -1004,10 +1023,12 @@ grid_move_cells(struct grid *gd, u_int dx, u_int px, u_int py, u_int nx,
     u_int bg)
 {
 	struct grid_line	*gl;
-	u_int			 end = px + nx;
+	u_int			 end;
 
+	nx = grid_clamp_cells(px > dx ? px : dx, nx);
 	if (nx == 0 || px == dx)
 		return;
+	end = px + nx;
 
 	if (grid_check_y(gd, __func__, py) != 0)
 		return;
