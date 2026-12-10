@@ -59,7 +59,6 @@ const struct cmd_entry cmd_send_prefix_entry = {
 	.exec = cmd_send_keys_exec
 };
 
-/* Retain a pane key's target until its queued callback runs. */
 struct cmd_send_keys_pane {
 	struct client	*client;
 	u_int		 pane;
@@ -67,7 +66,7 @@ struct cmd_send_keys_pane {
 	key_code	 key;
 };
 
-/* Deliver a queued pane key after the previous key's commands. */
+/* Deliver a queued key to its target pane or mode. */
 static enum cmd_retval
 cmd_send_keys_pane_callback(struct cmdq_item *item, void *arg)
 {
@@ -75,8 +74,8 @@ cmd_send_keys_pane_callback(struct cmdq_item *item, void *arg)
 	struct client			*c = data->client;
 	struct session			*s;
 	struct window_pane		*wp;
-	struct window_mode_entry		*wme;
-	struct key_table			*table;
+	struct window_mode_entry	*wme;
+	struct key_table		*table;
 	struct key_binding		*bd;
 	struct cmd_find_state		 fs;
 
