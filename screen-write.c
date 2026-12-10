@@ -1,4 +1,4 @@
-/* $OpenBSD: screen-write.c,v 1.329 2026/12/09 11:35:15 nicm Exp $ */
+/* $OpenBSD: screen-write.c,v 1.330 2026/12/10 11:59:09 nicm Exp $ */
 
 /*
  * Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -573,22 +573,22 @@ screen_write_strlen(const char *fmt, ...)
 	va_list			ap;
 	char		       *msg;
 	struct utf8_data	ud;
-	u_char		       *ptr;
-	size_t			left, size = 0;
+	const char	       *ptr, *end;
+	u_char			ch;
+	size_t			size = 0;
 	enum utf8_state		more;
 
 	va_start(ap, fmt);
 	xvasprintf(&msg, fmt, ap);
 	va_end(ap);
 
+	end = msg + strlen(msg);
 	ptr = msg;
-	while (*ptr != '\0') {
-		if (*ptr > 0x7f && utf8_open(&ud, *ptr) == UTF8_MORE) {
-			ptr++;
-
-			left = strlen(ptr);
-			if (left < (size_t)ud.size - 1)
+	while ((ch = *ptr) != '\0') {
+		if (ch > 0x7f && utf8_open(&ud, ch) == UTF8_MORE) {
+			if (end - ptr < ud.size)
 				break;
+			ptr++;
 			while ((more = utf8_append(&ud, *ptr)) == UTF8_MORE)
 				ptr++;
 			ptr++;
@@ -596,7 +596,7 @@ screen_write_strlen(const char *fmt, ...)
 			if (more == UTF8_DONE)
 				size += ud.width;
 		} else {
-			if (*ptr == '\t' || (*ptr > 0x1f && *ptr < 0x7f))
+			if (ch == '\t' || (ch > 0x1f && ch < 0x7f))
 				size++;
 			ptr++;
 		}
@@ -727,21 +727,21 @@ screen_write_vnputs(struct screen_write_ctx *ctx, ssize_t maxlen,
 	struct grid_cell	gc;
 	struct utf8_data       *ud = &gc.data;
 	char		       *msg;
-	u_char		       *ptr;
-	size_t			left, size = 0;
+	const char	       *ptr, *end;
+	u_char			ch;
+	size_t			size = 0;
 	enum utf8_state		more;
 
 	memcpy(&gc, gcp, sizeof gc);
 	xvasprintf(&msg, fmt, ap);
 
+	end = msg + strlen(msg);
 	ptr = msg;
-	while (*ptr != '\0') {
-		if (*ptr > 0x7f && utf8_open(ud, *ptr) == UTF8_MORE) {
-			ptr++;
-
-			left = strlen(ptr);
-			if (left < (size_t)ud->size - 1)
+	while ((ch = *ptr) != '\0') {
+		if (ch > 0x7f && utf8_open(ud, ch) == UTF8_MORE) {
+			if (end - ptr < ud->size)
 				break;
+			ptr++;
 			while ((more = utf8_append(ud, *ptr)) == UTF8_MORE)
 				ptr++;
 			ptr++;
@@ -761,14 +761,14 @@ screen_write_vnputs(struct screen_write_ctx *ctx, ssize_t maxlen,
 			if (maxlen > 0 && size + 1 > (size_t)maxlen)
 				break;
 
-			if (*ptr == '\001')
+			if (ch == '\001')
 				gc.attr ^= GRID_ATTR_CHARSET;
-			else if (*ptr == '\n') {
+			else if (ch == '\n') {
 				screen_write_linefeed(ctx, 0, 8);
 				screen_write_carriagereturn(ctx);
-			} else if (*ptr == '\t' || (*ptr > 0x1f && *ptr < 0x7f)) {
+			} else if (ch == '\t' || (ch > 0x1f && ch < 0x7f)) {
 				size++;
-				screen_write_putc(ctx, &gc, *ptr);
+				screen_write_putc(ctx, &gc, ch);
 			}
 			ptr++;
 		}
