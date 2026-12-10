@@ -204,4 +204,26 @@ mouse 32 "$((x + 2))" "$((y + 2))" M
 mouse 0 "$((x + 2))" "$((y + 2))" m
 check_geometry 'panned right edge' 0 0 2 0
 
+# Drag the left border into the status column and back into the pane area.
+$INNER set -g side-status left || exit 1
+$INNER set -g side-status-width 8 || exit 1
+reset_pane 390 400
+y=$((top + 3 - 390))
+mouse 0 8 "$y" M
+mouse 32 7 "$y" M
+mouse 32 6 "$y" M
+check_geometry 'inside left status' 0 0 0 0
+mouse 32 10 "$y" M
+mouse 0 10 "$y" m
+check_geometry 'back from left status' 2 0 -2 0
+
+# Moving the top border into a top status line also stops at the viewport.
+$INNER set -g status-position top || exit 1
+reset_pane 400 390
+x=$((left + 8 - 390 + 8))
+mouse 0 "$x" 1 M
+mouse 32 "$x" 0 M
+mouse 0 "$x" 0 m
+check_geometry 'inside top status' 0 0 0 0
+
 exit 0
