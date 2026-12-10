@@ -1,4 +1,4 @@
-/* $OpenBSD: server-client.c,v 1.551 2026/12/08 12:46:09 nicm Exp $ */
+/* $OpenBSD: server-client.c,v 1.552 2026/12/10 12:19:46 nicm Exp $ */
 
 /*
  * Copyright (c) 2009 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -856,6 +856,7 @@ server_client_pane_border_side(struct window_pane *wp,
 {
 	struct window	*w = wp->window;
 	int		 sb_w, sb_pad, bdr_top, bdr_bottom, bdr_left, bdr_right;
+	int		 right_limit;
 
 	if (!window_pane_is_visible(fwp))
 		return (NULL);
@@ -886,12 +887,20 @@ server_client_pane_border_side(struct window_pane *wp,
 		if ((window_pane_is_floating(wp) || separate) && px == bdr_left)
 			return ("Left");
 	}
-	if (px >= bdr_left && px <= fwp->xoff + (int)fwp->sx) {
-		/* Cell next to a floating left corner also resizes. */
-		if (px == bdr_left + 1 &&
-		    (py == bdr_top || py == bdr_bottom) &&
-		    window_pane_is_floating(fwp))
-			return ("Left");
+
+	/* Include the scrollbar in floating pane borders. */
+	if (window_pane_is_floating(fwp))
+		right_limit = bdr_right;
+	else
+		right_limit = fwp->xoff + fwp->sx;
+	if (px >= bdr_left && px <= right_limit) {
+		/* Cells beside floating bottom corners also resize. */
+		if (py == bdr_bottom && window_pane_is_floating(fwp)) {
+			if (px == bdr_left + 1)
+				return ("Left");
+			if (px == bdr_right - 1)
+				return ("Right");
+		}
 		if (py == bdr_bottom)
 			return ("Bottom");
 		if (py == bdr_top)
@@ -997,8 +1006,7 @@ server_client_check_mouse_in_pane(struct window_pane *wp, int px, int py,
 		    py == wp->yoff - 1 ||
 		    py == wp->yoff + (int)wp->sy)) {
 			/* Floating or separate left, bottom or top border. */
-			if (px == bdr_left ||
-			    (px == bdr_left + 1 && window_pane_is_floating(wp)))
+			if (px == bdr_left)
 				*side = "Left";
 			else if (py == wp->yoff - 1)
 				*side = "Top";
