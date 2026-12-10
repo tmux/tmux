@@ -1,4 +1,4 @@
-/* $OpenBSD: file.c,v 1.24 2026/11/23 11:58:10 nicm Exp $ */
+/* $OpenBSD: file.c,v 1.25 2026/12/10 07:58:20 nicm Exp $ */
 
 /*
  * Copyright (c) 2019 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -55,7 +55,7 @@ file_get_path(struct client *c, const char *file)
 			home = "";
 		xasprintf(&path, "%s%s", home, file + 1);
 	}
-	if (*path == '/')
+	if (PATH_IS_ABSOLUTE(path))
 		return (path);
 	xasprintf(&full_path, "%s/%s", server_client_get_cwd(c, NULL), path);
 	free(path);

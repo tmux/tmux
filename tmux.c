@@ -1,4 +1,4 @@
-/* $OpenBSD: tmux.c,v 1.225 2026/09/25 13:44:49 nicm Exp $ */
+/* $OpenBSD: tmux.c,v 1.226 2026/12/10 07:58:20 nicm Exp $ */
 
 /*
  * Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -84,7 +84,7 @@ getshell(void)
 int
 checkshell(const char *shell)
 {
-	if (shell == NULL || *shell != '/')
+	if (shell == NULL || !PATH_IS_ABSOLUTE(shell))
 		return (0);
 	if (areshell(shell))
 		return (0);
@@ -193,7 +193,7 @@ check_socket_path(const char *path, char **cause)
 {
 	char	*copy, *next, *tmp;
 
-	if (*path != '/') {
+	if (!PATH_IS_ABSOLUTE(path)) {
 		xasprintf(cause, "socket directory %s is not an absolute path",
 		    path);
 		return (0);

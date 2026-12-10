@@ -1,4 +1,4 @@
-/* $OpenBSD: tmux.h,v 1.1523 2026/12/09 18:27:45 nicm Exp $ */
+/* $OpenBSD: tmux.h,v 1.1524 2026/12/10 07:58:20 nicm Exp $ */
 
 /*
  * Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -98,6 +98,9 @@ struct winlink;
 #ifndef TMUX_MOUSE
 #define TMUX_MOUSE 0
 #endif
+
+/* Is this an absolute path? */
+#define PATH_IS_ABSOLUTE(path) (*(path) == '/')
 
 /* Minimum and maximum layout cell size, NOT including border lines. */
 #define PANE_MINIMUM 1
