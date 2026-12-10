@@ -4340,12 +4340,15 @@ enum utf8_state	 utf8_open(struct utf8_data *, u_char);
 enum utf8_state	 utf8_append(struct utf8_data *, u_char);
 int		 utf8_isvalid(const char *);
 int		 utf8_ambiguous_is_wide(void);
+int		 utf8_cluster_mode(void);
 size_t		 utf8_strvis(char *, const char *, size_t, int);
 size_t		 utf8_stravis(char **, const char *, int);
 size_t		 utf8_stravisx(char **, const char *, size_t, int);
 char		*utf8_sanitize(const char *);
 size_t		 utf8_strlen(const struct utf8_data *);
 u_int		 utf8_strwidth(const struct utf8_data *, ssize_t);
+u_int		 utf8_add_to_cell(struct utf8_data *,
+		    const struct utf8_data *, int *);
 struct utf8_data *utf8_fromcstr(const char *);
 char		*utf8_tocstr(struct utf8_data *);
 u_int		 utf8_cstrwidth(const char *);
@@ -4363,14 +4366,10 @@ int		 utf8_has_zwj(const struct utf8_data *);
 int		 utf8_is_zwj(const struct utf8_data *);
 int		 utf8_is_vs(const struct utf8_data *);
 int		 utf8_is_hangul_filler(const struct utf8_data *);
-void		 utf8_update_cluster_mode(void);
-int		 utf8_cluster_mode(void);
 int		 utf8_starts_cluster(const struct utf8_data *);
 int		 utf8_join(const struct utf8_data *,
 		    const struct utf8_data *, u_int *);
 const char	*utf8_join_cluster(struct utf8_data *, const char *);
-u_int		 utf8_add_to_cell(struct utf8_data *,
-		    const struct utf8_data *, int *);
 int		 utf8_should_combine(const struct utf8_data *,
 		    const struct utf8_data *);
 enum hanguljamo_state hanguljamo_check_state(const struct utf8_data *,

@@ -51,6 +51,7 @@ static struct utf8_width_cache utf8_width_cache =
     RB_INITIALIZER(utf8_width_cache);
 
 static int utf8_ambiguous_wide;
+static int utf8_cluster_width = UNICODE_CLUSTER_SEPARATE;
 
 static struct utf8_width_item utf8_default_width_cache[] = {
 	{ .wc = 0x0270A, .width = 2 },
@@ -416,6 +417,7 @@ void
 utf8_update_width_cache(void)
 {
 	struct utf8_width_item		*uw, *uw1;
+	struct options			*oo = global_options;
 	struct options_entry		*o;
 	struct options_array_item	*a;
 	u_int				 i;
@@ -426,17 +428,18 @@ utf8_update_width_cache(void)
 			free(uw);
 	}
 
-	if (options_get_number(global_options, "ambiguous-width") == 2)
+	if (options_get_number(oo, "ambiguous-width") == 2)
 		utf8_ambiguous_wide = 1;
 	else
 		utf8_ambiguous_wide = 0;
+	utf8_cluster_width = options_get_number(oo, "unicode-cluster-width");
 
 	for (i = 0; i < nitems(utf8_default_width_cache); i++) {
 		RB_INSERT(utf8_width_cache, &utf8_width_cache,
 		    &utf8_default_width_cache[i]);
 	}
 
-	o = options_get(global_options, "codepoint-widths");
+	o = options_get(oo, "codepoint-widths");
 	a = options_array_first(o);
 	while (a != NULL) {
 		utf8_add_to_width_cache(options_array_item_value(a)->string);
@@ -767,6 +770,13 @@ int
 utf8_ambiguous_is_wide(void)
 {
 	return (utf8_ambiguous_wide);
+}
+
+/* Get the unicode-cluster-width option. */
+int
+utf8_cluster_mode(void)
+{
+	return (utf8_cluster_width);
 }
 
 /* Compare a codepoint with a range. */
@@ -1171,9 +1181,8 @@ utf8_strwidth(const struct utf8_data *s, ssize_t n)
 }
 
 /*
- * Add a character to the last cell of a string, joining clusters into one cell
- * in the same way as utf8_join_cluster. Return the width the character adds
- * and set joined if it went into the last cell. The cell starts empty.
+ * Return the width added by the character. Set joined if it fits in the
+ * previous cell.
  */
 u_int
 utf8_add_to_cell(struct utf8_data *last, const struct utf8_data *ud,

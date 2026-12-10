@@ -18,7 +18,6 @@
 
 #include <sys/types.h>
 
-#include <stdlib.h>
 #include <string.h>
 #include <wchar.h>
 
@@ -46,13 +45,8 @@ enum hanguljamo_class {
 	HANGULJAMO_CLASS_JONGSEONG
 };
 
-struct utf8_combined_range {
-	int	first;
-	int	last;
-};
-
 /* Indic consonants (Indic_Conjunct_Break=Consonant, Unicode 16.0). */
-static const struct utf8_combined_range utf8_indic_consonants[] = {
+static const struct utf8_range utf8_indic_consonants[] = {
 	{ 0x0915, 0x0939 }, { 0x0958, 0x095F }, { 0x0978, 0x097F },
 	{ 0x0995, 0x09A8 }, { 0x09AA, 0x09B0 }, { 0x09B2, 0x09B2 },
 	{ 0x09B6, 0x09B9 }, { 0x09DC, 0x09DD }, { 0x09DF, 0x09DF },
@@ -65,7 +59,7 @@ static const struct utf8_combined_range utf8_indic_consonants[] = {
 };
 
 /* Indic_Conjunct_Break=Extend characters, from Unicode 16.0. */
-static const struct utf8_combined_range utf8_indic_extends[] = {
+static const struct utf8_range utf8_indic_extends[] = {
 	{ 0x0300, 0x036F }, { 0x0483, 0x0489 }, { 0x0591, 0x05BD },
 	{ 0x05BF, 0x05BF }, { 0x05C1, 0x05C2 }, { 0x05C4, 0x05C5 },
 	{ 0x05C7, 0x05C7 }, { 0x0610, 0x061A }, { 0x064B, 0x065F },
@@ -193,7 +187,7 @@ static const struct utf8_combined_range utf8_indic_extends[] = {
 };
 
 /* Indic spacing marks (General_Category=Mc, U+0900 to U+0D7F). */
-static const struct utf8_combined_range utf8_indic_spacing_marks[] = {
+static const struct utf8_range utf8_indic_spacing_marks[] = {
 	{ 0x0903, 0x0903 }, { 0x093B, 0x093B }, { 0x093E, 0x0940 },
 	{ 0x0949, 0x094C }, { 0x094E, 0x094F }, { 0x0982, 0x0983 },
 	{ 0x09BE, 0x09C0 }, { 0x09C7, 0x09C8 }, { 0x09CB, 0x09CC },
@@ -210,56 +204,24 @@ static const struct utf8_combined_range utf8_indic_spacing_marks[] = {
 	{ 0x0D4A, 0x0D4C }, { 0x0D57, 0x0D57 }
 };
 
-/* Compare a character with a range for bsearch. */
-static int
-utf8_range_cmp(const void *key, const void *value)
-{
-	int					 wc = *(const int *)key;
-	const struct utf8_combined_range	*range = value;
-
-	if (wc < range->first)
-		return (-1);
-	if (wc > range->last)
-		return (1);
-	return (0);
-}
-
-/* Is this character in a sorted range table? */
-static int
-utf8_in_ranges(const struct utf8_data *ud,
-    const struct utf8_combined_range *table, u_int n)
-{
-	int	wc;
-
-	if (utf8_towc(ud, &wc) != UTF8_DONE)
-		return (0);
-	return (bsearch(&wc, table, n, sizeof *table, utf8_range_cmp) != NULL);
-}
-
 /* Is this an Indic spacing mark? */
 static int
-utf8_is_indic_spacing_mark(const struct utf8_data *ud)
+utf8_is_indic_spacing_mark(int wc)
 {
-	return (utf8_in_ranges(ud, utf8_indic_spacing_marks,
-	    nitems(utf8_indic_spacing_marks)));
+	return (UTF8_IN_RANGES(wc, utf8_indic_spacing_marks));
 }
 
 /* Is this an Indic extend (Indic_Conjunct_Break=Extend)? */
 static int
-utf8_is_indic_extend(const struct utf8_data *ud)
+utf8_is_indic_extend(int wc)
 {
-	return (utf8_in_ranges(ud, utf8_indic_extends,
-	    nitems(utf8_indic_extends)));
+	return (UTF8_IN_RANGES(wc, utf8_indic_extends));
 }
 
 /* Is this an Indic linker (Indic_Conjunct_Break=Linker)? */
 static int
-utf8_is_indic_linker(const struct utf8_data *ud)
+utf8_is_indic_linker(int wc)
 {
-	int	wc;
-
-	if (ud->size != 3 || utf8_towc(ud, &wc) != UTF8_DONE)
-		return (0);
 	switch (wc) {
 	case 0x094D:	/* Devanagari */
 	case 0x09CD:	/* Bengali */
@@ -289,107 +251,89 @@ utf8_next_char(const struct utf8_data *ud, u_int *off, struct utf8_data *one)
 	return (1);
 }
 
-/* Is this character from U+0900 to U+0D7F? */
+/* Get the first codepoint if it is in U+0900 to U+0D7F. */
 static int
-utf8_in_indic_block(const struct utf8_data *ud)
+utf8_first_indic(const struct utf8_data *ud, int *wc)
 {
-	return (ud->size == 3 && ud->data[0] == 0xe0 &&
-	    ud->data[1] >= 0xa4 && ud->data[1] <= 0xb5);
+	struct utf8_data	one;
+	u_int			off = 0;
+
+	if (ud->size < 3 ||
+	    ud->data[0] != 0xe0 ||
+	    ud->data[1] < 0xa4 ||
+	    ud->data[1] > 0xb5)
+		return (0);
+	if (!utf8_next_char(ud, &off, &one))
+		return (0);
+	return (utf8_towc(&one, wc) == UTF8_DONE);
 }
 
-/* Does this start with an Indic letter (a character which is not a mark)? */
+/* Does this cell start with an Indic base character? */
 static int
 utf8_is_indic_letter(const struct utf8_data *ud)
 {
-	struct utf8_data	one;
-	u_int			off = 0;
+	int	wc;
 
-	if (!utf8_next_char(ud, &off, &one) || !utf8_in_indic_block(&one))
+	if (!utf8_first_indic(ud, &wc))
 		return (0);
-	return (!utf8_is_indic_linker(&one) && !utf8_is_indic_extend(&one) &&
-	    !utf8_is_indic_spacing_mark(&one));
+	if (utf8_is_indic_linker(wc) ||
+	    utf8_is_indic_extend(wc) ||
+	    utf8_is_indic_spacing_mark(wc))
+		return (0);
+	return (1);
 }
 
-/*
- * Should this consonant join the previous character as an Indic conjunct
- * (UAX #29 rule GB9c)? It does if the previous character is a sequence of
- * consonants each followed only by extend characters (such as a nukta or zero
- * width joiner) or linkers, and there is a linker after the last consonant.
- */
+/* Check for a consonant and linker before the character (UAX #29 rule GB9c). */
 static int
-utf8_is_indic_conjunct(const struct utf8_data *last,
-    const struct utf8_data *ud)
+utf8_is_indic_conjunct(const struct utf8_data *last, int wc)
 {
 	struct utf8_data	one;
 	u_int			off = 0;
-	int			linked = 0, broken = 0;
+	int			linked = 0;
 
-	if (!utf8_in_ranges(ud, utf8_indic_consonants,
-	    nitems(utf8_indic_consonants)))
+	if (!UTF8_IN_RANGES(wc, utf8_indic_consonants))
 		return (0);
 
 	while (utf8_next_char(last, &off, &one)) {
-		if (utf8_in_ranges(&one, utf8_indic_consonants,
-		    nitems(utf8_indic_consonants))) {
+		if (utf8_towc(&one, &wc) != UTF8_DONE)
+			return (0);
+		if (UTF8_IN_RANGES(wc, utf8_indic_consonants)) {
 			if (off != one.size && !linked)
 				return (0);
 			linked = 0;
 		} else if (off == one.size)
 			return (0);
-		else if (utf8_is_indic_linker(&one))
+		else if (utf8_is_indic_linker(wc))
 			linked = 1;
-		else if (!utf8_is_indic_extend(&one))
-			broken = 1;
+		else if (!utf8_is_indic_extend(wc))
+			return (0);
 	}
-	return (off == last->size && linked && !broken);
-}
-
-/* The unicode-cluster-width option, kept here as it is needed so often. */
-static int	utf8_cluster_mode_value = UNICODE_CLUSTER_SEPARATE;
-
-/* Update the unicode-cluster-width option when it changes. */
-void
-utf8_update_cluster_mode(void)
-{
-	utf8_cluster_mode_value = options_get_number(global_options,
-	    "unicode-cluster-width");
-}
-
-/* Get the unicode-cluster-width option. */
-int
-utf8_cluster_mode(void)
-{
-	return (utf8_cluster_mode_value);
+	return (off == last->size && linked);
 }
 
 /* Could this character start an Indic cluster? */
 int
 utf8_starts_cluster(const struct utf8_data *ud)
 {
-	return (utf8_cluster_mode() != UNICODE_CLUSTER_SEPARATE &&
-	    utf8_is_indic_letter(ud));
+	if (utf8_cluster_mode() == UNICODE_CLUSTER_SEPARATE)
+		return (0);
+	return (utf8_is_indic_letter(ud));
 }
 
-/*
- * Should this character (or cluster, which is joined by its first character)
- * join the previous cluster as an Indic conjunct or as a spacing mark after an
- * Indic letter? If so, return the width of the joined cluster.
- */
+/* Use the first codepoint of the next cell to decide whether to join it. */
 int
 utf8_join(const struct utf8_data *last, const struct utf8_data *ud,
     u_int *width)
 {
-	struct utf8_data	one;
-	u_int			off = 0;
-	int			mode;
+	int	mode, wc;
 
 	mode = utf8_cluster_mode();
 	if (mode == UNICODE_CLUSTER_SEPARATE)
 		return (0);
-	if (!utf8_next_char(ud, &off, &one) || !utf8_in_indic_block(&one))
+	if (!utf8_first_indic(ud, &wc))
 		return (0);
-	if (!utf8_is_indic_conjunct(last, &one) &&
-	    (!utf8_is_indic_spacing_mark(&one) || !utf8_is_indic_letter(last)))
+	if (!utf8_is_indic_conjunct(last, wc) &&
+	    (!utf8_is_indic_spacing_mark(wc) || !utf8_is_indic_letter(last)))
 		return (0);
 	*width = last->width;
 	if (*width == 1 && mode == UNICODE_CLUSTER_WIDE)
@@ -397,13 +341,7 @@ utf8_join(const struct utf8_data *last, const struct utf8_data *ud,
 	return (1);
 }
 
-/*
- * Append to a character the characters following it in a string which go
- * into the same cell when they are written to a screen: characters which
- * join it into an Indic cluster, and zero width characters other than
- * variation selectors after them. Return a pointer to the first character not
- * appended.
- */
+/* Append following characters that share the cell and return the rest. */
 const char *
 utf8_join_cluster(struct utf8_data *ud, const char *s)
 {

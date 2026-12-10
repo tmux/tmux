@@ -1,13 +1,11 @@
 #!/bin/sh
 
-# The command prompt must put the cursor after Indic clusters joined by
-# unicode-cluster-width, draw all of them and what follows them, draw none of a
-# cluster which does not fit at the right edge, and put the cursor for a mouse
-# click at the start of a cell.
+# Check how the command prompt draws, clips and edits Indic clusters.
 
 PATH=/bin:/usr/bin
 TERM=screen
 export TERM
+. ./regress-common.inc
 
 [ -z "$TEST_TMUX" ] && TEST_TMUX=$(readlink -f ../tmux)
 OUT="$TEST_TMUX -LpromptA$$ -f/dev/null"
@@ -20,7 +18,10 @@ TA='\340\244\244'
 AA='\340\244\276'
 WIDTHS='U+0915=1,U+0924=1,U+094D=0,U+093E=0'
 
-exit_status=0
+prompt_line()
+{
+	$OUT capture-pane -p -S0 -E0 | sed 's/ *$//'
+}
 
 start()
 {
@@ -37,15 +38,15 @@ start()
 	$IN set -g status-keys emacs || exit 1
 	$OUT set -g status off || exit 1
 	$OUT respawn-pane -k "TMUX= exec $IN attach" || exit 1
-	sleep 1
+	wait_for_clients 1 $IN || exit 1
 	$IN command-prompt -b -p '>' -I "$2" 'set -g @result "%%"' || exit 1
-	sleep 0.5
+	wait_for_text '>' prompt_line || exit 1
 }
 
 stop()
 {
-	$OUT kill-server
-	$IN kill-server
+	stop_server $OUT || exit 1
+	stop_server $IN || exit 1
 }
 
 # Type text and check the cursor and the line.
@@ -55,13 +56,8 @@ check()
 
 	start "$1"
 	$OUT send-keys -l "$text" || exit 1
-	sleep 1
-	actual=$($OUT display -p '#{cursor_x}')
-	line=$($OUT capture-pane -p -S0 -E0 | sed 's/ *$//')
-	if [ "$actual" != "$cursor" ] || [ "$line" != "> $text" ]; then
-		echo "[FAIL] $1 $2: cursor $actual (want $cursor), [$line]"
-		exit_status=1
-	fi
+	wait_for_output "> $text" prompt_line || exit 1
+	wait_for_output "$cursor" $OUT display -p '#{cursor_x}' || exit 1
 	stop
 }
 
@@ -73,12 +69,7 @@ edge()
 
 	start "$1" "$text"
 	$OUT send-keys C-a || exit 1
-	sleep 1
-	line=$($OUT capture-pane -p -S0 -E0 | sed 's/ *$//')
-	if [ "$line" != "$want" ]; then
-		echo "[FAIL] $1 $2: [$line], expected [$want]"
-		exit_status=1
-	fi
+	wait_for_output "$want" prompt_line || exit 1
 	stop
 }
 
@@ -89,18 +80,12 @@ click()
 
 	start "$1"
 	$OUT send-keys -l "$text" || exit 1
-	sleep 0.5
+	wait_for_output "> $text" prompt_line || exit 1
 	$OUT send-keys -l "$(printf '\033[<0;%d;1M\033[<0;%d;1m' \
 	    $column $column)" || exit 1
-	sleep 0.5
-	$OUT send-keys -l Z || exit 1
-	$OUT send-keys Enter || exit 1
-	sleep 1
-	actual=$($IN show -gv @result)
-	if [ "$actual" != "$want" ]; then
-		echo "[FAIL] $1 $2: click gave [$actual], expected [$want]"
-		exit_status=1
-	fi
+	wait_for_output "$3" $OUT display -p '#{cursor_x}' || exit 1
+	$OUT send-keys Z Enter || exit 1
+	wait_for_output "$want" $IN show -gqv @result || exit 1
 	stop
 }
 
@@ -123,4 +108,16 @@ edge 1 "$ZEROS$KA$VIRAMA${TA}Y" "> $ZEROS$KA$VIRAMA$TA"
 click 1 "$KA$VIRAMA${TA}X" 3 "$KA$VIRAMA${TA}ZX"
 click 2 "$KA$VIRAMA${TA}X" 4 "$KA$VIRAMA${TA}ZX"
 
-exit $exit_status
+# Quote a key between the virama and the final consonant.
+for mode in 1 2; do
+	start "$mode" "$(printf "$KA$VIRAMA$TA")"
+	$OUT send-keys C-b C-v || exit 1
+	wait_for_output "$(printf "> $KA$VIRAMA^$TA")" prompt_line || exit 1
+	wait_for_output 3 $OUT display -p '#{cursor_x}' || exit 1
+	$OUT send-keys '!' Enter || exit 1
+	wait_for_output "$(printf "$KA$VIRAMA!$TA")" $IN show -gqv @result ||
+	    exit 1
+	stop
+done
+
+exit 0

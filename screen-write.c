@@ -580,7 +580,8 @@ screen_write_strlen(const char *fmt, ...)
 	va_list			ap;
 	char		       *msg;
 	struct utf8_data	ud;
-	u_char		       *ptr;
+	const char	       *ptr;
+	u_char			ch;
 	size_t			left, size = 0;
 	enum utf8_state		more;
 
@@ -589,8 +590,8 @@ screen_write_strlen(const char *fmt, ...)
 	va_end(ap);
 
 	ptr = msg;
-	while (*ptr != '\0') {
-		if (*ptr > 0x7f && utf8_open(&ud, *ptr) == UTF8_MORE) {
+	while ((ch = *ptr) != '\0') {
+		if (ch > 0x7f && utf8_open(&ud, ch) == UTF8_MORE) {
 			ptr++;
 
 			left = strlen(ptr);
@@ -601,11 +602,11 @@ screen_write_strlen(const char *fmt, ...)
 			ptr++;
 
 			if (more == UTF8_DONE) {
-				ptr = (u_char *)utf8_join_cluster(&ud, ptr);
+				ptr = utf8_join_cluster(&ud, ptr);
 				size += ud.width;
 			}
 		} else {
-			if (*ptr == '\t' || (*ptr > 0x1f && *ptr < 0x7f))
+			if (ch == '\t' || (ch > 0x1f && ch < 0x7f))
 				size++;
 			ptr++;
 		}
@@ -736,7 +737,8 @@ screen_write_vnputs(struct screen_write_ctx *ctx, ssize_t maxlen,
 	struct grid_cell	gc;
 	struct utf8_data       *ud = &gc.data;
 	char		       *msg;
-	u_char		       *ptr;
+	const char	       *ptr;
+	u_char			ch;
 	size_t			left, size = 0;
 	enum utf8_state		more;
 
@@ -744,8 +746,8 @@ screen_write_vnputs(struct screen_write_ctx *ctx, ssize_t maxlen,
 	xvasprintf(&msg, fmt, ap);
 
 	ptr = msg;
-	while (*ptr != '\0') {
-		if (*ptr > 0x7f && utf8_open(ud, *ptr) == UTF8_MORE) {
+	while ((ch = *ptr) != '\0') {
+		if (ch > 0x7f && utf8_open(ud, ch) == UTF8_MORE) {
 			ptr++;
 
 			left = strlen(ptr);
@@ -757,7 +759,7 @@ screen_write_vnputs(struct screen_write_ctx *ctx, ssize_t maxlen,
 
 			if (more != UTF8_DONE)
 				continue;
-			ptr = (u_char *)utf8_join_cluster(ud, ptr);
+			ptr = utf8_join_cluster(ud, ptr);
 			if (maxlen > 0 && size + ud->width > (size_t)maxlen) {
 				while (size < (size_t)maxlen) {
 					screen_write_putc(ctx, &gc, ' ');
@@ -771,14 +773,14 @@ screen_write_vnputs(struct screen_write_ctx *ctx, ssize_t maxlen,
 			if (maxlen > 0 && size + 1 > (size_t)maxlen)
 				break;
 
-			if (*ptr == '\001')
+			if (ch == '\001')
 				gc.attr ^= GRID_ATTR_CHARSET;
-			else if (*ptr == '\n') {
+			else if (ch == '\n') {
 				screen_write_linefeed(ctx, 0, 8);
 				screen_write_carriagereturn(ctx);
-			} else if (*ptr == '\t' || (*ptr > 0x1f && *ptr < 0x7f)) {
+			} else if (ch == '\t' || (ch > 0x1f && ch < 0x7f)) {
 				size++;
-				screen_write_putc(ctx, &gc, *ptr);
+				screen_write_putc(ctx, &gc, ch);
 			}
 			ptr++;
 		}

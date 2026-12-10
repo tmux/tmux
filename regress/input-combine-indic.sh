@@ -132,7 +132,7 @@ check_format '#{=2:@style}' 'a#[fg=red]'
 check_format '#{=3:@style}' 'aक्#[fg=red]त'
 check_format '#{=-1:@style}' '#[fg=red]b'
 
-# Off: the conjunct is still one cell, but one column wide.
+# At width 1, the conjunct occupies one column.
 $TMUX set -s unicode-cluster-width 1 || exit 1
 
 start_pane narrow 10 3 "$KA$VIRAMA${TA}X"
