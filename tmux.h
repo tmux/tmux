@@ -3380,6 +3380,7 @@ void cmdq_free(struct cmdq_list *);
 const char	 *cmdq_get_name(struct cmdq_item *);
 struct cmd	 *cmdq_get_cmd(struct cmdq_item *);
 struct client	 *cmdq_get_client(struct cmdq_item *);
+int		 cmdq_has_client(struct cmdq_item *, struct client *);
 void		 cmdq_set_client(struct cmdq_item *, struct client *);
 struct client	 *cmdq_get_target_client(struct cmdq_item *);
 struct cmdq_state *cmdq_get_state(struct cmdq_item *);

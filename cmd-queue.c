@@ -184,6 +184,13 @@ cmdq_get_client(struct cmdq_item *item)
 	return (item->client);
 }
 
+/* Check whether a client owns the queue or executes the item. */
+int
+cmdq_has_client(struct cmdq_item *item, struct client *c)
+{
+	return (item->queue_client == c || item->client == c);
+}
+
 /* Change a queued item's client without changing its queue. */
 void
 cmdq_set_client(struct cmdq_item *item, struct client *c)
@@ -711,6 +718,10 @@ cmdq_fire_command(struct cmdq_item *item)
 
 	if (item->client != NULL && (item->client->flags & CLIENT_DEAD))
 		return (CMD_RETURN_ERROR);
+	if (item->queue_client != NULL &&
+	    (item->queue_client->flags & CLIENT_DEAD)) {
+		return (CMD_RETURN_ERROR);
+	}
 
 	if (cfg_finished)
 		cmdq_add_message(item);
