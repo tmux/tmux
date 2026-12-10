@@ -89,19 +89,38 @@ check_order()
 	esac
 	wait_for_output '' $TMUX display -p -t "$host" '#{pane_mode}' ||
 	    fail "$label: Enter did not close the chooser"
+
+	# The sender's queue must not supply the creation client context.
+	wait_for_output "$TMP/chooser" $TMUX display -p -t "$expected" \
+	    '#{pane_start_path}' || fail "$label: wrong working directory"
+	wait_for_output "$client" $TMUX show -gqv @created_client ||
+	    fail "$label: hook used the wrong client"
+
+	# Check the startup environment; Enter may update the session's copy.
+	wait_for_text ENV=chooser $TMUX capture-pane -p -t "$expected" ||
+	    fail "$label: pane started with the sender's environment"
 }
 
-$TMUX new -d -s host -n original -x 80 -y 24 cat || exit 1
-$TMUX set -g default-command cat || exit 1
+mkdir "$TMP/chooser" "$TMP/sender" || exit 1
+cd "$TMP/sender" || exit 1
+CHOOSE_TREE_ENV=sender
+export CHOOSE_TREE_ENV
+$TMUX new -d -s host -n original -c "$TMP/chooser" -x 80 -y 24 cat ||
+    exit 1
+$TMUX set -g default-command \
+    'printf "ENV=%s\n" "$CHOOSE_TREE_ENV"; exec cat' || exit 1
+$TMUX set -g update-environment CHOOSE_TREE_ENV || exit 1
 host=$($TMUX display -p '#{pane_id}')
 sid=$($TMUX display -p '#{session_id}')
 wid=$($TMUX display -p '#{window_id}')
 other=$($TMUX split-window -d -P -F '#{pane_id}' -t "$host" cat) || exit 1
+hook='set -gF @created_client "#{client_name}"; '
 $TMUX set-hook -g after-new-session \
-    'set -gF @created_session "#{session_id}"' || exit 1
+    "$hook"'set -gF @created_session "#{session_id}"' || exit 1
 $TMUX set-hook -g after-new-window \
-    'set -gF @created_window "#{window_id}"' || exit 1
-$TMUX2 new -d -s out -x 80 -y 24 "$TMUX attach -t host" || exit 1
+    "$hook"'set -gF @created_window "#{window_id}"' || exit 1
+$TMUX2 new -d -s out -x 80 -y 24 \
+    "env CHOOSE_TREE_ENV=chooser $TMUX attach -t host" || exit 1
 wait_for_clients 1 $TMUX || fail "client did not attach"
 client=$($TMUX list-clients -F '#{client_name}')
 

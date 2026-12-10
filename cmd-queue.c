@@ -61,6 +61,7 @@ struct cmdq_item {
 	struct cmdq_item	*next;
 
 	struct client		*client;
+	struct client		*queue_client; /* keeps the queue alive */
 	struct client		*target_client;
 
 	enum cmdq_type		 type;
@@ -181,6 +182,19 @@ struct client *
 cmdq_get_client(struct cmdq_item *item)
 {
 	return (item->client);
+}
+
+/* Change a queued item's client without changing its queue. */
+void
+cmdq_set_client(struct cmdq_item *item, struct client *c)
+{
+	if (item->client == c)
+		return;
+	if (c != NULL && c != item->queue_client)
+		c->references++;
+	if (item->client != NULL && item->client != item->queue_client)
+		server_client_unref(item->client);
+	item->client = c;
 }
 
 /* Get item target client. */
@@ -337,11 +351,14 @@ static struct cmdq_item *
 cmdq_insert(struct client *c, struct cmdq_list *queue, struct cmdq_item *after,
     struct cmdq_item *item)
 {
+	struct client		*queue_client = c;
 	struct cmdq_seq		*seq = NULL, *root = NULL;
 	struct cmdq_item	*next;
 
-	if (after != NULL)
+	if (after != NULL) {
 		root = after->seq->root;
+		queue_client = after->queue_client;
+	}
 	do {
 		next = item->next;
 		item->next = NULL;
@@ -359,7 +376,10 @@ cmdq_insert(struct client *c, struct cmdq_list *queue, struct cmdq_item *after,
 		seq->references++;
 		item->seq = seq;
 
-		if (c != NULL)
+		if (queue_client != NULL)
+			queue_client->references++;
+		item->queue_client = queue_client;
+		if (c != NULL && c != queue_client)
 			c->references++;
 		item->client = c;
 
@@ -537,7 +557,9 @@ cmdq_remove(struct cmdq_item *item)
 			free(root);
 		free(seq);
 	}
-	if (item->client != NULL)
+	if (item->queue_client != NULL)
+		server_client_unref(item->queue_client);
+	if (item->client != NULL && item->client != item->queue_client)
 		server_client_unref(item->client);
 	if (item->cmdlist != NULL)
 		cmd_list_free(item->cmdlist);

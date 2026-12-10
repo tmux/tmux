@@ -1430,6 +1430,9 @@ window_tree_create(struct window_tree_modedata *data, struct client *c,
 		after = cmdq_append(c, create->command);
 	}
 
+	/* Use the chooser's client even when another client sent the key. */
+	cmdq_set_client(create->command, c);
+
 	/* Complete cleanup even if creation fails and no event is fired. */
 	cmdq_insert_after(after, cmdq_get_callback(window_tree_create_done,
 	    create));
