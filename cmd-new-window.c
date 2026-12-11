@@ -1,4 +1,4 @@
-/* $OpenBSD: cmd-new-window.c,v 1.105 2026/10/09 13:12:14 nicm Exp $ */
+/* $OpenBSD: cmd-new-window.c,v 1.106 2026/12/11 20:42:52 nicm Exp $ */
 
 /*
  * Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -89,7 +89,7 @@ cmd_new_window_exec(struct cmd *self, struct cmdq_item *item)
 			free(expanded);
 			return (CMD_RETURN_ERROR);
 		}
-		wname = clean_name(expanded, 0);
+		wname = clean_name(expanded, CLEAN_NOSLASH);
 		free(expanded);
 	}
 	if (args_has(args, 'S')) {

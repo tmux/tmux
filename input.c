@@ -1,4 +1,4 @@
-/* $OpenBSD: input.c,v 1.300 2026/12/11 15:56:01 nicm Exp $ */
+/* $OpenBSD: input.c,v 1.301 2026/12/11 20:42:52 nicm Exp $ */
 
 /*
  * Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -2879,7 +2879,7 @@ input_exit_osc(struct input_ctx *ictx)
 	case 2:
 		if (wp != NULL &&
 		    options_get_number(wp->options, "allow-set-title") &&
-		    screen_set_title(sctx->s, p, 1)) {
+		    screen_set_title(sctx->s, p, CLEAN_UNTRUSTED)) {
 			input_fire_pane_title_changed(wp, p);
 			server_redraw_window_borders(wp->window);
 			server_status_window(wp->window);
@@ -2955,7 +2955,7 @@ input_program_message(const char *value)
 	if (size == -1 || size > 2048 || memchr(decoded, '\0', size) != NULL)
 		return (NULL);
 	decoded[size] = '\0';
-	return (clean_name(decoded, 1));
+	return (clean_name(decoded, CLEAN_UNTRUSTED));
 }
 
 /* Parse program status. */
@@ -2992,7 +2992,7 @@ input_program_status(struct window_pane *wp, const char *p)
 			if (strlen(value) > 32)
 				goto out;
 			free(name);
-			name = clean_name(value, 1);
+			name = clean_name(value, CLEAN_UNTRUSTED);
 		} else if (strcmp(key, "msg") == 0) {
 			free(message);
 			message = input_program_message(value);
@@ -3089,7 +3089,7 @@ input_exit_apc(struct input_ctx *ictx)
 
 	if (wp != NULL &&
 	    options_get_number(wp->options, "allow-set-title") &&
-	    screen_set_title(sctx->s, buf, 1)) {
+	    screen_set_title(sctx->s, buf, CLEAN_UNTRUSTED)) {
 		input_fire_pane_title_changed(wp, buf);
 		server_redraw_window_borders(wp->window);
 		server_status_window(wp->window);
@@ -3132,10 +3132,10 @@ input_exit_rename(struct input_ctx *ictx)
 		if (o != NULL)
 			options_remove_or_default(o, NULL, NULL);
 		if (!options_get_number(w->options, "automatic-rename"))
-			window_set_name(w, "", 1);
+			window_set_name(w, "", CLEAN_UNTRUSTED);
 	} else {
 		options_set_number(w->options, "automatic-rename", 0);
-		window_set_name(w, ictx->input_buf, 1);
+		window_set_name(w, ictx->input_buf, CLEAN_UNTRUSTED);
 	}
 	server_redraw_window_borders(w);
 	server_status_window(w);
@@ -3318,7 +3318,7 @@ input_osc_7(struct input_ctx *ictx, const char *p)
 {
 	struct window_pane	*wp = ictx->wp;
 
-	if (wp != NULL && screen_set_path(ictx->ctx.s, p, 1)) {
+	if (wp != NULL && screen_set_path(ictx->ctx.s, p, CLEAN_UNTRUSTED)) {
 		server_redraw_window_borders(wp->window);
 		server_status_window(wp->window);
 	}
@@ -3606,7 +3606,7 @@ input_osc_133_command_line(const char *p)
 		line[size++] = ch;
 	}
 	line[size] = '\0';
-	return (clean_name(line, 1));
+	return (clean_name(line, CLEAN_UNTRUSTED));
 }
 
 /* Fire an OSC 133 command event. */

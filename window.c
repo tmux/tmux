@@ -1,4 +1,4 @@
-/* $OpenBSD: window.c,v 1.402 2026/12/11 08:56:41 nicm Exp $ */
+/* $OpenBSD: window.c,v 1.403 2026/12/11 20:42:52 nicm Exp $ */
 
 /*
  * Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -560,11 +560,11 @@ window_pane_remove_ref(struct window_pane *wp, const char *from)
 }
 
 void
-window_set_name(struct window *w, const char *new_name, int untrusted)
+window_set_name(struct window *w, const char *new_name, int flags)
 {
 	char	*last, *name;
 
-	name = clean_name(new_name, untrusted);
+	name = clean_name(new_name, flags|CLEAN_NOSLASH);
 	if (name != NULL) {
 		last = xstrdup(w->name);
 		free(w->name);

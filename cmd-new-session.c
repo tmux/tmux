@@ -1,4 +1,4 @@
-/* $OpenBSD: cmd-new-session.c,v 1.155 2026/10/16 17:28:19 nicm Exp $ */
+/* $OpenBSD: cmd-new-session.c,v 1.156 2026/12/11 20:42:52 nicm Exp $ */
 
 /*
  * Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -109,7 +109,7 @@ cmd_new_session_exec(struct cmd *self, struct cmdq_item *item)
 			free(ename);
 			return (CMD_RETURN_ERROR);
 		}
-		wname = clean_name(ename, 0);
+		wname = clean_name(ename, CLEAN_NOSLASH);
 		free(ename);
 	}
 	if ((tmp = args_get(args, 's')) != NULL) {
@@ -119,7 +119,7 @@ cmd_new_session_exec(struct cmd *self, struct cmdq_item *item)
 			free(ename);
 			goto fail;
 		}
-		sname = clean_name(ename, 0);
+		sname = clean_name(ename, CLEAN_NOSLASH);
 		free(ename);
 	}
 	if (args_has(args, 'A')) {
@@ -162,7 +162,7 @@ cmd_new_session_exec(struct cmd *self, struct cmdq_item *item)
 				    "invalid session group name: %s", group);
 				goto fail;
 			}
-			prefix = clean_name(group, 0);
+			prefix = clean_name(group, CLEAN_NOSLASH);
 		}
 	}
 

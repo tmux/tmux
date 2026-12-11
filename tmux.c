@@ -1,4 +1,4 @@
-/* $OpenBSD: tmux.c,v 1.226 2026/12/10 07:58:20 nicm Exp $ */
+/* $OpenBSD: tmux.c,v 1.227 2026/12/11 20:42:52 nicm Exp $ */
 
 /*
  * Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -329,18 +329,23 @@ get_timer(void)
 }
 
 char *
-clean_name(const char *name, int untrusted)
+clean_name(const char *name, int flags)
 {
 	char	*copy, *cp, *new_name;
+	int	 vflags = VIS_OCTAL|VIS_CSTYLE|VIS_TAB|VIS_NL;
 
 	if (!utf8_isvalid(name))
 		return (NULL);
 	copy = xstrdup(name);
-	for (cp = copy; *cp != '\0'; cp++) {
-		if (untrusted && cp[0] == '#' && cp[1] == '(')
-			*cp = '_';
+	if (flags & CLEAN_UNTRUSTED) {
+		for (cp = copy; *cp != '\0'; cp++) {
+			if (cp[0] == '#' && cp[1] == '(')
+				*cp = '_';
+		}
 	}
-	utf8_stravis(&new_name, copy, VIS_OCTAL|VIS_CSTYLE|VIS_TAB|VIS_NL);
+	if (flags & CLEAN_NOSLASH)
+		vflags |= VIS_NOSLASH;
+	utf8_stravis(&new_name, copy, vflags);
 	free(copy);
 	return (new_name);
 }

@@ -1,4 +1,4 @@
-/* $OpenBSD: paste.c,v 1.53 2026/07/10 13:38:45 nicm Exp $ */
+/* $OpenBSD: paste.c,v 1.54 2026/12/11 20:42:52 nicm Exp $ */
 
 /*
  * Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -230,7 +230,7 @@ paste_rename(const char *oldname, const char *newname, char **cause)
 		return (-1);
 	}
 
-	name = clean_name(newname, 0);
+	name = clean_name(newname, CLEAN_NOSLASH);
 	if (name == NULL) {
 		if (cause != NULL)
 			xasprintf(cause, "invalid buffer name: %s", newname);
@@ -298,7 +298,7 @@ paste_set(char *data, size_t size, const char *name, char **cause)
 		return (-1);
 	}
 
-	newname = clean_name(name, 0);
+	newname = clean_name(name, CLEAN_NOSLASH);
 	if (newname == NULL) {
 		if (cause != NULL)
 			xasprintf(cause, "invalid buffer name: %s", name);

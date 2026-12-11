@@ -1,4 +1,4 @@
-/* $OpenBSD: tmux.h,v 1.1530 2026/12/11 20:33:51 nicm Exp $ */
+/* $OpenBSD: tmux.h,v 1.1531 2026/12/11 20:42:52 nicm Exp $ */
 
 /*
  * Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -2737,6 +2737,10 @@ struct sort_criteria {
 	int		 reversed;
 	enum sort_order	*order_seq; /* available sort orders */
 };
+
+/* Flags for cleaning names. */
+#define CLEAN_UNTRUSTED 0x1
+#define CLEAN_NOSLASH 0x2
 
 /* tmux.c */
 extern struct options	*global_options;
