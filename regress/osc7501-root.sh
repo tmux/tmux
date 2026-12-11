@@ -124,7 +124,7 @@ formats()
 {
 	start_pane empty 80 5 ''
 	check_status empty: '||'
-	report 'state=done:msg=4piDICJcIiAje3BhbmVfaWR9' 'done||☃ "\\" #{pane_id}'
+	report 'state=done:msg=4piDICJcIiAje3BhbmVfaWR9' 'done||☃ "\" #{pane_id}'
 }
 
 lifecycle()

@@ -353,7 +353,8 @@ clean_name(const char *name, int untrusted)
 		if (untrusted && cp[0] == '#' && cp[1] == '(')
 			*cp = '_';
 	}
-	utf8_stravis(&new_name, copy, VIS_OCTAL|VIS_CSTYLE|VIS_TAB|VIS_NL);
+	utf8_stravis(&new_name, copy,
+	    VIS_OCTAL|VIS_CSTYLE|VIS_TAB|VIS_NL|VIS_NOSLASH);
 	free(copy);
 	return (new_name);
 }

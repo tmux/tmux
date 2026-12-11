@@ -67,7 +67,7 @@ check_command 'cmdline_url=echo%20%2520' 'echo %20'
 
 # Use the same cleanup as titles for control characters and format jobs.
 check_command 'cmdline_url=echo%20%23%28date%29' 'echo _(date)'
-check_command 'cmdline_url=echo%20%5C' 'echo \\'
+check_command 'cmdline_url=echo%20%5C' 'echo \'
 
 # Multiline commands retain tabs and newlines as visible escapes, including
 # in the event payloads used by hooks.
