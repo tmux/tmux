@@ -1,4 +1,4 @@
-/* $OpenBSD: tty.c,v 1.514 2026/12/09 11:35:15 nicm Exp $ */
+/* $OpenBSD: tty.c,v 1.515 2026/12/11 07:42:02 nicm Exp $ */
 
 /*
  * Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -2035,13 +2035,13 @@ tty_cmd_cell(struct tty *tty, const struct tty_ctx *ctx)
 
 	tty_margin_off(tty);
 	if (ctx->flags & TTY_CTX_CELL_INVALIDATE)
-		tty_invalidate(tty);
+		tty->cx = tty->cy = UINT_MAX;
 	tty_cursor_pane_unless_wrap(tty, ctx, ctx->ocx, ctx->ocy);
 
 	tty_cell(tty, ctx->cell, &ctx->style_ctx);
 
 	if (ctx->flags & TTY_CTX_CELL_INVALIDATE)
-		tty_invalidate(tty);
+		tty->cx = tty->cy = UINT_MAX;
 }
 
 void
