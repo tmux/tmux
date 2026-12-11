@@ -76,7 +76,8 @@ $INNER set -g mouse on || exit 1
 $INNER set -g pane-border-status off || exit 1
 $INNER set -g pane-scrollbars-style 'width=3,pad=1' || exit 1
 $INNER bind -n F12 set -g @mouse-ready done || exit 1
-FLOAT=$($INNER new-pane -d -PF '#{pane_id}' -x 20 -y 8 -X 30 -Y 10 \
+# Leave room for the close button even on hosts with a long name.
+FLOAT=$($INNER new-pane -d -PF '#{pane_id}' -T test -x 20 -y 8 -X 30 -Y 10 \
     'sleep 1000') || exit 1
 $OUTER new-session -d -s outer -x 100 -y 40 'sleep 1000' || exit 1
 $OUTER set -g status off || exit 1
@@ -157,6 +158,8 @@ scrollbar=off
 $INNER set -g pane-border-status top || exit 1
 $INNER bind -n MouseDown1Control9 set -g @close-button done || exit 1
 reset_pane
+wait_for_text '[x]' $OUTER capture-pane -p -t outer:0.0 -S "$top" -E "$top" ||
+    fail 'close button missing from floating pane border'
 mouse 0 "$((right - 1))" "$top" M
 wait_for_output done $INNER show -gv @close-button || exit 1
 mouse 32 "$((right + 1))" "$((top + 2))" M

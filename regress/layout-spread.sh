@@ -20,6 +20,20 @@ cleanup()
 }
 trap cleanup 0 1 15
 
+# An empty target would silently select the active pane.
+create_pane()
+{
+	command=$1
+	shift
+	id=$($TMUX "$command" -dP -F '#{pane_id}' "$@") || return 1
+	if [ -z "$id" ]; then
+		echo "$session: $command $* returned no pane ID" >&2
+		$TMUX list-panes -t "$session" >&2
+		return 1
+	fi
+	echo "$id"
+}
+
 check()
 {
 	got=$($TMUX display-message -p -t "$1" "$format") || exit 1
@@ -46,34 +60,32 @@ for axis in h v; do
 	for number in 2 3; do
 		for floating in no yes; do
 			session=spread-$axis-$number-$floating
-			p0=$($TMUX new-session -dP -F '#{pane_id}' \
-			    -s "$session" -x200 -y200 'exec cat') || exit 1
-			p1=$($TMUX split-window -dP -F '#{pane_id}' \
-			    -"$axis" -t "$p0" 'exec cat') || exit 1
+			p0=$(create_pane new-session -s "$session" -x200 -y200 \
+			    'exec cat') || exit 1
+			p1=$(create_pane split-window -E -"$axis" -t "$p0") || exit 1
 			target=$p1
 			first=100
 			last=99
 			if [ "$number" = 3 ]; then
-				target=$($TMUX split-window -dP -F '#{pane_id}' \
-				    -"$axis" -t "$p1" 'exec cat') || exit 1
+				target=$(create_pane split-window -E -"$axis" \
+				    -t "$p1") || exit 1
 				first=66
 				last=66
 			fi
-			p2=$($TMUX split-window -dP -F '#{pane_id}' \
-			    -"$cross" -t "$p0" 'exec cat') || exit 1
+			p2=$(create_pane split-window -E -"$cross" -t "$p0") || exit 1
 
 			if [ "$floating" = yes ]; then
 				# Floating leaves at the root and inside the tiled split.
 				for pane in "$target" "$p0"; do
-					$TMUX new-pane -d -t "$pane" -x20 -y8 \
-					    -X10 -Y5 'exec cat' || exit 1
+					$TMUX new-pane -dE -t "$pane" -x20 -y8 \
+					    -X10 -Y5 || exit 1
 				done
 				# Retain an extra split at the root, then float all its
 				# panes so it must not be counted or resized.
-				f0=$($TMUX split-window -dP -F '#{pane_id}' \
-				    -"$axis" -t "$target" 'exec cat') || exit 1
-				f1=$($TMUX split-window -dP -F '#{pane_id}' \
-				    -"$cross" -t "$f0" 'exec cat') || exit 1
+				f0=$(create_pane split-window -E -"$axis" \
+				    -t "$target") || exit 1
+				f1=$(create_pane split-window -E -"$cross" \
+				    -t "$f0") || exit 1
 				for pane in "$f0" "$f1"; do
 					$TMUX break-pane -dW -s "$pane" \
 					    -x20 -y8 -X30 -Y15 || exit 1
