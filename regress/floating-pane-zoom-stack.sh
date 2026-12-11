@@ -223,7 +223,7 @@ run resize-pane -Z -t "$A"
 run move-pane -t "$X" -X 20 -Y 5
 check "$X" '#{pane_left}:#{pane_top}' '21:6'
 run resize-pane -t "$X" -x 30
-check "$X" '#{pane_width}' 28
+check "$X" '#{pane_width}:#{pane_unzoomed_width}' '18:28'
 zoomed "$A" 1
 window_zoomed "$A" 1
 

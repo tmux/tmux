@@ -1767,8 +1767,7 @@ or
 to change session, window and pane.
 In that case,
 .Fl Z
-moves the zoom to the pane selected if it was covered by a zoomed pane,
-instead of the window being unzoomed.
+preserves fullscreen positions and keeps focus on a visible pane.
 If
 .Fl l ,
 .Fl n
@@ -3555,8 +3554,7 @@ Only windows for which the filter is true are killed.
 .D1 Pq alias: Ic lastp
 Select the last (previously selected) pane.
 .Fl Z
-moves the zoom to the pane selected if it was covered by a zoomed pane,
-instead of the window being unzoomed.
+preserves fullscreen positions and keeps focus on a visible pane.
 .Fl e
 enables or
 .Fl d
@@ -4109,6 +4107,8 @@ the target pane is toggled between zoomed (occupying the whole of the window
 above the layout and above any panes behind it in the stacking order) and
 unzoomed (its normal position).
 Zooming a tiled pane floats it and gives its tiled space to the other panes.
+Applications in panes covered by a zoomed pane retain their terminal size until
+the panes become visible again.
 Unzooming restores its tiled position or its previous floating rectangle.
 If the tiled layout has not changed and there is enough space, the pane regains
 its previous allocation.
@@ -4237,7 +4237,7 @@ or downward (numerically higher).
 Zoomed panes are first restored to their normal positions and only tiled
 panes are rotated.
 .Fl Z
-zooms the pane selected after rotating if the window was zoomed.
+preserves fullscreen positions during rotation, including zoomed floating panes.
 .Tg selectl
 .It Xo Ic select\-layout
 .Op Fl Enop
@@ -4282,8 +4282,7 @@ or
 is used, respectively the pane below, to the left, to the right, or above the
 target pane is used.
 .Fl Z
-moves the zoom to the pane selected if it was covered by a zoomed pane,
-instead of the window being unzoomed.
+preserves fullscreen positions and keeps focus on a visible pane.
 .Fl l
 is the same as using the
 .Ic last\-pane
@@ -4485,8 +4484,7 @@ instructs
 .Nm
 not to change the active pane and
 .Fl Z
-moves the zoom to the pane selected if it was covered by a zoomed pane,
-instead of the window being unzoomed.
+preserves fullscreen positions and keeps focus on a visible pane.
 .Pp
 If
 .Fl s

@@ -467,6 +467,12 @@ v1body="80x24,0,0{40x24,0,0,${q0#%},39x24,41,0,${q1#%}}"
 
 # A control client that has not asked for new layouts is dumped v1.
 must_equal 'v1 dump' "$(v1_layout L:two)" "$(v1 "$v1body")"
+legacy=$(v1_layout L:two)
+check_ok resize-pane -Z -t L:two.0
+check_ok resize-pane -Z -t L:two.1
+must_equal 'Legacy layout with both tiles zoomed' "$(v1_layout L:two)" "$legacy"
+check_ok resize-pane -aZ -t L:two
+
 
 # With the new-layouts flag the same client is dumped v2 instead. The flag is
 # set with "attach -f" rather than refresh-client because refresh-client needs
@@ -729,6 +735,8 @@ for flags in '' A mixed; do
 		legacy=$(v1_layout L:zoom)
 		check_ok resize-pane -Z -t "L:zoom.$pane"
 		during=$(raw_layout L:zoom)
+		must_equal 'Legacy layout while zoomed' \
+		    "$(v1_layout L:zoom)" "$legacy"
 		must_contain 'Fullscreen marker' "$during" '"Z":true'
 		must_equal 'Zoom after dumping layout' \
 		    "$($TMUX display-message -p -t L:zoom '#{window_zoomed_flag}')" 1

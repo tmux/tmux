@@ -59,12 +59,17 @@ cmd_swap_pane_prev_tiled_pane(struct window_pane *wp)
 	return (wp);
 }
 
-/* Move a window's fullscreen state to its active pane after a swap. */
+/* Select a swap destination without disturbing a preserved fullscreen stack. */
 static void
-cmd_swap_pane_zoom(struct window *w)
+cmd_swap_pane_select(struct window *w, struct window_pane *wp, int keep_zoom)
 {
-	window_unzoom(w, 1);
-	window_zoom(w->active);
+	if (keep_zoom) {
+		if (!window_pane_is_visible(wp))
+			wp = window_get_top_pane(w, NULL);
+		if (wp != NULL)
+			window_focus_pane(w, wp, 1);
+	} else
+		window_set_active_pane(w, wp, 1);
 }
 
 static enum cmd_retval
@@ -76,8 +81,7 @@ cmd_swap_pane_exec(struct cmd *self, struct cmdq_item *item)
 	struct window		*src_w, *dst_w;
 	struct window_pane	*tmp_wp, *src_wp, *dst_wp;
 	struct layout_cell	*src_lc, *dst_lc;
-	u_int			 sx, sy, xoff, yoff;
-	int			 src_idx, dst_idx, src_zoomed, dst_zoomed;
+	int			 src_idx, dst_idx, keep_zoom = args_has(args, 'Z');
 
 	dst_w = target->wl->window;
 	dst_wp = target->wp;
@@ -90,8 +94,6 @@ cmd_swap_pane_exec(struct cmd *self, struct cmdq_item *item)
 		cmdq_error(item, "pane is modal");
 		return (CMD_RETURN_ERROR);
 	}
-
-	dst_zoomed = args_has(args, 'Z') && window_zoomed_pane(dst_w) != NULL;
 
 	if (args_has(args, 'D')) {
 		if (window_pane_is_floating(dst_wp)) {
@@ -119,10 +121,8 @@ cmd_swap_pane_exec(struct cmd *self, struct cmdq_item *item)
 		}
 	}
 
-	src_zoomed = args_has(args, 'Z') && window_zoomed_pane(src_w) != NULL;
-
 	if (src_wp == NULL || src_wp == dst_wp)
-		goto out;
+		return (CMD_RETURN_NORMAL);
 
 	server_client_remove_pane(src_wp);
 	server_client_remove_pane(dst_wp);
@@ -167,33 +167,24 @@ cmd_swap_pane_exec(struct cmd *self, struct cmdq_item *item)
 	options_set_parent(dst_wp->options, src_w->options);
 	dst_wp->flags |= (PANE_STYLECHANGED|PANE_THEMECHANGED);
 
-	sx = src_wp->sx; sy = src_wp->sy;
-	xoff = src_wp->xoff; yoff = src_wp->yoff;
-	src_wp->xoff = dst_wp->xoff; src_wp->yoff = dst_wp->yoff;
-	window_pane_resize(src_wp, dst_wp->sx, dst_wp->sy);
-	dst_wp->xoff = xoff; dst_wp->yoff = yoff;
-	window_pane_resize(dst_wp, sx, sy);
+	/* Keep always-on-top floats in their own stacking class. */
+	if ((src_wp->flags ^ dst_wp->flags) & PANE_ALWAYS_ON_TOP) {
+		window_fix_pane_stack(src_w);
+		if (src_w != dst_w)
+			window_fix_pane_stack(dst_w);
+	}
 
 	if (!args_has(args, 'd')) {
-		if (src_w != dst_w) {
-			window_set_active_pane(src_w, dst_wp, 1);
-			window_set_active_pane(dst_w, src_wp, 1);
-		} else {
-			tmp_wp = dst_wp;
-			window_set_active_pane(src_w, tmp_wp, 1);
-		}
+		cmd_swap_pane_select(src_w, dst_wp, keep_zoom);
+		if (src_w != dst_w)
+			cmd_swap_pane_select(dst_w, src_wp, keep_zoom);
+	} else if (src_w == dst_w) {
+		window_fix_pane_focus(src_w);
 	} else {
-		/*
-		 * Keep the same pane active, unless the swap has covered it
-		 * with a zoomed pane: activating it would unzoom. With
-		 * -Z the zoom moves to the active pane afterwards instead.
-		 */
 		if (src_w->active == src_wp)
-			window_set_active_pane(src_w, dst_wp, 1);
-		if (dst_w->active == dst_wp &&
-		    (args_has(args, 'Z') || window_pane_is_visible(src_wp))) {
-			window_set_active_pane(dst_w, src_wp, 1);
-		}
+			cmd_swap_pane_select(src_w, dst_wp, keep_zoom);
+		if (dst_w->active == dst_wp)
+			cmd_swap_pane_select(dst_w, src_wp, keep_zoom);
 	}
 	if (src_w != dst_w) {
 		window_pane_stack_remove(&src_w->last_panes, src_wp);
@@ -216,11 +207,5 @@ cmd_swap_pane_exec(struct cmd *self, struct cmdq_item *item)
 	if (src_w != dst_w)
 		events_fire_window("window-layout-changed", dst_w);
 
-out:
-	/* With -Z, leave the active pane zoomed if the window was. */
-	if (src_zoomed)
-		cmd_swap_pane_zoom(src_w);
-	if (src_w != dst_w && dst_zoomed)
-		cmd_swap_pane_zoom(dst_w);
 	return (CMD_RETURN_NORMAL);
 }
