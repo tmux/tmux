@@ -44,6 +44,8 @@ extern char   **environ;
 struct args;
 struct args_command_state;
 struct client;
+struct client_request;
+struct client_requests;
 struct cmd;
 struct cmd_find_state;
 struct cmdq_item;
@@ -60,8 +62,6 @@ struct format_tree;
 struct hyperlinks_uri;
 struct hyperlinks;
 struct input_ctx;
-struct input_request;
-struct input_requests;
 struct job;
 struct json_node;
 struct menu_data;
@@ -1333,29 +1333,6 @@ struct window_mode_entry {
 	TAILQ_ENTRY(window_mode_entry)	 entry;
 };
 
-/* Type of request to client. */
-enum input_request_type {
-	INPUT_REQUEST_PALETTE,
-	INPUT_REQUEST_CLIPBOARD,
-	INPUT_REQUEST_QUEUE
-};
-
-/* Palette request reply data. */
-struct input_request_palette_data {
-	int	idx;
-	int	c;
-};
-
-/* Clipboard request reply data. */
-struct input_request_clipboard_data {
-	char	*buf;
-	size_t	 len;
-	char	 clip;
-};
-
-/* Request sent to client on behalf of pane. */
-TAILQ_HEAD(input_requests, input_request);
-
 /* Offsets into pane buffer. */
 struct window_pane_offset {
 	size_t	used;
@@ -2380,6 +2357,9 @@ struct prompt_draw_data {
 	u_int			 prompt_line;
 };
 
+/* Requests sent to client on behalf of pane. */
+TAILQ_HEAD(client_requests, client_request);
+
 /* Client connection. */
 struct client {
 	const char		*name;
@@ -2440,7 +2420,8 @@ struct client {
 	enum client_theme	 theme;
 	enum client_theme	 active_theme;
 
-	struct input_requests	 input_requests;
+	struct client_requests	 palette_requests;
+	struct client_requests	 clipboard_requests;
 
 #define CLIENT_TERMINAL 0x1
 #define CLIENT_LOGIN 0x2
@@ -3628,10 +3609,11 @@ void	 input_parse_screen(struct input_ctx *, struct screen *,
 	     screen_write_init_ctx_cb, void *, const u_char *, size_t);
 void	 input_reply(struct input_ctx *, int, const char *,
 	     ...) printflike(3, 4);
-void	 input_reply_clipboard(struct bufferevent *, const char *, size_t,
-	     const char *, char);
 void	 input_set_buffer_size(size_t);
-void	 input_request_reply(struct client *, enum input_request_type, void *);
+void	 input_request_palette_reply(struct client *, int, int);
+void	 input_request_clipboard_reply(struct client *, const char *, size_t,
+	     char);
+int	 input_request_pending(struct client *);
 void	 input_cancel_requests(struct client *);
 
 /* input-key.c */

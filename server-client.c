@@ -246,7 +246,8 @@ server_client_create(int fd)
 
 	c->click_wp = -1;
 
-	TAILQ_INIT(&c->input_requests);
+	TAILQ_INIT(&c->palette_requests);
+	TAILQ_INIT(&c->clipboard_requests);
 
 	TAILQ_INSERT_TAIL(&clients, c, entry);
 	log_debug("new client %p", c);
