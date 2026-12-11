@@ -114,8 +114,8 @@ check_change "$other" 1 set -g pane-scrollbars on
 check_change "$main" 2 resize-pane -t notify:main.0 -R 1
 check_change "$main" 1 split-window -dh -t notify:main.0 'cat'
 
-# Fitting hidden panes while zoomed may redistribute only the saved layout.
-# Notify even when the window and the visible pane keep their existing size.
+# Resizing covered content leaves the fullscreen view unchanged. A single
+# remaining tile keeps its allocation; adjacent tiles may redistribute.
 for nested in no yes; do
 	$TMUX new-window -d -t notify: -n fit 'cat' || exit 1
 	fit=$($TMUX display -p -t notify:fit '#{window_id}') || exit 1
@@ -137,7 +137,11 @@ for nested in no yes; do
 	check_change "$fit" 1 set -p -t notify:fit.$hidden \
 	    pane-scrollbars-style 'width=8,pad=0'
 	saved_after=$($TMUX display -p -t notify:fit '#{window_layout}')
-	[ "$saved_after" != "$saved_before" ] || fail "saved layout did not change"
+	if [ "$nested" = yes ]; then
+		[ "$saved_after" != "$saved_before" ] || fail "covered tiles did not refit"
+	else
+		[ "$saved_after" = "$saved_before" ] || fail "lone covered tile moved"
+	fi
 	[ "$($TMUX display -p -t notify:fit '#{window_visible_layout}')" = "$visible" ] ||
 		fail "fitting saved layout changed visible layout"
 	[ "$($TMUX display -p -t notify:fit '#{window_width}x#{window_height}')" = 20x10 ] ||
