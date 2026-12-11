@@ -1,4 +1,4 @@
-/* $OpenBSD: utf8.c,v 1.86 2026/12/10 12:13:43 nicm Exp $ */
+/* $OpenBSD: utf8.c,v 1.87 2026/12/11 14:58:05 nicm Exp $ */
 
 /*
  * Copyright (c) 2008 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -838,40 +838,43 @@ utf8_towc(const struct utf8_data *ud, int *wc)
 	return (UTF8_DONE);
 }
 
+/* Read one codepoint from a cell. */
+enum utf8_state
+utf8_next_codepoint(const struct utf8_data *ud, u_int *offset, int *wc)
+{
+	struct utf8_data	tmp;
+	u_char			ch;
+
+	if (*offset >= ud->size)
+		return (UTF8_ERROR);
+	ch = ud->data[*offset];
+	if (ch < 0x80) {
+		*wc = ch;
+		(*offset)++;
+		return (UTF8_DONE);
+	}
+	if (utf8_open(&tmp, ch) != UTF8_MORE)
+		return (UTF8_ERROR);
+	if (tmp.size > ud->size - *offset)
+		return (UTF8_ERROR);
+	memcpy(tmp.data, ud->data + *offset, tmp.size);
+	tmp.have = tmp.size;
+	if (utf8_towc(&tmp, wc) != UTF8_DONE)
+		return (UTF8_ERROR);
+	*offset += tmp.size;
+	return (UTF8_DONE);
+}
+
 /* Check for a Unicode whitespace character. */
 int
 utf8_has_whitespace(const struct utf8_data *ud)
 {
-	struct utf8_data tmp;
-	int		 wc;
-	u_int		 offset = 0, size;
-	u_char		 ch;
+	u_int	offset = 0;
+	int	wc;
 
 	while (offset < ud->size) {
-		ch = ud->data[offset];
-		if (ch < 0x80) {
-			wc = ch;
-			size = 1;
-		} else {
-			if (ch >= 0xc2 && ch <= 0xdf)
-				size = 2;
-			else if (ch >= 0xe0 && ch <= 0xef)
-				size = 3;
-			else if (ch >= 0xf0 && ch <= 0xf4)
-				size = 4;
-			else
-				return (0);
-			if (size > ud->size - offset)
-				return (0);
-
-			memset(&tmp, 0, sizeof tmp);
-			memcpy(tmp.data, ud->data + offset, size);
-			tmp.size = tmp.have = size;
-			if (utf8_towc(&tmp, &wc) != UTF8_DONE)
-				return (0);
-		}
-		offset += size;
-
+		if (utf8_next_codepoint(ud, &offset, &wc) != UTF8_DONE)
+			return (0);
 		switch (wc) {
 		case 0x0009:
 		case 0x000A:
