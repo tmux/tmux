@@ -437,11 +437,11 @@ format_job_get(struct format_expand_state *es, const char *cmd)
 		fj->expanded = xstrdup(expanded);
 		force = 1;
 	} else
-		force = (ft->flags & FORMAT_FORCE);
+		force = (fj->job == NULL && (ft->flags & FORMAT_FORCE));
 
 	t = time(NULL);
 	if (force && fj->job != NULL)
-	       job_free(fj->job);
+		job_free(fj->job);
 	if (force || (fj->job == NULL && fj->last != t)) {
 		fj->job = job_run(expanded, 0, NULL, NULL, NULL,
 		    server_client_get_cwd(ft->client, NULL), format_job_update,
