@@ -1,4 +1,4 @@
-/* $OpenBSD: layout-custom.c,v 1.46 2026/11/16 14:00:11 nicm Exp $ */
+/* $OpenBSD: layout-custom.c,v 1.47 2026/12/11 08:56:41 nicm Exp $ */
 
 /*
  * Copyright (c) 2010 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -1181,6 +1181,7 @@ layout_parse_apply_ctx(struct window *w, struct layout_parse_ctx *pctx)
 		if (window_pane_is_floating(wp))
 			TAILQ_INSERT_HEAD(&w->z_index, wp, zentry);
 	}
+	redraw_invalidate_scene(w);
 
 	/* Set the active pane. */
 	for (i = 0; i < pctx->size; i++) {

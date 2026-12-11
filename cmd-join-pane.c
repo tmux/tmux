@@ -1,4 +1,4 @@
-/* $OpenBSD: cmd-join-pane.c,v 1.81 2026/12/07 14:08:07 nicm Exp $ */
+/* $OpenBSD: cmd-join-pane.c,v 1.82 2026/12/11 08:56:41 nicm Exp $ */
 
 /*
  * Copyright (c) 2011 George Nachman <tmux@georgester.com>
@@ -650,6 +650,7 @@ cmd_join_pane_exec(struct cmd *self, struct cmdq_item *item)
 	}
 	layout_assign_pane(lc, src_wp, 0);
 	colour_palette_from_option(&src_wp->palette, src_wp->options);
+	redraw_invalidate_scene(dst_w);
 
 	recalculate_sizes();
 

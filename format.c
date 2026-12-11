@@ -1,4 +1,4 @@
-/* $OpenBSD: format.c,v 1.442 2026/11/23 08:11:24 nicm Exp $ */
+/* $OpenBSD: format.c,v 1.443 2026/12/11 08:56:41 nicm Exp $ */
 
 /*
  * Copyright (c) 2011 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -2903,6 +2903,20 @@ format_cb_pane_unzoomed_width(struct format_tree *ft)
 	return (format_printf("%u", sx));
 }
 
+/* Callback for pane_visible. */
+static void *
+format_cb_pane_visible(struct format_tree *ft)
+{
+	if (ft->wp == NULL)
+		return (NULL);
+	if (ft->wp->flags & PANE_DESTROYED)
+		return (xstrdup("0"));
+	redraw_update_scenes();
+	if (ft->wp->visible_scenes != 0)
+		return (xstrdup("1"));
+	return (xstrdup("0"));
+}
+
 /* Callback for pane_width. */
 static void *
 format_cb_pane_width(struct format_tree *ft)
@@ -4132,6 +4146,9 @@ static const struct format_table_entry format_table[] = {
 	},
 	{ "pane_unzoomed_width", FORMAT_TABLE_STRING,
 	  format_cb_pane_unzoomed_width
+	},
+	{ "pane_visible", FORMAT_TABLE_STRING,
+	  format_cb_pane_visible
 	},
 	{ "pane_width", FORMAT_TABLE_STRING,
 	  format_cb_pane_width

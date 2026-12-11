@@ -1,4 +1,4 @@
-/* $OpenBSD: server.c,v 1.217 2026/10/23 06:45:15 nicm Exp $ */
+/* $OpenBSD: server.c,v 1.218 2026/12/11 08:56:41 nicm Exp $ */
 
 /*
  * Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -49,6 +49,7 @@ static uint64_t		 server_client_flags;
 static int		 server_exit;
 static struct event	 server_ev_accept;
 static struct event	 server_ev_tidy;
+static struct event	 server_ev_visibility;
 
 struct cmd_find_state	 marked_pane;
 
@@ -170,6 +171,13 @@ server_tidy_event(__unused int fd, __unused short events, __unused void *data)
     evtimer_add(&server_ev_tidy, &tv);
 }
 
+/* Wake up server loop after visibility changes. */
+static void
+server_visibility_event(__unused int fd, __unused short events,
+    __unused void *data)
+{
+}
+
 /* Fork new server. */
 int
 server_start(struct tmuxproc *client, uint64_t flags, struct event_base *base,
@@ -245,6 +253,7 @@ server_start(struct tmuxproc *client, uint64_t flags, struct event_base *base,
 
 	evtimer_set(&server_ev_tidy, server_tidy_event, NULL);
 	evtimer_add(&server_ev_tidy, &tv);
+	evtimer_set(&server_ev_visibility, server_visibility_event, NULL);
 
 	server_acl_init();
 
@@ -276,7 +285,8 @@ server_loop(void)
 			items += cmdq_next(c);
 	} while (items != 0);
 
-	server_client_loop();
+	if (server_client_loop())
+		event_active(&server_ev_visibility, EV_TIMEOUT, 1);
 
 	if (!options_get_number(global_options, "exit-empty") && !server_exit)
 		return (0);

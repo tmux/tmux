@@ -1,4 +1,4 @@
-/* $OpenBSD: tmux.h,v 1.1525 2026/12/10 12:13:43 nicm Exp $ */
+/* $OpenBSD: tmux.h,v 1.1526 2026/12/11 08:56:41 nicm Exp $ */
 
 /*
  * Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -1427,6 +1427,10 @@ struct window_pane {
 #define PANE_CLOSEONCANCEL 0x400000
 #define PANE_UTMP 0x800000
 #define PANE_SYNCSEEN 0x1000000
+#define PANE_VISIBLE 0x2000000
+
+	u_int		 visible_scenes;
+	uint64_t	 visible_scene_generation;
 
 	u_int		 sb_slider_y;
 	u_int		 sb_slider_h;
@@ -3498,7 +3502,7 @@ void	 server_client_lost(struct client *);
 void	 server_client_suspend(struct client *);
 void	 server_client_detach(struct client *, enum msgtype);
 void	 server_client_exec(struct client *, const char *);
-void	 server_client_loop(void);
+int	 server_client_loop(void);
 const char *server_client_get_cwd(struct client *, struct session *);
 void	 server_client_set_flags(struct client *, const char *);
 void	 server_client_size_changed(struct client *, u_int, u_int);
@@ -3828,7 +3832,9 @@ void	 screen_write_alternateoff(struct screen_write_ctx *,
 void	 redraw_screen(struct client *);
 void	 redraw_pane(struct client *, struct window_pane *);
 void	 redraw_pane_scrollbar(struct client *, struct window_pane *);
-void	 redraw_free_scene(struct redraw_scene *);
+void	 redraw_free_scene(struct client *);
+void	 redraw_check_scene(struct client *);
+void	 redraw_update_scenes(void);
 int	 redraw_client_has_window(struct client *, struct window *);
 void	 redraw_invalidate_scene(struct window *);
 void	 redraw_invalidate_all_scenes(void);
@@ -3966,6 +3972,7 @@ void		 window_pane_update_prompt(struct window_pane *, const char *,
 enum prompt_key_result window_pane_prompt_key(struct window_pane *,
 		     struct client *, key_code, struct mouse_event *);
 int		 window_pane_is_visible(struct window_pane *);
+int		 window_pane_update_visible(struct window_pane *);
 int		 window_pane_exited(struct window_pane *);
 u_int		 window_pane_search(struct window_pane *, const char *, int,
 		     int);
