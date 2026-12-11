@@ -1,4 +1,4 @@
-/* $OpenBSD: utf8-combined.c,v 1.16 2026/12/11 14:58:05 nicm Exp $ */
+/* $OpenBSD: utf8-combined.c,v 1.17 2026/12/11 15:21:45 nicm Exp $ */
 
 /*
  * Copyright (c) 2023 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -292,6 +292,70 @@ utf8_is_indic_conjunct(const struct utf8_data *last, int wc)
 			return (0);
 	}
 	return (linked);
+}
+
+/* Could this character start an Indic cluster? */
+int
+utf8_starts_cluster(const struct utf8_data *ud)
+{
+	if (utf8_get_cluster_width() == UNICODE_CLUSTER_SEPARATE)
+		return (0);
+	return (utf8_is_indic_letter(ud));
+}
+
+/* Use the first codepoint of the next cell to decide whether to join it. */
+int
+utf8_join(const struct utf8_data *last, const struct utf8_data *ud,
+    u_int *width)
+{
+	int	mode, wc;
+
+	mode = utf8_get_cluster_width();
+	if (mode == UNICODE_CLUSTER_SEPARATE)
+		return (0);
+	if (!utf8_first_indic(ud, &wc))
+		return (0);
+	if (!utf8_is_indic_conjunct(last, wc) &&
+	    (!utf8_is_indic_spacing_mark(wc) || !utf8_is_indic_letter(last)))
+		return (0);
+	*width = last->width;
+	if (*width == 1 && mode == UNICODE_CLUSTER_WIDE)
+		*width = 2;
+	return (1);
+}
+
+/* Append following characters that share the cell and return the rest. */
+const char *
+utf8_join_cluster(struct utf8_data *ud, const char *s)
+{
+	struct utf8_data	 next;
+	const char		*cp;
+	u_int			 width;
+	int			 joined;
+
+	if (!utf8_starts_cluster(ud))
+		return (s);
+	cp = s;
+	while (utf8_read(&next, &cp) == UTF8_DONE) {
+		joined = utf8_join(ud, &next, &width);
+		if (!joined) {
+			if (next.width != 0 || utf8_is_vs(&next))
+				break;
+			width = ud->width;
+		}
+		if (ud->size + next.size > sizeof ud->data) {
+			if (joined)
+				break;
+			s = cp;
+			continue;
+		}
+		memcpy(ud->data + ud->size, next.data, next.size);
+		ud->size += next.size;
+		ud->have = ud->size;
+		ud->width = width;
+		s = cp;
+	}
+	return (s);
 }
 
 /* Has this got a zero width joiner at the end? */

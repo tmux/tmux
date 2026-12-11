@@ -1,4 +1,4 @@
-/* $OpenBSD: tmux.h,v 1.1528 2026/12/11 15:03:16 nicm Exp $ */
+/* $OpenBSD: tmux.h,v 1.1529 2026/12/11 15:21:45 nicm Exp $ */
 
 /*
  * Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -138,6 +138,11 @@ struct winlink;
 #define VISUAL_OFF 0
 #define VISUAL_ON 1
 #define VISUAL_BOTH 2
+
+/* Unicode cluster option values. */
+#define UNICODE_CLUSTER_NARROW 0
+#define UNICODE_CLUSTER_WIDE 1
+#define UNICODE_CLUSTER_SEPARATE 2
 
 /* Key modifier bits. */
 #define KEYC_META            0x00100000000000ULL
@@ -4328,6 +4333,7 @@ enum utf8_state	 utf8_append(struct utf8_data *, u_char);
 enum utf8_state	 utf8_read(struct utf8_data *, const char **);
 int		 utf8_isvalid(const char *);
 int		 utf8_ambiguous_is_wide(void);
+int		 utf8_get_cluster_width(void);
 size_t		 utf8_strvis(char *, const char *, size_t, int);
 size_t		 utf8_stravis(char **, const char *, int);
 size_t		 utf8_stravisx(char **, const char *, size_t, int);
@@ -4347,6 +4353,10 @@ int		 utf8_has_zwj(const struct utf8_data *);
 int		 utf8_is_zwj(const struct utf8_data *);
 int		 utf8_is_vs(const struct utf8_data *);
 int		 utf8_is_hangul_filler(const struct utf8_data *);
+int		 utf8_starts_cluster(const struct utf8_data *);
+int		 utf8_join(const struct utf8_data *,
+		    const struct utf8_data *, u_int *);
+const char	*utf8_join_cluster(struct utf8_data *, const char *);
 int		 utf8_should_combine(const struct utf8_data *,
 		    const struct utf8_data *);
 enum hanguljamo_state hanguljamo_check_state(const struct utf8_data *,

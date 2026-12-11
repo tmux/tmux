@@ -1,4 +1,4 @@
-/* $OpenBSD: format-draw.c,v 1.39 2026/12/11 15:03:16 nicm Exp $ */
+/* $OpenBSD: format-draw.c,v 1.40 2026/12/11 15:21:45 nicm Exp $ */
 
 /*
  * Copyright (c) 2019 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -892,8 +892,9 @@ format_draw1(struct screen_write_ctx *octx, const struct format_style *fs,
 
 		/* Is this not a style? */
 		if (cp[0] != '#' || cp[1] != '[' || sy.ignore) {
-			/* Not a UTF-8 character - ASCII or not valid. */
-			if (utf8_read(ud, &cp) != UTF8_DONE) {
+			if (utf8_read(ud, &cp) == UTF8_DONE)
+				cp = utf8_join_cluster(ud, cp);
+			else {
 				if (*cp < 0x20 || *cp > 0x7e) {
 					/* Ignore nonprintable characters. */
 					cp++;
@@ -1526,9 +1527,10 @@ format_width(const char *expanded)
 					return (0);
 				cp = end + 1;
 			}
-		} else if (utf8_read(&ud, &cp) == UTF8_DONE)
+		} else if (utf8_read(&ud, &cp) == UTF8_DONE) {
+			cp = utf8_join_cluster(&ud, cp);
 			width += ud.width;
-		else if (ud.have != 0)
+		} else if (ud.have != 0)
 			cp += ud.have;
 		else if (*cp > 0x1f && *cp < 0x7f) {
 			width++;
@@ -1548,7 +1550,7 @@ char *
 format_trim_left(const char *expanded, u_int limit)
 {
 	char			*copy, *out;
-	const char		*cp = expanded, *end;
+	const char		*cp = expanded, *end, *start;
 	u_int			 n, width = 0, leading_width;
 	struct utf8_data	 ud;
 
@@ -1579,9 +1581,11 @@ format_trim_left(const char *expanded, u_int limit)
 				cp = end + 1;
 			}
 		} else if (utf8_read(&ud, &cp) == UTF8_DONE) {
+			start = cp - ud.size;
+			cp = utf8_join_cluster(&ud, cp);
 			if (width + ud.width <= limit) {
-				memcpy(out, ud.data, ud.size);
-				out += ud.size;
+				memcpy(out, start, cp - start);
+				out += cp - start;
 			}
 			width += ud.width;
 		} else if (*cp > 0x1f && *cp < 0x7f) {
@@ -1601,7 +1605,7 @@ char *
 format_trim_right(const char *expanded, u_int limit)
 {
 	char			*copy, *out;
-	const char		*cp = expanded, *end;
+	const char		*cp = expanded, *end, *start;
 	u_int			 width = 0, total_width, skip, n;
 	u_int			 leading_width, copy_width;
 	struct utf8_data	 ud;
@@ -1641,9 +1645,11 @@ format_trim_right(const char *expanded, u_int limit)
 				cp = end + 1;
 			}
 		} else if (utf8_read(&ud, &cp) == UTF8_DONE) {
+			start = cp - ud.size;
+			cp = utf8_join_cluster(&ud, cp);
 			if (width >= skip) {
-				memcpy(out, ud.data, ud.size);
-				out += ud.size;
+				memcpy(out, start, cp - start);
+				out += cp - start;
 			}
 			width += ud.width;
 		} else if (*cp > 0x1f && *cp < 0x7f) {

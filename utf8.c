@@ -1,4 +1,4 @@
-/* $OpenBSD: utf8.c,v 1.88 2026/12/11 15:03:16 nicm Exp $ */
+/* $OpenBSD: utf8.c,v 1.89 2026/12/11 15:21:45 nicm Exp $ */
 
 /*
  * Copyright (c) 2008 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -50,6 +50,7 @@ static struct utf8_width_cache utf8_width_cache =
     RB_INITIALIZER(utf8_width_cache);
 
 static int utf8_ambiguous_wide;
+static int utf8_cluster_width = UNICODE_CLUSTER_SEPARATE;
 
 static struct utf8_width_item utf8_default_width_cache[] = {
 	{ .wc = 0x0270A, .width = 2 },
@@ -407,6 +408,7 @@ void
 utf8_update_width_cache(void)
 {
 	struct utf8_width_item		*uw, *uw1;
+	struct options			*oo = global_options;
 	struct options_entry		*o;
 	struct options_array_item	*a;
 	u_int				 i;
@@ -417,17 +419,18 @@ utf8_update_width_cache(void)
 			free(uw);
 	}
 
-	if (options_get_number(global_options, "ambiguous-width") == 2)
+	if (options_get_number(oo, "ambiguous-width") == 2)
 		utf8_ambiguous_wide = 1;
 	else
 		utf8_ambiguous_wide = 0;
+	utf8_cluster_width = options_get_number(oo, "unicode-cluster-width");
 
 	for (i = 0; i < nitems(utf8_default_width_cache); i++) {
 		RB_INSERT(utf8_width_cache, &utf8_width_cache,
 		    &utf8_default_width_cache[i]);
 	}
 
-	o = options_get(global_options, "codepoint-widths");
+	o = options_get(oo, "codepoint-widths");
 	a = options_array_first(o);
 	while (a != NULL) {
 		utf8_add_to_width_cache(options_array_item_value(a)->string);
@@ -758,6 +761,13 @@ int
 utf8_ambiguous_is_wide(void)
 {
 	return (utf8_ambiguous_wide);
+}
+
+/* Get the unicode-cluster-width option. */
+int
+utf8_get_cluster_width(void)
+{
+	return (utf8_cluster_width);
 }
 
 /* Compare a codepoint with a range. */
@@ -1136,12 +1146,31 @@ utf8_strlen(const struct utf8_data *s)
 size_t
 utf8_cellwidth(const struct utf8_data *s, ssize_t n, u_int *width)
 {
+	struct utf8_data	cell;
+	ssize_t			i;
+
 	if (n == 0 || s->size == 0) {
 		*width = 0;
 		return (0);
 	}
 	*width = s->width;
-	return (1);
+	if (n == 1 || !utf8_starts_cluster(s))
+		return (1);
+
+	memcpy(&cell, s, sizeof cell);
+	for (i = 1; i != n && s[i].size != 0; i++) {
+		if (cell.size + s[i].size > sizeof cell.data)
+			break;
+		if (!utf8_join(&cell, &s[i], width)) {
+			if (s[i].width != 0 || utf8_is_vs(&s[i]))
+				break;
+		}
+		memcpy(cell.data + cell.size, s[i].data, s[i].size);
+		cell.size += s[i].size;
+		cell.have = cell.size;
+		cell.width = *width;
+	}
+	return (i);
 }
 
 /* Get UTF-8 string width. */
@@ -1211,6 +1240,7 @@ utf8_cstrwidth(const char *s)
 	width = 0;
 	while (*s != '\0') {
 		if (utf8_read(&tmp, &s) == UTF8_DONE) {
+			s = utf8_join_cluster(&tmp, s);
 			width += tmp.width;
 			continue;
 		}
