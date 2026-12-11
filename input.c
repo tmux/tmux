@@ -1253,8 +1253,8 @@ input_queue_reply(struct input_ctx *ictx, char *reply)
 }
 
 /* Reply to terminal query. */
-void printflike(3, 4)
-input_reply(struct input_ctx *ictx, int add, const char *fmt, ...)
+void printflike(2, 3)
+input_reply(struct input_ctx *ictx, const char *fmt, ...)
 {
 	va_list	 ap;
 	char	*reply;
@@ -1263,12 +1263,7 @@ input_reply(struct input_ctx *ictx, int add, const char *fmt, ...)
 	xvasprintf(&reply, fmt, ap);
 	va_end(ap);
 
-	if (add)
-		input_queue_reply(ictx, reply);
-	else {
-		input_send_reply(ictx, reply);
-		free(reply);
-	}
+	input_queue_reply(ictx, reply);
 }
 
 /* Clear saved state. */
@@ -1673,9 +1668,9 @@ input_csi_execute(struct input_ctx *ictx, enum input_csi_type type)
 			else
 				clip = "";
 #ifdef ENABLE_IMAGES
-			input_reply(ictx, 1, "\033[?1;2;4%sc", clip);
+			input_reply(ictx, "\033[?1;2;4%sc", clip);
 #else
-			input_reply(ictx, 1, "\033[?1;2%sc", clip);
+			input_reply(ictx, "\033[?1;2%sc", clip);
 #endif
 			break;
 		default:
@@ -1688,7 +1683,7 @@ input_csi_execute(struct input_ctx *ictx, enum input_csi_type type)
 		case -1:
 			break;
 		case 0:
-			input_reply(ictx, 1, "\033[>84;0;0c");
+			input_reply(ictx, "\033[>84;0;0c");
 			break;
 		default:
 			log_debug("%s: unknown '%c'", __func__, ictx->ch);
@@ -1734,7 +1729,7 @@ input_csi_execute(struct input_ctx *ictx, enum input_csi_type type)
 			break;
 		}
 		if (m > 0)
-			input_reply(ictx, 1, "\033[%d;%d$y", m, n);
+			input_reply(ictx, "\033[%d;%d$y", m, n);
 		break;
 	case INPUT_CSI_QUERY_PRIVATE:
 		m = input_get(ictx, 0, 0, 0);
@@ -1806,17 +1801,17 @@ input_csi_execute(struct input_ctx *ictx, enum input_csi_type type)
 			break;
 		}
 		if (m > 0)
-			input_reply(ictx, 1, "\033[?%d;%d$y", m, n);
+			input_reply(ictx, "\033[?%d;%d$y", m, n);
 		break;
 	case INPUT_CSI_DSR:
 		switch (input_get(ictx, 0, 0, 0)) {
 		case -1:
 			break;
 		case 5:
-			input_reply(ictx, 1, "\033[0n");
+			input_reply(ictx, "\033[0n");
 			break;
 		case 6:
-			input_reply(ictx, 1, "\033[%u;%uR", s->cy + 1,
+			input_reply(ictx, "\033[%u;%uR", s->cy + 1,
 			    s->cx + 1);
 			break;
 		default:
@@ -1976,7 +1971,7 @@ input_csi_execute(struct input_ctx *ictx, enum input_csi_type type)
 	case INPUT_CSI_XDA:
 		n = input_get(ictx, 0, 0, 0);
 		if (n == 0) {
-			input_reply(ictx, 1, "\033P>|tmux %s\033\\",
+			input_reply(ictx, "\033P>|tmux %s\033\\",
 			    getversion());
 		}
 		break;
@@ -2328,10 +2323,10 @@ input_csi_dispatch_sm_graphics(__unused struct input_ctx *ictx)
 	o = input_get(ictx, 2, 0, 0);
 
 	if (n == 1 && (m == 1 || m == 2 || m == 4)) {
-		input_reply(ictx, 1, "\033[?%d;0;%uS", n,
+		input_reply(ictx, "\033[?%d;0;%uS", n,
 		    SIXEL_COLOUR_REGISTERS);
 	} else
-		input_reply(ictx, 1, "\033[?%d;3;%dS", n, o);
+		input_reply(ictx, "\033[?%d;3;%dS", n, o);
 #endif
 }
 
@@ -2379,26 +2374,26 @@ input_csi_dispatch_winops(struct input_ctx *ictx)
 		case 14:
 			if (w == NULL)
 				break;
-			input_reply(ictx, 1, "\033[4;%u;%ut", y * w->ypixel,
+			input_reply(ictx, "\033[4;%u;%ut", y * w->ypixel,
 			    x * w->xpixel);
 			break;
 		case 15:
 			if (w == NULL)
 				break;
-			input_reply(ictx, 1, "\033[5;%u;%ut", y * w->ypixel,
+			input_reply(ictx, "\033[5;%u;%ut", y * w->ypixel,
 			    x * w->xpixel);
 			break;
 		case 16:
 			if (w == NULL)
 				break;
-			input_reply(ictx, 1, "\033[6;%u;%ut", w->ypixel,
+			input_reply(ictx, "\033[6;%u;%ut", w->ypixel,
 			    w->xpixel);
 			break;
 		case 18:
-			input_reply(ictx, 1, "\033[8;%u;%ut", y, x);
+			input_reply(ictx, "\033[8;%u;%ut", y, x);
 			break;
 		case 19:
-			input_reply(ictx, 1, "\033[9;%u;%ut", y, x);
+			input_reply(ictx, "\033[9;%u;%ut", y, x);
 			break;
 		case 22:
 			m++;
@@ -2821,12 +2816,12 @@ input_handle_decrqss(struct input_ctx *ictx)
 	log_debug("%s: DECRQSS cursor -> Ps=%d (cstyle=%d mode=%#x)", __func__,
 	    ps, s->cstyle, s->mode);
 
-	input_reply(ictx, 1, "\033P1$r q%d q\033\\", ps);
+	input_reply(ictx, "\033P1$r q%d q\033\\", ps);
 	return (0);
 
 not_recognized:
 	/* Unrecognized DECRQSS: send DCS 0 $ r Pt ST. */
-	input_reply(ictx, 1, "\033P0$r\033\\");
+	input_reply(ictx, "\033P0$r\033\\");
 	return (0);
 }
 
@@ -3118,7 +3113,7 @@ static void
 input_osc_7501(struct input_ctx *ictx, const char *p)
 {
 	if (strcmp(p, "?") == 0)
-		input_reply(ictx, 1, "\033]7501;?\033\\");
+		input_reply(ictx, "\033]7501;?\033\\");
 	else if (ictx->wp != NULL)
 		input_program_status(ictx->wp, p);
 }
@@ -4235,11 +4230,11 @@ input_report_current_theme(struct input_ctx *ictx)
 		switch (wp->last_theme) {
 		case THEME_DARK:
 			log_debug("%s: %%%u dark theme", __func__, wp->id);
-			input_reply(ictx, 0, "\033[?997;1n");
+			input_reply(ictx, "\033[?997;1n");
 			break;
 		case THEME_LIGHT:
 			log_debug("%s: %%%u light theme", __func__, wp->id);
-			input_reply(ictx, 0, "\033[?997;2n");
+			input_reply(ictx, "\033[?997;2n");
 			break;
 		case THEME_UNKNOWN:
 			log_debug("%s: %%%u unknown theme", __func__, wp->id);
