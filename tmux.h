@@ -3637,8 +3637,6 @@ void	 input_parse_screen(struct input_ctx *, struct screen *,
 	     screen_write_init_ctx_cb, void *, const u_char *, size_t);
 void	 input_reply(struct input_ctx *, int, const char *,
 	     ...) printflike(3, 4);
-void	 input_reply_clipboard(struct bufferevent *, const char *, size_t,
-	     const char *, char);
 void	 input_set_buffer_size(size_t);
 void	 input_request_reply(struct client *, enum input_request_type, void *);
 void	 input_cancel_requests(struct client *);
