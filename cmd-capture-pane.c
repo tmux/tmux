@@ -58,8 +58,8 @@ const struct cmd_entry cmd_clear_history_entry = {
 	.description = "Clear a pane's history.",
 	.alias = "clearhist",
 
-	.args = { "Ht:", 0, 0, NULL },
-	.usage = "[-H] " CMD_TARGET_PANE_USAGE,
+	.args = { "Hl:t:", 0, 0, NULL },
+	.usage = "[-H] [-l lines] " CMD_TARGET_PANE_USAGE,
 
 	.target = { 't', CMD_FIND_PANE, 0 },
 
@@ -417,9 +417,42 @@ cmd_capture_pane_exec(struct cmd *self, struct cmdq_item *item)
 	char			*buf, *cause;
 	const char		*bufname;
 	size_t			 len;
+	long long		 lines;
+	u_int			 keep, start, tail;
 
 	if (cmd_get_entry(self) == &cmd_clear_history_entry) {
+		if (args_has(args, 'l')) {
+			struct grid	*gd = wp->base.grid;
+
+			cause = NULL;
+			lines = args_strtonum_and_expand(args, 'l', 1, INT_MAX,
+			    item, &cause);
+			if (cause != NULL) {
+				cmdq_error(item, "lines %s", cause);
+				free(cause);
+				return (CMD_RETURN_ERROR);
+			}
+			if (lines > wp->base.cy + 1)
+				lines = wp->base.cy + 1;
+			keep = lines;
+			start = wp->base.cy + 1 - keep;
+			tail = gd->sy - wp->base.cy - 1;
+		} else
+			keep = start = tail = 0;
 		window_pane_reset_mode_all(wp);
+		if (args_has(args, 'l')) {
+			struct grid	*gd = wp->base.grid;
+
+			if (tail != 0)
+				grid_view_delete_lines(gd, gd->sy - tail,
+				    tail, 8);
+			if (start != 0)
+				grid_view_delete_lines(gd, 0, start, 8);
+			if (keep == 0)
+				wp->base.cy = 0;
+			else
+				wp->base.cy = keep - 1;
+		}
 		grid_clear_history(wp->base.grid);
 		if (args_has(args, 'H'))
 			screen_reset_hyperlinks(wp->screen);
