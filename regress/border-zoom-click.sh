@@ -49,7 +49,7 @@ got=$($TMUX display-message -p -t "$active" '#{pane_zoomed_flag}')
 
 # Only the zoomed pane shows the unzoom button. A floating pane above it is not
 # zoomed so it shows the zoom button, whatever else is zoomed.
-$TMUX new-pane -d -x 24 -y 5 -X 20 -Y 3 'sleep 100' || fail "new-pane failed."
+$TMUX new-pane -d -x 40 -y 5 -X 20 -Y 3 'sleep 100' || fail "new-pane failed."
 sleep 1
 screen=$($TMUX2 capture-pane -p -t "$OUTER")
 u=$(echo "$screen" | grep -o '\[u\]' | wc -l)

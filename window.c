@@ -1087,6 +1087,29 @@ window_lower_pane(struct window_pane *wp)
 	redraw_invalidate_scene(w);
 }
 
+/* Restore stacking classes after exchanging panes between positions. */
+void
+window_fix_pane_stack(struct window *w)
+{
+	struct window_pane	*wp, *next;
+	struct window_panes_zindex top;
+
+	TAILQ_INIT(&top);
+	TAILQ_FOREACH_SAFE(wp, &w->z_index, zentry, next) {
+		if ((wp->flags & PANE_ALWAYS_ON_TOP) &&
+		    window_pane_is_floating(wp)) {
+			TAILQ_REMOVE(&w->z_index, wp, zentry);
+			TAILQ_INSERT_TAIL(&top, wp, zentry);
+		}
+	}
+	TAILQ_CONCAT(&top, &w->z_index, zentry);
+	TAILQ_CONCAT(&w->z_index, &top, zentry);
+	if (w->modal != NULL) {
+		TAILQ_REMOVE(&w->z_index, w->modal, zentry);
+		TAILQ_INSERT_HEAD(&w->z_index, w->modal, zentry);
+	}
+}
+
 /* Get the first visible pane in stacking order, excluding a departing pane. */
 struct window_pane *
 window_get_top_pane(struct window *w, struct window_pane *exclude)
@@ -1117,19 +1140,26 @@ window_unzoom_one(struct window_pane *wp)
 		memcpy(&lc->g, &lc->fg, sizeof lc->g);
 }
 
-/* Finish restoring panes and move focus above any remaining fullscreen pane. */
-static void
-window_unzoom_finish(struct window *w, int notify)
+/* Focus the top pane if a fullscreen pane now covers the active one. */
+void
+window_fix_pane_focus(struct window *w)
 {
 	struct window_pane	*wp;
 
-	layout_fix_offsets(w);
-	layout_fix_panes(w, NULL);
 	if (w->active != NULL && !window_pane_is_visible(w->active)) {
 		wp = window_get_top_pane(w, NULL);
 		if (wp != NULL)
 			window_focus_pane(w, wp, 1);
 	}
+}
+
+/* Finish restoring panes and move focus above any remaining fullscreen pane. */
+static void
+window_unzoom_finish(struct window *w, int notify)
+{
+	layout_fix_offsets(w);
+	layout_fix_panes(w, NULL);
+	window_fix_pane_focus(w);
 	if (notify) {
 		if (window_zoomed_pane(w) == NULL)
 			events_fire_window("window-unzoomed", w);
@@ -1831,10 +1861,8 @@ window_pane_resize_mode(struct window_pane *wp)
 	struct window_mode_entry	*wme = TAILQ_FIRST(&wp->modes);
 	struct screen		*s;
 
-	if (wme == NULL || wme->mode->resize == NULL ||
-	    !window_pane_is_visible(wp)) {
+	if (wme == NULL || wme->mode->resize == NULL)
 		return;
-	}
 	s = wme->screen;
 	if (s != NULL && screen_size_x(s) == wp->sx &&
 	    screen_size_y(s) == wp->sy) {
@@ -1843,7 +1871,7 @@ window_pane_resize_mode(struct window_pane *wp)
 	wme->mode->resize(wme, wp->sx, wp->sy);
 }
 
-/* Resize pane contents, deferring covered mode views until they are exposed. */
+/* Resize pane contents when exposed. */
 void
 window_pane_resize(struct window_pane *wp, u_int sx, u_int sy)
 {
@@ -1851,6 +1879,12 @@ window_pane_resize(struct window_pane *wp, u_int sx, u_int sy)
 	struct event_payload		*ep;
 	struct cmd_find_state		 fs;
 
+	/* Keep the requested size in the cell until the pane is exposed. */
+	if (wp->layout_cell != NULL && !window_pane_is_visible(wp)) {
+		wp->flags |= PANE_RESIZEDEFERRED;
+		return;
+	}
+	wp->flags &= ~PANE_RESIZEDEFERRED;
 	if (sx == wp->sx && sy == wp->sy) {
 		window_pane_resize_mode(wp);
 		return;
@@ -2432,93 +2466,42 @@ window_pane_full_size_offset(struct window_pane *wp, int *xoff, int *yoff,
  * Get the full size and offset of a pane as if nothing were zoomed, for moving
  * between panes.
  */
-static void
-window_pane_layout_size_offset(struct window_pane *wp, int *xoff, int *yoff,
-    u_int *sx, u_int *sy)
+static int
+window_pane_layout_size_offset(struct window_pane *wp, struct layout_cell *root,
+    int *xoff, int *yoff, u_int *sx, u_int *sy)
 {
-	struct window	*w = wp->window;
-	int		 pxoff, pyoff;
-	u_int		 psx, psy, sb_w;
+	struct window		*w = wp->window;
+	struct layout_cell	*lc;
+	int			 status;
 
-	if (~wp->flags & PANE_ZOOMED) {
-		window_pane_full_size_offset(wp, xoff, yoff, sx, sy);
-		return;
+	if (root == NULL) {
+		if (wp->flags & PANE_ZOOMED) {
+			lc = wp->layout_cell;
+			*xoff = lc->fg.xoff;
+			*yoff = lc->fg.yoff;
+			*sx = lc->fg.sx;
+			*sy = lc->fg.sy;
+		} else
+			window_pane_full_size_offset(wp, xoff, yoff, sx, sy);
+		return (1);
 	}
-	layout_get_pane_geometry(wp, 1, &pxoff, &pyoff, &psx, &psy);
-
-	if (window_pane_scrollbar_reserve(wp))
-		sb_w = wp->scrollbar_style.width + wp->scrollbar_style.pad;
-	else
-		sb_w = 0;
-	if (w->sb_pos == PANE_SCROLLBARS_LEFT)
-		*xoff = pxoff - sb_w;
-	else
-		*xoff = pxoff;
-	*sx = psx + sb_w;
-	*yoff = pyoff;
-	*sy = psy;
-}
-
-/* Find the tiled leaf at the near edge of a neighbouring subtree. */
-static struct window_pane *
-window_pane_find_tiled_leaf(struct layout_cell *lc, enum layout_type type,
-    int forward)
-{
-	struct layout_cell	*child;
-	struct window_pane	*wp;
-
-	if (layout_cell_is_tiled(lc))
-		return (lc->wp);
-	if (lc->type == LAYOUT_WINDOWPANE)
-		return (NULL);
-	if (lc->type == type && !forward) {
-		TAILQ_FOREACH_REVERSE(child, &lc->cells, layout_cells, entry) {
-			wp = window_pane_find_tiled_leaf(child, type, forward);
-			if (wp != NULL)
-				return (wp);
-		}
-	} else {
-		TAILQ_FOREACH(child, &lc->cells, entry) {
-			wp = window_pane_find_tiled_leaf(child, type, forward);
-			if (wp != NULL)
-				return (wp);
-		}
+	lc = layout_find_pane_cell(root, wp);
+	if (!layout_cell_is_tiled(lc))
+		return (0);
+	*xoff = lc->g.xoff;
+	*yoff = lc->g.yoff;
+	*sx = lc->g.sx;
+	*sy = lc->g.sy;
+	layout_apply_borders(w, root, lc, xoff, yoff, sx, sy);
+	status = window_get_pane_status(w);
+	if (!window_border_type_is_separate(w) &&
+	    layout_add_horizontal_border(root, lc, status)) {
+		if (status == PANE_STATUS_TOP)
+			(*yoff)++;
+		if (*sy > 1)
+			(*sy)--;
 	}
-	return (NULL);
-}
-
-/* Find a tiled neighbour using a fullscreen pane's retained position. */
-static struct window_pane *
-window_pane_find_tiled_neighbour(struct window_pane *wp, enum layout_type type,
-    int forward)
-{
-	struct layout_cell	*lc = wp->layout_cell, *parent, *other;
-	struct window_pane	*found;
-
-	parent = lc->parent;
-	while (parent != NULL) {
-		if (parent->type == type) {
-			other = lc;
-			for (;;) {
-				if (forward)
-					other = TAILQ_NEXT(other, entry);
-				else {
-					other = TAILQ_PREV(other, layout_cells,
-					    entry);
-				}
-				if (other == NULL)
-					break;
-				found = window_pane_find_tiled_leaf(other, type,
-				    forward);
-				if (found != NULL)
-					return (found);
-			}
-		}
-		lc = parent;
-		parent = lc->parent;
-	}
-	found = window_pane_find_tiled_leaf(lc, type, forward);
-	return (found);
+	return (1);
 }
 
 /*
@@ -2529,6 +2512,7 @@ struct window_pane *
 window_pane_find_up(struct window_pane *wp)
 {
 	struct window		*w;
+	struct layout_cell	*root = NULL;
 	struct window_pane	*next, *best, **list;
 	int			 edge, left, right, end, status, found, gap;
 	int			 xoff, yoff;
@@ -2536,12 +2520,9 @@ window_pane_find_up(struct window_pane *wp)
 
 	if (wp == NULL)
 		return (NULL);
-	if (wp->layout_cell->flags & LAYOUT_CELL_ZOOMEDTILED) {
-		best = window_pane_find_tiled_neighbour(wp,
-		    LAYOUT_TOPBOTTOM, 0);
-		return (best);
-	}
 	w = wp->window;
+	if (wp->layout_cell->flags & LAYOUT_CELL_ZOOMEDTILED)
+		root = layout_unzoomed_copy(w);
 	status = window_get_pane_status(w);
 	gap = 1;
 	if (window_border_type_is_separate(w))
@@ -2550,7 +2531,7 @@ window_pane_find_up(struct window_pane *wp)
 	list = NULL;
 	size = 0;
 
-	window_pane_layout_size_offset(wp, &xoff, &yoff, &sx, &sy);
+	window_pane_layout_size_offset(wp, root, &xoff, &yoff, &sx, &sy);
 
 	edge = yoff;
 	if (status == PANE_STATUS_TOP) {
@@ -2568,9 +2549,11 @@ window_pane_find_up(struct window_pane *wp)
 	right = xoff + (int)sx;
 
 	TAILQ_FOREACH(next, &w->panes, entry) {
-		window_pane_layout_size_offset(next, &xoff, &yoff, &sx, &sy);
-		if (next == wp)
+		if (next == wp ||
+		    !window_pane_layout_size_offset(next, root, &xoff, &yoff,
+		    &sx, &sy)) {
 			continue;
+		}
 		if (yoff + (int)sy + gap != edge)
 			continue;
 		end = xoff + (int)sx - 1;
@@ -2590,6 +2573,7 @@ window_pane_find_up(struct window_pane *wp)
 
 	best = window_pane_choose_best(list, size);
 	free(list);
+	layout_free_cell(root, 0);
 	return (best);
 }
 
@@ -2598,6 +2582,7 @@ struct window_pane *
 window_pane_find_down(struct window_pane *wp)
 {
 	struct window		*w;
+	struct layout_cell	*root = NULL;
 	struct window_pane	*next, *best, **list;
 	int			 edge, left, right, end, status, found, gap;
 	int			 xoff, yoff;
@@ -2605,12 +2590,9 @@ window_pane_find_down(struct window_pane *wp)
 
 	if (wp == NULL)
 		return (NULL);
-	if (wp->layout_cell->flags & LAYOUT_CELL_ZOOMEDTILED) {
-		best = window_pane_find_tiled_neighbour(wp,
-		    LAYOUT_TOPBOTTOM, 1);
-		return (best);
-	}
 	w = wp->window;
+	if (wp->layout_cell->flags & LAYOUT_CELL_ZOOMEDTILED)
+		root = layout_unzoomed_copy(w);
 	status = window_get_pane_status(w);
 	gap = 1;
 	if (window_border_type_is_separate(w))
@@ -2619,7 +2601,7 @@ window_pane_find_down(struct window_pane *wp)
 	list = NULL;
 	size = 0;
 
-	window_pane_layout_size_offset(wp, &xoff, &yoff, &sx, &sy);
+	window_pane_layout_size_offset(wp, root, &xoff, &yoff, &sx, &sy);
 
 	edge = yoff + (int)sy + gap;
 	if (status == PANE_STATUS_TOP) {
@@ -2633,13 +2615,15 @@ window_pane_find_down(struct window_pane *wp)
 			edge = gap - 1;
 	}
 
-	left = wp->xoff;
-	right = wp->xoff + (int)wp->sx;
+	left = xoff;
+	right = xoff + (int)sx;
 
 	TAILQ_FOREACH(next, &w->panes, entry) {
-		window_pane_layout_size_offset(next, &xoff, &yoff, &sx, &sy);
-		if (next == wp)
+		if (next == wp ||
+		    !window_pane_layout_size_offset(next, root, &xoff, &yoff,
+		    &sx, &sy)) {
 			continue;
+		}
 		if (yoff != edge)
 			continue;
 		end = xoff + (int)sx - 1;
@@ -2659,6 +2643,7 @@ window_pane_find_down(struct window_pane *wp)
 
 	best = window_pane_choose_best(list, size);
 	free(list);
+	layout_free_cell(root, 0);
 	return (best);
 }
 
@@ -2667,6 +2652,7 @@ struct window_pane *
 window_pane_find_left(struct window_pane *wp)
 {
 	struct window		*w;
+	struct layout_cell	*root = NULL;
 	struct window_pane	*next, *best, **list;
 	int			 edge, top, bottom, end, found, gap;
 	int			 xoff, yoff;
@@ -2674,12 +2660,9 @@ window_pane_find_left(struct window_pane *wp)
 
 	if (wp == NULL)
 		return (NULL);
-	if (wp->layout_cell->flags & LAYOUT_CELL_ZOOMEDTILED) {
-		best = window_pane_find_tiled_neighbour(wp,
-		    LAYOUT_LEFTRIGHT, 0);
-		return (best);
-	}
 	w = wp->window;
+	if (wp->layout_cell->flags & LAYOUT_CELL_ZOOMEDTILED)
+		root = layout_unzoomed_copy(w);
 	gap = 1;
 	if (window_border_type_is_separate(w))
 		gap = 2;
@@ -2687,7 +2670,7 @@ window_pane_find_left(struct window_pane *wp)
 	list = NULL;
 	size = 0;
 
-	window_pane_layout_size_offset(wp, &xoff, &yoff, &sx, &sy);
+	window_pane_layout_size_offset(wp, root, &xoff, &yoff, &sx, &sy);
 
 	edge = xoff;
 	if (edge == gap - 1)
@@ -2697,9 +2680,11 @@ window_pane_find_left(struct window_pane *wp)
 	bottom = yoff + (int)sy;
 
 	TAILQ_FOREACH(next, &w->panes, entry) {
-		window_pane_layout_size_offset(next, &xoff, &yoff, &sx, &sy);
-		if (next == wp)
+		if (next == wp ||
+		    !window_pane_layout_size_offset(next, root, &xoff, &yoff,
+		    &sx, &sy)) {
 			continue;
+		}
 		if (xoff + (int)sx + gap != edge)
 			continue;
 		end = yoff + (int)sy - 1;
@@ -2719,6 +2704,7 @@ window_pane_find_left(struct window_pane *wp)
 
 	best = window_pane_choose_best(list, size);
 	free(list);
+	layout_free_cell(root, 0);
 	return (best);
 }
 
@@ -2727,6 +2713,7 @@ struct window_pane *
 window_pane_find_right(struct window_pane *wp)
 {
 	struct window		*w;
+	struct layout_cell	*root = NULL;
 	struct window_pane	*next, *best, **list;
 	int			 edge, top, bottom, end, found, gap;
 	int			 xoff, yoff;
@@ -2734,12 +2721,9 @@ window_pane_find_right(struct window_pane *wp)
 
 	if (wp == NULL)
 		return (NULL);
-	if (wp->layout_cell->flags & LAYOUT_CELL_ZOOMEDTILED) {
-		best = window_pane_find_tiled_neighbour(wp,
-		    LAYOUT_LEFTRIGHT, 1);
-		return (best);
-	}
 	w = wp->window;
+	if (wp->layout_cell->flags & LAYOUT_CELL_ZOOMEDTILED)
+		root = layout_unzoomed_copy(w);
 	gap = 1;
 	if (window_border_type_is_separate(w))
 		gap = 2;
@@ -2747,19 +2731,21 @@ window_pane_find_right(struct window_pane *wp)
 	list = NULL;
 	size = 0;
 
-	window_pane_layout_size_offset(wp, &xoff, &yoff, &sx, &sy);
+	window_pane_layout_size_offset(wp, root, &xoff, &yoff, &sx, &sy);
 
 	edge = xoff + (int)sx + gap;
 	if (edge >= (int)w->sx)
 		edge = gap - 1;
 
-	top = wp->yoff;
-	bottom = wp->yoff + (int)wp->sy;
+	top = yoff;
+	bottom = yoff + (int)sy;
 
 	TAILQ_FOREACH(next, &w->panes, entry) {
-		window_pane_layout_size_offset(next, &xoff, &yoff, &sx, &sy);
-		if (next == wp)
+		if (next == wp ||
+		    !window_pane_layout_size_offset(next, root, &xoff, &yoff,
+		    &sx, &sy)) {
 			continue;
+		}
 		if (xoff != edge)
 			continue;
 		end = yoff + (int)sy - 1;
@@ -2779,6 +2765,7 @@ window_pane_find_right(struct window_pane *wp)
 
 	best = window_pane_choose_best(list, size);
 	free(list);
+	layout_free_cell(root, 0);
 	return (best);
 }
 

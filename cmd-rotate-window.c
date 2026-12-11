@@ -41,98 +41,82 @@ const struct cmd_entry cmd_rotate_window_entry = {
 	.exec = cmd_rotate_window_exec
 };
 
-/* A tiled pane and its original position, in window coordinates. */
+/* Layout cells in pane list order and stacking order during rotation. */
 struct cmd_rotate_window_slot {
-	struct window_pane	*wp; /* original pane */
-	struct layout_cell	*lc; /* original tiled position */
-	int			 xoff;
-	int			 yoff;
-	u_int			 sx;
-	u_int			 sy;
+	struct layout_cell	*cell;   /* original pane list position */
+	struct layout_cell	*stack;  /* original stack position */
 };
 
-/* Rotate tiled panes, keeping focus at the same tiled position. */
+/* Rotate tiles, including the tiled positions temporarily shown fullscreen. */
 static enum cmd_retval
 cmd_rotate_window_exec(struct cmd *self, struct cmdq_item *item)
 {
 	struct args			*args = cmd_get_args(self);
 	struct cmd_find_state		*current = cmdq_get_current(item);
-	struct cmd_find_state		*target = cmdq_get_target(item);
-	struct winlink			*wl = target->wl;
+	struct winlink			*wl = cmdq_get_target(item)->wl;
 	struct window			*w = wl->window;
-	struct window_pane		*wp, *zwp = NULL, **all;
-	struct layout_cell		*active = NULL;
-	struct cmd_rotate_window_slot	*slots, *slot;
-	u_int				 i, j, n, nt = 0, offset = 1;
+	struct window_pane		*wp, *first = NULL, *previous;
+	struct layout_cell		*lc, *active;
+	struct cmd_rotate_window_slot	*slots;
+	u_int				 i, n;
 
-	if (args_has(args, 'Z'))
-		zwp = window_zoomed_pane(w);
-	window_unzoom(w, 1);
-
-	/*
-	 * Only tiled panes rotate. Floating panes keep their place in the
-	 * list and their cell.
-	 */
+	if (!args_has(args, 'Z'))
+		window_unzoom(w, 1);
+	active = w->active->layout_cell;
 	n = window_count_panes(w, 1);
-	all = xcalloc(n, sizeof *all);
 	slots = xcalloc(n, sizeof *slots);
 
-	/* Save pane order and the cells and geometry of tiled panes. */
-	n = 0;
+	/* Keep each stack position attached to its original layout cell. */
+	i = 0;
+	TAILQ_FOREACH(wp, &w->z_index, zentry)
+		slots[i++].stack = wp->layout_cell;
+	previous = NULL;
 	TAILQ_FOREACH(wp, &w->panes, entry) {
-		all[n++] = wp;
-		if (!layout_cell_is_tiled(wp->layout_cell))
+		lc = wp->layout_cell;
+		if (!layout_cell_is_tiled(lc) &&
+		    (~lc->flags & LAYOUT_CELL_ZOOMEDTILED)) {
 			continue;
-		slot = &slots[nt];
-		slot->wp = wp;
-		slot->lc = wp->layout_cell;
-		slot->xoff = wp->xoff;
-		slot->yoff = wp->yoff;
-		slot->sx = wp->sx;
-		slot->sy = wp->sy;
-		if (wp == w->active)
-			active = wp->layout_cell;
-		nt++;
-	}
-	if (nt != 0 && args_has(args, 'D'))
-		offset = nt - 1;
-
-	/* Put the rotated panes back into the tiled places in the list. */
-	for (i = 0; i < n; i++)
-		TAILQ_REMOVE(&w->panes, all[i], entry);
-	for (i = j = 0; i < n; i++) {
-		wp = all[i];
-		if (layout_cell_is_tiled(wp->layout_cell)) {
-			wp = slots[(j + offset) % nt].wp;
-			j++;
 		}
+		if (previous == NULL)
+			first = wp;
+		else if (args_has(args, 'D'))
+			lc->wp = previous;
+		else
+			previous->layout_cell->wp = wp;
+		previous = wp;
+	}
+	if (first != NULL) {
+		if (args_has(args, 'D'))
+			first->layout_cell->wp = previous;
+		else
+			previous->layout_cell->wp = first;
+	}
+
+	/* Save the cells in pane order before changing their back pointers. */
+	i = 0;
+	TAILQ_FOREACH(wp, &w->panes, entry)
+		slots[i++].cell = wp->layout_cell;
+	TAILQ_INIT(&w->panes);
+	TAILQ_INIT(&w->z_index);
+	for (i = 0; i < n; i++) {
+		wp = slots[i].stack->wp;
+		TAILQ_INSERT_TAIL(&w->z_index, wp, zentry);
+	}
+	for (i = 0; i < n; i++) {
+		lc = slots[i].cell;
+		wp = lc->wp;
 		TAILQ_INSERT_TAIL(&w->panes, wp, entry);
+		wp->layout_cell = lc;
+		if (lc->flags & LAYOUT_CELL_ZOOMEDTILED)
+			wp->flags |= PANE_ZOOMED;
+		else if (layout_cell_is_tiled(lc))
+			wp->flags &= ~PANE_ZOOMED;
 	}
-
-	/* Each rotated pane takes over the cell of the place it moved to. */
-	for (i = 0; i < nt; i++) {
-		slot = &slots[i];
-		wp = slots[(i + offset) % nt].wp;
-		wp->layout_cell = slot->lc;
-		slot->lc->wp = wp;
-		wp->xoff = slot->xoff;
-		wp->yoff = slot->yoff;
-		window_pane_resize(wp, slot->sx, slot->sy);
-	}
-
-	/* Keep focus and any saved zoom at the original active tiled cell. */
-	if (active != NULL) {
-		wp = active->wp;
-		if (zwp != NULL)
-			window_zoom_move(zwp, wp);
-		window_set_active_pane(w, wp, 1);
-		cmd_find_from_winlink_pane(current, wl, wp, 0);
-	}
+	free(slots);
+	layout_fix_panes(w, NULL);
+	window_focus_pane(w, active->wp, 1);
+	cmd_find_from_winlink_pane(current, wl, active->wp, 0);
 	redraw_invalidate_scene(w);
 	server_redraw_window(w);
-
-	free(all);
-	free(slots);
-
 	return (CMD_RETURN_NORMAL);
 }

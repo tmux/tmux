@@ -1444,6 +1444,7 @@ struct window_pane {
 #define PANE_UTMP 0x800000
 #define PANE_SYNCSEEN 0x1000000
 #define PANE_VISIBLE 0x2000000
+#define PANE_RESIZEDEFERRED 0x4000000
 
 	u_int		 visible_scenes;
 	uint64_t	 visible_scene_generation;
@@ -3960,6 +3961,8 @@ void		 window_resize(struct window *, u_int, u_int, int, int);
 void		 window_pane_send_resize(struct window_pane *, u_int, u_int);
 void		 window_raise_pane(struct window_pane *);
 void		 window_lower_pane(struct window_pane *);
+void		 window_fix_pane_stack(struct window *);
+void		 window_fix_pane_focus(struct window *);
 struct window_pane *window_get_top_pane(struct window *, struct window_pane *);
 int		 window_zoom(struct window_pane *);
 int		 window_unzoom_pane(struct window_pane *, int);
@@ -4085,6 +4088,9 @@ struct visible_ranges *window_visible_ranges(struct window_pane *, int, int,
 /* layout.c */
 u_int		 layout_count_cells(struct layout_cell *, int);
 struct layout_cell *layout_create_cell(struct layout_cell *);
+struct layout_cell *layout_unzoomed_copy(struct window *);
+struct layout_cell *layout_find_pane_cell(struct layout_cell *,
+		     struct window_pane *);
 void		 layout_free_cell(struct layout_cell *, int);
 void		 layout_print_cell(struct layout_cell *, const char *, u_int);
 void		 layout_destroy_cell(struct window *, struct layout_cell *,

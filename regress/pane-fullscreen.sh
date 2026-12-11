@@ -52,7 +52,7 @@ run join-pane -s "$C" -t "$C"
 [ "$(geometry)" = "$before" ] || fail 'floating changed tiled allocation'
 run resize-pane -Z -t "$C"
 check "$C" '#{pane_floating_flag}:#{pane_zoomed_flag}' '1:1'
-check "$B" '#{pane_width}' 20
+check "$B" '#{pane_width}' 11
 run resize-pane -Z -t "$C"
 [ "$(geometry)" = "$before" ] || fail 'fullscreen changed tiled allocation'
 
@@ -91,7 +91,7 @@ run resize-window -x 80 -y 24
 # Restoring after changes splits the neighbour and preserves the other tiles.
 run resize-pane -Z -t "$C"
 run resize-pane -x 40 -t "$B"
-width=$(run display-message -p -t "$A" '#{pane_width}')
+width=$(run display-message -p -t "$A" '#{pane_unzoomed_width}')
 run resize-pane -Z -t "$C"
 check "$A" '#{pane_width}' "$width"
 
@@ -151,7 +151,7 @@ C=$(run split-window -vdPF '#{pane_id}' -t "$A" -l 8) || exit 1
 before=$(geometry)
 run resize-pane -Z -t "$A"
 run resize-pane -Z -t "$C"
-check "$B" '#{pane_width}:#{pane_height}' '80:24'
+check "$B" '#{pane_width}:#{pane_height}' '20:24'
 run resize-pane -Z -t "$C"
 run resize-pane -Z -t "$A"
 [ "$(geometry)" = "$before" ] || fail 'nested allocation was not restored'
@@ -207,5 +207,41 @@ for p in $restore; do
 	run join-pane -d -s "$p" -t "$p"
 done
 [ "$(geometry)" = "$before" ] || fail 'collapsed group widths were not restored'
+
+# Reload a stack with keyboard focus below an ordinary float.
+reset
+run resize-pane -Z -t "$A"
+X=$(run new-pane -dPF '#{pane_id}') || exit 1
+before=$(run display -p '#{window_layout}')
+run select-layout "$before"
+check "$A" '#{pane_active}' 1
+check "$X" '#{pane_z}' 0
+
+# Lowering the active fullscreen pane exposes the next one.
+run resize-pane -Z -t "$B"
+run move-pane -t "$B" -P back
+check "$B" '#{pane_active}' 0
+check "$X" '#{pane_active}' 1
+run swap-pane -Z -s "$A" -t "$A"
+for direction in -U -D; do
+	run resize-pane -Z -t "$X"
+	run rotate-window -Z "$direction"
+	check "$X" '#{pane_active}:#{pane_zoomed_flag}' '1:1'
+	run resize-pane -Z -t "$X"
+done
+
+# Follow the same neighbours before and after zooming the lower left tile.
+run kill-server
+run new-session -d -x 80 -y 24
+run splitw -dh -l 23 -t %0
+run splitw -dv -l 7 -t %0
+run splitw -dv -l 8 -t %1
+run selectp -R -t %2
+check %3 '#{pane_active}' 1
+run resizep -Z -t %2
+run selectp -ZR
+check %3 '#{pane_active}:#{pane_zoomed_flag}' '1:1'
+run selectp -ZL
+check %2 '#{pane_active}:#{pane_zoomed_flag}' '1:1'
 
 exit 0

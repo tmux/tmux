@@ -3510,12 +3510,15 @@ screen_write_alternateon(struct screen_write_ctx *ctx, struct grid_cell *gc,
 			wp->flags |= PANE_SYNCSEEN;
 		else
 			wp->flags &= ~PANE_SYNCSEEN;
-		pending = !TAILQ_EMPTY(&wp->resize_queue);
-		window_pane_clear_resizes(wp, NULL);
+		pending = !TAILQ_EMPTY(&wp->resize_queue) &&
+		    window_pane_is_visible(wp);
+		if (pending)
+			window_pane_clear_resizes(wp, NULL);
 		if (event_initialized(&wp->resize_timer))
 			evtimer_del(&wp->resize_timer);
 		layout_fix_panes(wp->window, NULL);
-		if (pending || !TAILQ_EMPTY(&wp->resize_queue)) {
+		if (window_pane_is_visible(wp) &&
+		    (pending || !TAILQ_EMPTY(&wp->resize_queue))) {
 			window_pane_send_resize(wp, wp->sx, wp->sy);
 			window_pane_clear_resizes(wp, NULL);
 		}

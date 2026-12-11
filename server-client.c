@@ -2317,9 +2317,13 @@ server_client_loop(void)
 	RB_FOREACH(w, windows, &windows)
 		server_client_check_window_resize(w);
 
-	/* Notify modes that pane styles may have changed. */
+	/* Apply newly exposed pane sizes and notify modes of style changes. */
 	RB_FOREACH(w, windows, &windows) {
 		TAILQ_FOREACH(wp, &w->panes, entry) {
+			if ((wp->flags & PANE_RESIZEDEFERRED) &&
+			    window_pane_is_visible(wp)) {
+				layout_fix_panes(w, NULL);
+			}
 			if (wp->flags & PANE_STYLECHANGED) {
 				wme = TAILQ_FIRST(&wp->modes);
 				if (wme != NULL &&
@@ -2407,7 +2411,7 @@ server_client_check_pane_resize(struct window_pane *wp)
 	struct window_pane_resize	*r, *first, *last;
 	struct timeval			 tv = { .tv_usec = 250000 };
 
-	if (TAILQ_EMPTY(&wp->resize_queue))
+	if (TAILQ_EMPTY(&wp->resize_queue) || !window_pane_is_visible(wp))
 		return;
 
 	if (!event_initialized(&wp->resize_timer))

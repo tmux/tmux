@@ -153,7 +153,9 @@ checkactive :0 $a 'zoomed swap -d back'
 run swap-pane -s $a -t $f
 check $a 1:0:0 'zoomed-float swap'
 check $f 1:1:0 'zoomed-float swap'
-checkgeom $a 18x6+9+4 'zoomed-float swap'
+checkgeom $a 80x24+9+4 'covered float keeps its terminal size'
+run select-pane -t $a
+checkgeom $a 18x6+9+4 'exposed float takes its new size'
 checkgeom $f 80x24+0+0 'zoomed-float swap'
 checkwin :0 1:3 'zoomed-float swap'
 run swap-pane -s $f -t $a
@@ -244,18 +246,21 @@ checkgeom $b 80x11+0+13 '-U'
 $TMUX swap-pane -D -t $f 2>/dev/null && fail '-D on a float succeeded'
 $TMUX swap-pane -U -t $f 2>/dev/null && fail '-U on a float succeeded'
 
-# With -Z, a window that was zoomed ends up with just the active pane zoomed.
+# With -Z, zoomed positions survive both self-swaps and real swaps.
 run resize-pane -Z -t $a
 run resize-pane -Z -t $f
 check $a 1:1:0 'two zooms'
 check $f 1:1:0 'two zooms'
 run select-pane -t $a
+run swap-pane -Z -s $a -t $a
+check $a 1:1:0 self-swap
+check $f 1:1:0 self-swap
 run swap-pane -Z -s $a -t $b
 check $b 1:1:0 '-Z'
-check $f 1:0:0 '-Z'
+check $f 1:1:0 '-Z'
 checkwin :0 1:3 '-Z'
 got=$(run list-panes -t :0 -F '#{pane_zoomed_flag}' | grep -c 1) || exit 1
-[ "$got" = 1 ] || fail "-Z left $got panes zoomed, expected 1"
+[ "$got" = 2 ] || fail "-Z left $got panes zoomed, expected 2"
 run resize-pane -a -Z
 checkwin :0 0:3 'unzoom all'
 
@@ -263,5 +268,20 @@ checkwin :0 0:3 'unzoom all'
 m=$(run new-pane -OPF '#{pane_id}' -t $a -x 10 -y 4 -X 2 -Y 2) || exit 1
 $TMUX swap-pane -s $m -t $b 2>/dev/null && fail 'swapped a modal pane'
 $TMUX swap-pane -s $b -t $m 2>/dev/null && fail 'swapped with a modal pane'
+
+run kill-pane -t "$m"
+
+# Always-on-top follows the pane through swaps in either direction.
+top=$(run new-pane -AdP -F '#{pane_id}' -t :0)
+run swap-pane -d -s "$f" -t "$top"
+[ "$(run display -p -t "$top" '#{pane_z}')" = 0 ] ||
+    fail 'ordinary float above always-on-top pane'
+run swap-pane -d -s "$top" -t "$f"
+[ "$(run display -p -t "$top" '#{pane_z}')" = 0 ] ||
+    fail 'always-on-top lost on reverse swap'
+other=$(run new-pane -dP -F '#{pane_id}' -t :1)
+run swap-pane -d -s "$top" -t "$other"
+[ "$(run display -p -t "$top" '#{pane_z}')" = 0 ] ||
+    fail 'always-on-top lost across windows'
 
 exit 0

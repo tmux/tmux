@@ -173,68 +173,6 @@ window_panes_add_area(struct window_panes_modedata *data,
 	area->sy = sy;
 }
 
-/* Copy layout cells for a preview without changing their panes. */
-static struct layout_cell *
-window_panes_copy_layout(struct layout_cell *lc, struct layout_cell *parent)
-{
-	struct layout_cell	*copy, *child, *new;
-
-	copy = layout_create_cell(parent);
-	copy->type = lc->type;
-	copy->flags = lc->flags;
-	copy->wp = lc->wp;
-	copy->generation = lc->generation;
-	memcpy(&copy->g, &lc->g, sizeof copy->g);
-	memcpy(&copy->fg, &lc->fg, sizeof copy->fg);
-	memcpy(&copy->saved, &lc->saved, sizeof copy->saved);
-	TAILQ_FOREACH(child, &lc->cells, entry) {
-		new = window_panes_copy_layout(child, copy);
-		TAILQ_INSERT_TAIL(&copy->cells, new, entry);
-	}
-	return (copy);
-}
-
-/* Find a pane's cell in the temporary preview layout. */
-static struct layout_cell *
-window_panes_find_cell(struct layout_cell *lc, struct window_pane *wp)
-{
-	struct layout_cell	*child, *found;
-
-	if (lc->wp == wp)
-		return (lc);
-	TAILQ_FOREACH(child, &lc->cells, entry) {
-		found = window_panes_find_cell(child, wp);
-		if (found != NULL)
-			return (found);
-	}
-	return (NULL);
-}
-
-/* Preview normal placements without resizing the processes behind the panes. */
-static struct layout_cell *
-window_panes_get_layout(struct window *w)
-{
-	struct window		 preview;
-	struct window_pane	*wp;
-	struct layout_cell	*lc;
-
-	memcpy(&preview, w, sizeof preview);
-	preview.menu = NULL;
-	preview.layout_root = window_panes_copy_layout(w->layout_root, NULL);
-	TAILQ_FOREACH(wp, &w->z_index, zentry) {
-		if (~wp->flags & PANE_ZOOMED)
-			continue;
-		lc = window_panes_find_cell(preview.layout_root, wp);
-		if (lc->flags & LAYOUT_CELL_ZOOMEDTILED) {
-			layout_insert_tile(&preview, lc);
-			lc->flags &= ~LAYOUT_CELL_ZOOMEDTILED;
-		} else
-			memcpy(&lc->g, &lc->fg, sizeof lc->g);
-	}
-	layout_fix_offsets(&preview);
-	return (preview.layout_root);
-}
-
 /* Get the pane rectangle within the preview. */
 static int
 window_panes_get_geometry(struct layout_cell *lc, struct layout_cell *root,
@@ -463,7 +401,7 @@ window_panes_mark_pane_status_borders(u_char *map, struct window *w,
 		return;
 
 	TAILQ_FOREACH(wp, &w->panes, entry) {
-		lc = window_panes_find_cell(root, wp);
+		lc = layout_find_pane_cell(root, wp);
 		if (lc == NULL ||
 		    !layout_add_horizontal_border(root, lc, status))
 			continue;
@@ -492,7 +430,7 @@ window_panes_mark_pane_border_separate(u_char *map, struct window *w,
 	int			 left, right, top, bottom;
 
 	TAILQ_FOREACH(wp, &w->panes, entry) {
-		lc = window_panes_find_cell(root, wp);
+		lc = layout_find_pane_cell(root, wp);
 		if (!layout_cell_is_tiled(lc))
 			continue;
 		if (!window_panes_get_geometry(lc, root, osx, osy, dsx, dsy, &x,
@@ -972,7 +910,9 @@ window_panes_draw_screen(struct window_mode_entry *wme)
 		return;
 	if (w->layout_root == NULL)
 		return;
-	root = window_panes_get_layout(w);
+	root = w->layout_root;
+	if (window_zoomed_pane(w) != NULL)
+		root = layout_unzoomed_copy(w);
 
 	osx = root->g.sx;
 	osy = root->g.sy;
@@ -983,7 +923,7 @@ window_panes_draw_screen(struct window_mode_entry *wme)
 	screen_write_start(&ctx, &data->screen);
 	screen_write_clearscreen(&ctx, 8);
 	TAILQ_FOREACH(wp, &w->panes, entry) {
-		lc = window_panes_find_cell(root, wp);
+		lc = layout_find_pane_cell(root, wp);
 		if (lc->flags & LAYOUT_CELL_FLOATING)
 			continue;
 		window_panes_draw_pane(data, &ctx, lc, root, osx, osy, sx, sy);
@@ -991,7 +931,7 @@ window_panes_draw_screen(struct window_mode_entry *wme)
 	window_panes_get_border_cell(data, &border_gc);
 	window_panes_draw_borders(&ctx, w, root, &border_gc, osx, osy, sx, sy);
 	TAILQ_FOREACH_REVERSE(wp, &w->z_index, window_panes_zindex, zentry) {
-		lc = window_panes_find_cell(root, wp);
+		lc = layout_find_pane_cell(root, wp);
 		if (~lc->flags & LAYOUT_CELL_FLOATING)
 			continue;
 		window_panes_clear_floating_area(&ctx, lc, osx, osy, sx, sy);
@@ -1000,7 +940,8 @@ window_panes_draw_screen(struct window_mode_entry *wme)
 		    osy, sx, sy);
 	}
 	screen_write_stop(&ctx);
-	layout_free_cell(root, 0);
+	if (root != w->layout_root)
+		layout_free_cell(root, 0);
 
 	data->wp->flags |= PANE_REDRAW;
 }

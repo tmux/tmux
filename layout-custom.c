@@ -1235,6 +1235,16 @@ layout_parse_apply_ctx(struct window *w, struct layout_parse_ctx *pctx)
 	struct window_pane		 *wp, *wpnext;
 	int				  i;
 
+	qsort(pctx->cctxs, pctx->size, sizeof pctx->cctxs[0],
+	    layout_parse_zindex_cmp);
+
+	/* Zoom panes. */
+	for (i = 0; i < pctx->size; i++) {
+		cctx = &pctx->cctxs[i];
+		if (cctx->zoomed)
+			window_zoom(cctx->lc->wp);
+	}
+
 	/* Apply z-indexes. */
 	wp = TAILQ_FIRST(&w->z_index);
 	while (wp != NULL) {
@@ -1244,9 +1254,6 @@ layout_parse_apply_ctx(struct window *w, struct layout_parse_ctx *pctx)
 		wp = wpnext;
 	}
 
-	qsort(pctx->cctxs, pctx->size, sizeof pctx->cctxs[0],
-	    layout_parse_zindex_cmp);
-
 	for (i = 0; i < pctx->size; i++) {
 		cctx = &pctx->cctxs[i];
 		wp = cctx->lc->wp;
@@ -1255,18 +1262,11 @@ layout_parse_apply_ctx(struct window *w, struct layout_parse_ctx *pctx)
 	}
 	redraw_invalidate_scene(w);
 
-	/* Zoom panes. */
-	for (i = 0; i < pctx->size; i++) {
-		cctx = &pctx->cctxs[i];
-		if (cctx->zoomed)
-			window_zoom(cctx->lc->wp);
-	}
-
 	/* Set the active pane. */
 	for (i = 0; i < pctx->size; i++) {
 		cctx = &pctx->cctxs[i];
 		if (cctx->active == 1) {
-			window_set_active_pane(w, cctx->lc->wp, 1);
+			window_focus_pane(w, cctx->lc->wp, 1);
 			break;
 		}
 	}

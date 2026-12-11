@@ -2508,3 +2508,67 @@ layout_insert_tile(struct window *w, struct layout_cell *lc)
 			window_resize(w, root->g.sx, root->g.sy, -1, -1);
 	}
 }
+
+/* Copy layout cells for a preview without changing their panes. */
+static struct layout_cell *
+layout_copy_cells(struct layout_cell *lc, struct layout_cell *parent)
+{
+	struct layout_cell	*copy, *child, *new;
+
+	copy = layout_create_cell(parent);
+	copy->type = lc->type;
+	copy->flags = lc->flags;
+	copy->wp = lc->wp;
+	copy->generation = lc->generation;
+	memcpy(&copy->g, &lc->g, sizeof copy->g);
+	memcpy(&copy->fg, &lc->fg, sizeof copy->fg);
+	memcpy(&copy->saved, &lc->saved, sizeof copy->saved);
+	TAILQ_FOREACH(child, &lc->cells, entry) {
+		new = layout_copy_cells(child, copy);
+		TAILQ_INSERT_TAIL(&copy->cells, new, entry);
+	}
+	return (copy);
+}
+
+/* Use a pane's own cell for the live tree or find it in a layout copy. */
+struct layout_cell *
+layout_find_pane_cell(struct layout_cell *lc, struct window_pane *wp)
+{
+	struct layout_cell	*child, *found;
+
+	if (lc == wp->window->layout_root)
+		return (wp->layout_cell);
+	if (lc->wp == wp)
+		return (lc);
+	TAILQ_FOREACH(child, &lc->cells, entry) {
+		found = layout_find_pane_cell(child, wp);
+		if (found != NULL)
+			return (found);
+	}
+	return (NULL);
+}
+
+/* Copy normal placements without resizing the processes behind the panes. */
+struct layout_cell *
+layout_unzoomed_copy(struct window *w)
+{
+	struct window		 preview;
+	struct window_pane	*wp;
+	struct layout_cell	*lc;
+
+	memcpy(&preview, w, sizeof preview);
+	preview.menu = NULL;
+	preview.layout_root = layout_copy_cells(w->layout_root, NULL);
+	TAILQ_FOREACH(wp, &w->z_index, zentry) {
+		if (~wp->flags & PANE_ZOOMED)
+			continue;
+		lc = layout_find_pane_cell(preview.layout_root, wp);
+		if (lc->flags & LAYOUT_CELL_ZOOMEDTILED) {
+			layout_insert_tile(&preview, lc);
+			lc->flags &= ~LAYOUT_CELL_ZOOMEDTILED;
+		} else
+			memcpy(&lc->g, &lc->fg, sizeof lc->g);
+	}
+	layout_fix_offsets(&preview);
+	return (preview.layout_root);
+}

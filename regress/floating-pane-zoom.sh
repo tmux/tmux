@@ -163,7 +163,9 @@ run resize-pane -Z -t "$base"
 hidden=$(run new-pane -dPF '#{pane_id}' -t "$base" '') || exit 1
 run resize-pane -Z -t "$base"
 run resize-pane -t "$hidden" -x 25
-check "$hidden" '#{window_zoomed_flag}:#{pane_floating_flag}:#{pane_width}' \
+check "$hidden" '#{window_zoomed_flag}:#{pane_floating_flag}:#{pane_unzoomed_width}' \
     '1:1:23'
+run select-pane -t "$hidden"
+check "$hidden" '#{pane_width}' 23
 
 exit 0
