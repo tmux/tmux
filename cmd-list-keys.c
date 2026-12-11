@@ -195,6 +195,8 @@ cmd_list_keys_exec(struct cmd *self, struct cmdq_item *item)
 		cmdq_error(item, "invalid sort order");
 		return (CMD_RETURN_ERROR);
 	}
+	if (!args_has(args, 'O') && args_has(args, 'N'))
+		sort_crit.order = SORT_CREATION;
 	sort_crit.reversed = args_has(args, 'r');
 
 	if ((tablename = args_get(args, 'T')) != NULL) {
