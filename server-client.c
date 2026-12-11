@@ -1826,6 +1826,8 @@ server_client_key_callback(struct cmdq_item *item, void *data)
 	uint64_t			 flags, prefix_delay;
 	struct cmd_find_state		 fs;
 	key_code			 key0, prefix, prefix2;
+	char				*cp, *end;
+	size_t				 i;
 
 	if (ec != NULL)
 		c = ec;
@@ -2069,7 +2071,23 @@ forward_key:
 paste_key:
 	if (c->flags & CLIENT_READONLY)
 		goto out;
-	if (event->buf != NULL)
+	if (event->buf != NULL && (c->flags & CLIENT_BRACKETPASTING)) {
+		/*
+		 * Escape ASCII control characters like paste-buffer. Copy other
+		 * bytes unchanged, since a UTF-8 character can arrive split
+		 * across keys.
+		 */
+		cp = end = xmalloc(4 * event->len + 1);
+		for (i = 0; i < event->len; i++) {
+			if (event->buf[i] & 0x80)
+				*end++ = event->buf[i];
+			else
+				end = vis(end, event->buf[i],
+				    VIS_SAFE|VIS_NOSLASH, 0);
+		}
+		window_pane_paste(wp, key, cp, end - cp);
+		free(cp);
+	} else if (event->buf != NULL)
 		window_pane_paste(wp, key, event->buf, event->len);
 	key = KEYC_NONE;
 	goto out;
