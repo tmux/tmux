@@ -1848,6 +1848,8 @@ struct key_event {
 
 	char			*buf;
 	size_t			 len;
+
+	uint64_t		 paste;
 };
 
 /* Two cached RGB expansions per hash bucket. */
@@ -2003,6 +2005,7 @@ struct tty {
 			    struct mouse_event *);
 
 	struct event	 key_timer;
+	struct event	 paste_timer;
 	struct tty_key	*key_tree;
 
 	struct window	*scroll_window;
@@ -2296,8 +2299,24 @@ struct client_file {
 };
 RB_HEAD(client_files, client_file);
 
-/* Maximum time to be pasting. */
-#define CLIENT_PASTE_TIME_LIMIT 5
+/* Seconds without input before a bracketed paste is ended. */
+#define TTY_PASTE_TIMEOUT 5
+
+/* Where a bracketed paste goes, chosen when it starts in key order. */
+enum client_paste_target {
+	CLIENT_PASTE_NONE,
+	CLIENT_PASTE_DISCARD,
+	CLIENT_PASTE_PANES,
+	CLIENT_PASTE_PROMPT,
+	CLIENT_PASTE_PANE_PROMPT
+};
+
+/* A pane receiving a bracketed paste. */
+struct client_paste_pane {
+	u_int			 id;
+	pid_t			 pid;
+	int			 bracket;
+};
 
 /* Prompt type. */
 #define PROMPT_NTYPES 2
@@ -2482,7 +2501,6 @@ struct client {
 #define CLIENT_CONTROL_WAITEXIT 0x200000000ULL
 #define CLIENT_WINDOWSIZECHANGED 0x400000000ULL
 #define CLIENT_CONTROL_NEWLAYOUTS 0x800000000ULL
-#define CLIENT_BRACKETPASTING 0x1000000000ULL
 #define CLIENT_ASSUMEPASTING 0x2000000000ULL
 #define CLIENT_WRITE_ACK 0x4000000000ULL
 #define CLIENT_NO_DETACH_ON_DESTROY 0x8000000000ULL
@@ -2518,7 +2536,17 @@ struct client {
 
 	struct key_table	*keytable;
 	key_code		 last_key;
-	time_t			 paste_time;
+
+	u_int			 paste_queued;
+	uint64_t		 paste_next;
+	uint64_t		 paste_valid;
+	uint64_t		 paste_open;
+	enum client_paste_target paste_target;
+	int			 paste_now;
+	struct prompt		*paste_prompt;
+	u_int			 paste_pane;
+	struct client_paste_pane *paste_panes;
+	u_int			 paste_npanes;
 
 	int			 message_ignore_keys;
 	int			 message_ignore_styles;
@@ -3517,6 +3545,9 @@ void	 server_client_set_session(struct client *, struct session *);
 void	 server_client_set_program_status(struct client *);
 void	 server_client_program_status_changed(struct window_pane *);
 void	 server_client_lost(struct client *);
+void	 server_client_paste_prompt_changed(struct prompt *);
+void	 server_client_abort_paste(struct client *);
+void	 server_client_paste_timeout(struct client *);
 void	 server_client_suspend(struct client *);
 void	 server_client_detach(struct client *, enum msgtype);
 void	 server_client_exec(struct client *, const char *);
@@ -3583,6 +3614,7 @@ void	 status_prompt_set(struct client *, struct cmd_find_state *,
 void	 status_prompt_clear(struct client *);
 int	 status_prompt_redraw(struct client *);
 void	 status_prompt_cursor(struct client *, u_int *, u_int *);
+int	 status_prompt_paste(struct client *, const char *, size_t);
 enum prompt_key_result status_prompt_key(struct client *, key_code,
 	     struct mouse_event *);
 void	 status_prompt_update(struct client *, const char *, const char *);
@@ -3599,6 +3631,8 @@ enum prompt_key_result prompt_mouse(struct prompt *, u_int, u_int, u_int,
 	     int *);
 void	 prompt_update(struct prompt *, const char *, const char *);
 int	 prompt_closed(struct prompt *);
+int	 prompt_accepts_text(struct prompt *);
+int	 prompt_insert_text(struct prompt *, const char *, size_t, int *);
 enum prompt_type prompt_type(const char *);
 const char *prompt_type_string(enum prompt_type);
 
@@ -3989,6 +4023,8 @@ void		 window_pane_clear_program_status(struct window_pane *, int);
 int		 window_pane_has_prompt(struct window_pane *);
 void		 window_pane_update_prompt(struct window_pane *, const char *,
 		     const char *);
+int		 window_pane_prompt_paste(struct window_pane *, struct client *,
+		     const char *, size_t);
 enum prompt_key_result window_pane_prompt_key(struct window_pane *,
 		     struct client *, key_code, struct mouse_event *);
 int		 window_pane_is_visible(struct window_pane *);

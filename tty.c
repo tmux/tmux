@@ -535,6 +535,13 @@ tty_stop_tty(struct tty *tty)
 		return;
 	tty->flags &= ~TTY_STARTED;
 
+	if (tty->flags & TTY_BRACKETPASTE) {
+		tty->flags &= ~TTY_BRACKETPASTE;
+		evtimer_del(&tty->paste_timer);
+		evbuffer_drain(tty->in, EVBUFFER_LENGTH(tty->in));
+	}
+	server_client_abort_paste(c);
+
 	reset_pointer = (tty->pointer != NULL);
 	free(tty->pointer);
 	tty->pointer = NULL;

@@ -5477,6 +5477,12 @@ they are assumed to have been pasted rather than typed and
 .Nm
 key bindings are not processed.
 The default is one millisecond and zero disables.
+This is not used if the terminal supports bracketed paste.
+Text pasted by such a terminal is passed to the pane, popup or prompt where the
+paste started and nothing else, with control characters sanitized as for
+.Ic paste\-buffer ;
+a prompt takes text up to the first control character.
+A paste with no input for five seconds is ended.
 .It Ic base\-index Ar index
 Set the base index from which an unused index should be searched when a new
 window is created.

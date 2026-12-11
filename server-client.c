@@ -1694,24 +1694,343 @@ server_client_update_theme_colours(struct client *c)
 	}
 }
 
-/* Is this a bracket paste key? */
-static int
-server_client_is_bracket_paste(struct client *c, key_code key)
+/* Update the activity timer. */
+static void
+server_client_update_activity(struct client *c)
 {
-	if ((key & KEYC_MASK_KEY) == KEYC_PASTE_START) {
-		c->flags |= CLIENT_BRACKETPASTING;
-		c->paste_time = current_time;
-		log_debug("%s: bracket paste on", c->name);
-		return (0);
-	}
+	memcpy(&c->last_activity_time, &c->activity_time,
+	    sizeof c->last_activity_time);
+	if (gettimeofday(&c->activity_time, NULL) != 0)
+		fatal("gettimeofday failed");
+	session_update_activity(c->session, &c->activity_time);
+}
 
-	if ((key & KEYC_MASK_KEY) == KEYC_PASTE_END) {
-		c->flags &= ~CLIENT_BRACKETPASTING;
-		log_debug("%s: bracket paste off", c->name);
-		return (0);
-	}
+/* Find the visible pane prompt that takes keys, if any. */
+static struct window_pane *
+server_client_find_pane_prompt(struct session *s)
+{
+	struct window_pane	*wp = s->curw->window->active;
 
-	return !!(c->flags & CLIENT_BRACKETPASTING);
+	if (wp == NULL || !window_pane_has_prompt(wp)) {
+		TAILQ_FOREACH(wp, &s->curw->window->panes, entry) {
+			if (window_pane_has_prompt(wp) &&
+			    window_pane_is_visible(wp))
+				break;
+		}
+	}
+	if (wp == NULL ||
+	    !window_pane_has_prompt(wp) ||
+	    !window_pane_is_visible(wp))
+		return (NULL);
+	return (wp);
+}
+
+/* Stop pasting into a prompt that is being freed or moved to a new input. */
+void
+server_client_paste_prompt_changed(struct prompt *pr)
+{
+	struct client	*c;
+
+	TAILQ_FOREACH(c, &clients, entry) {
+		if (c->paste_prompt == pr)
+			c->paste_prompt = NULL;
+	}
+}
+
+/*
+ * Write to the panes receiving a paste, while each still runs the program it
+ * had when the paste started. Markers go only where the start was sent.
+ */
+static void
+server_client_paste_write(struct client *c, const char *buf, size_t len,
+    int marker)
+{
+	struct client_paste_pane	*cpp;
+	struct window_pane		*wp;
+	u_int				 i;
+
+	for (i = 0; i < c->paste_npanes; i++) {
+		cpp = &c->paste_panes[i];
+		if (marker && !cpp->bracket)
+			continue;
+		wp = window_pane_find_by_id(cpp->id);
+		if (wp == NULL || wp->pid != cpp->pid || wp->fd == -1)
+			continue;
+		if (!marker && (wp->flags & PANE_INPUTOFF))
+			continue;
+		bufferevent_write(wp->event, buf, len);
+	}
+}
+
+/* End a bracketed paste, closing it in each pane where it was started. */
+static void
+server_client_end_paste(struct client *c)
+{
+	server_client_paste_write(c, "\033[201~", 6, 1);
+	free(c->paste_panes);
+	c->paste_panes = NULL;
+	c->paste_npanes = 0;
+	c->paste_target = CLIENT_PASTE_NONE;
+	c->paste_now = 0;
+	c->paste_prompt = NULL;
+}
+
+/* End a paste early and ignore any of its keys still queued. */
+void
+server_client_abort_paste(struct client *c)
+{
+	server_client_end_paste(c);
+	c->paste_valid = c->paste_next + 1;
+}
+
+/*
+ * End a paste whose end has not arrived. If it has started, close it now,
+ * since the queue may be waiting; otherwise queue the end after its start.
+ */
+void
+server_client_paste_timeout(struct client *c)
+{
+	struct key_event	*event;
+
+	if (c->paste_target != CLIENT_PASTE_NONE &&
+	    c->paste_open == c->paste_next) {
+		server_client_abort_paste(c);
+		return;
+	}
+	event = xcalloc(1, sizeof *event);
+	event->key = KEYC_PASTE_END;
+	event->paste = 1;
+	if (!server_client_handle_key(c, event))
+		free(event);
+}
+
+/* Is another client pasting into this pane? */
+static int
+server_client_pane_in_paste(struct client *c, struct window_pane *wp)
+{
+	struct client	*loop;
+	u_int		 i;
+
+	TAILQ_FOREACH(loop, &clients, entry) {
+		if (loop == c)
+			continue;
+		for (i = 0; i < loop->paste_npanes; i++) {
+			if (loop->paste_panes[i].id == wp->id)
+				return (1);
+		}
+	}
+	return (0);
+}
+
+/* Can this pane take a paste? */
+static int
+server_client_paste_pane_ok(struct client *c, struct window_pane *wp)
+{
+	return (wp->fd != -1 &&
+	    !(wp->flags & (PANE_EXITED|PANE_INPUTOFF)) &&
+	    TAILQ_EMPTY(&wp->modes) &&
+	    !server_client_pane_in_paste(c, wp));
+}
+
+/* Add a pane to those receiving a paste. */
+static void
+server_client_add_paste_pane(struct client *c, struct window_pane *wp)
+{
+	struct client_paste_pane	*cpp;
+
+	c->paste_panes = xreallocarray(c->paste_panes, c->paste_npanes + 1,
+	    sizeof *c->paste_panes);
+	cpp = &c->paste_panes[c->paste_npanes++];
+	cpp->id = wp->id;
+	cpp->pid = wp->pid;
+	cpp->bracket = !!(wp->screen->mode & MODE_BRACKETPASTE);
+}
+
+/*
+ * Find where a paste starting now would go, checking in the same order as
+ * other keys. A paste into a popup, menu or prompt is handled immediately like
+ * their keys, so *now is set; a paste into a pane waits behind earlier keys.
+ * A menu, a prompt that acts on single keys, or a pane that is in a mode, dead
+ * or already receiving another client's paste gets nothing.
+ */
+static enum client_paste_target
+server_client_paste_target(struct client *c, struct window_pane **wpp,
+    int *now)
+{
+	struct session		*s = c->session;
+	struct window		*w = s->curw->window;
+	struct window_pane	*wp = w->active;
+
+	*now = 1;
+	if (c->flags & CLIENT_READONLY)
+		return (CLIENT_PASTE_DISCARD);
+	if (c->message_string != NULL && c->message_ignore_keys)
+		return (CLIENT_PASTE_DISCARD);
+	if (wp == NULL ||
+	    (~wp->flags & PANE_CAPTUREALLKEYS) ||
+	    (wp->flags & PANE_EXITED) ||
+	    !TAILQ_EMPTY(&wp->modes)) {
+		if (w->menu != NULL)
+			return (CLIENT_PASTE_DISCARD);
+		if (c->prompt != NULL) {
+			if (!prompt_accepts_text(c->prompt))
+				return (CLIENT_PASTE_DISCARD);
+			return (CLIENT_PASTE_PROMPT);
+		}
+		if ((*wpp = server_client_find_pane_prompt(s)) != NULL) {
+			if (!prompt_accepts_text((*wpp)->prompt))
+				return (CLIENT_PASTE_DISCARD);
+			return (CLIENT_PASTE_PANE_PROMPT);
+		}
+		*now = 0;
+	}
+	if (wp == NULL || !server_client_paste_pane_ok(c, wp))
+		return (CLIENT_PASTE_DISCARD);
+	*wpp = wp;
+	return (CLIENT_PASTE_PANES);
+}
+
+/*
+ * Start a bracketed paste. Earlier keys have been handled, so a pending prefix
+ * or repeat is cancelled. Panes and their synchronized panes are fixed now.
+ */
+static void
+server_client_start_paste(struct client *c)
+{
+	struct window_pane	*wp = NULL, *loop;
+
+	server_client_end_paste(c);
+	if (c->flags & CLIENT_REPEAT ||
+	    !server_client_is_default_key_table(c, c->keytable)) {
+		c->flags &= ~CLIENT_REPEAT;
+		server_client_set_key_table(c, NULL);
+		server_status_client(c);
+	}
+	if (c->message_string != NULL && !c->message_ignore_keys)
+		status_message_clear(c);
+
+	c->paste_target = server_client_paste_target(c, &wp, &c->paste_now);
+	switch (c->paste_target) {
+	case CLIENT_PASTE_PROMPT:
+		c->paste_prompt = c->prompt;
+		break;
+	case CLIENT_PASTE_PANE_PROMPT:
+		c->paste_prompt = wp->prompt;
+		c->paste_pane = wp->id;
+		break;
+	case CLIENT_PASTE_PANES:
+		server_client_add_paste_pane(c, wp);
+		if (options_get_number(wp->options, "synchronize-panes")) {
+			TAILQ_FOREACH(loop, &wp->window->panes, entry) {
+				if (loop != wp &&
+				    server_client_paste_pane_ok(c, loop) &&
+				    window_pane_is_visible(loop) &&
+				    options_get_number(loop->options,
+				    "synchronize-panes"))
+					server_client_add_paste_pane(c, loop);
+			}
+		}
+		server_client_paste_write(c, "\033[200~", 6, 1);
+		break;
+	case CLIENT_PASTE_NONE:
+	case CLIENT_PASTE_DISCARD:
+		break;
+	}
+}
+
+/*
+ * Pass pasted text to the paste's target. Panes get control characters escaped
+ * like paste-buffer, with bytes from 0x80 unchanged since a UTF-8 character
+ * can be split between keys. Prompts take text up to the first control
+ * character, and nothing after it.
+ */
+static void
+server_client_paste_text(struct client *c, struct key_event *event)
+{
+	struct window_pane	*wp;
+	char			*cp, *end;
+	size_t			 i;
+
+	if (c->flags & CLIENT_READONLY) {
+		server_client_end_paste(c);
+		return;
+	}
+	switch (c->paste_target) {
+	case CLIENT_PASTE_PANES:
+		cp = end = xmalloc(4 * event->len + 1);
+		for (i = 0; i < event->len; i++) {
+			if (event->buf[i] & 0x80)
+				*end++ = event->buf[i];
+			else {
+				end = vis(end, event->buf[i],
+				    VIS_SAFE|VIS_NOSLASH, 0);
+			}
+		}
+		server_client_paste_write(c, cp, end - cp, 0);
+		free(cp);
+		break;
+	case CLIENT_PASTE_PROMPT:
+		if (c->paste_prompt == NULL ||
+		    c->prompt != c->paste_prompt ||
+		    !prompt_accepts_text(c->prompt) ||
+		    !status_prompt_paste(c, event->buf, event->len))
+			c->paste_target = CLIENT_PASTE_DISCARD;
+		break;
+	case CLIENT_PASTE_PANE_PROMPT:
+		wp = window_pane_find_by_id(c->paste_pane);
+		if (c->paste_prompt == NULL ||
+		    wp == NULL ||
+		    wp->prompt != c->paste_prompt ||
+		    !prompt_accepts_text(wp->prompt) ||
+		    !window_pane_prompt_paste(wp, c, event->buf, event->len))
+			c->paste_target = CLIENT_PASTE_DISCARD;
+		break;
+	case CLIENT_PASTE_NONE:
+	case CLIENT_PASTE_DISCARD:
+		break;
+	}
+}
+
+/* Handle a key from a bracketed paste, in key order. */
+static void
+server_client_deliver_paste(struct client *c, struct key_event *event)
+{
+	if (event->paste < c->paste_valid)
+		return;
+	switch (event->key & KEYC_MASK_KEY) {
+	case KEYC_PASTE_START:
+		server_client_start_paste(c);
+		c->paste_open = event->paste;
+		break;
+	case KEYC_PASTE_END:
+		server_client_end_paste(c);
+		break;
+	default:
+		server_client_paste_text(c, event);
+		break;
+	}
+}
+
+/*
+ * Handle a paste key immediately if nothing from a paste is queued and its
+ * target takes keys immediately. Returns 0 if it must be queued.
+ */
+static int
+server_client_paste_now(struct client *c, struct key_event *event)
+{
+	struct window_pane	*wp;
+	int			 now;
+
+	if (c->paste_queued != 0)
+		return (0);
+	if ((event->key & KEYC_MASK_KEY) == KEYC_PASTE_START)
+		server_client_paste_target(c, &wp, &now);
+	else
+		now = c->paste_now;
+	if (!now)
+		return (0);
+	server_client_deliver_paste(c, event);
+	return (1);
 }
 
 /* Is this fast enough to probably be a paste? */
@@ -1722,7 +2041,7 @@ server_client_is_assume_paste(struct client *c)
 	struct timeval	 tv;
 	long long	 t;
 
-	if (c->flags & CLIENT_BRACKETPASTING)
+	if (c->tty.flags & TTY_BRACKETPASTE)
 		return (0);
 	if ((t = options_get_number(s->options, "assume-paste-time")) == 0)
 		return (0);
@@ -1734,7 +2053,6 @@ server_client_is_assume_paste(struct client *c)
 		if (c->flags & CLIENT_ASSUMEPASTING)
 			return (1);
 		c->flags |= CLIENT_ASSUMEPASTING;
-		c->paste_time = current_time;
 		log_debug("%s: assume paste on", c->name);
 		return (0);
 	}
@@ -1826,14 +2144,14 @@ server_client_key_callback(struct cmdq_item *item, void *data)
 	uint64_t			 flags, prefix_delay;
 	struct cmd_find_state		 fs;
 	key_code			 key0, prefix, prefix2;
-	char				*cp, *end;
-	size_t				 i;
 
 	if (ec != NULL)
 		c = ec;
 	else
 		c = cmdq_get_client(item);
 	s = c->session;
+	if (event->paste && c->paste_queued != 0)
+		c->paste_queued--;
 
 	/* Check the client is good to accept input. */
 	if (s == NULL || (c->flags & CLIENT_UNATTACHEDFLAGS))
@@ -1845,12 +2163,7 @@ server_client_key_callback(struct cmdq_item *item, void *data)
 
 	wl = s->curw;
 
-	/* Update the activity timer. */
-	memcpy(&c->last_activity_time, &c->activity_time,
-	    sizeof c->last_activity_time);
-	if (gettimeofday(&c->activity_time, NULL) != 0)
-		fatal("gettimeofday failed");
-	session_update_activity(s, &c->activity_time);
+	server_client_update_activity(c);
 
 	/* Check for mouse keys. */
 	m->valid = 0;
@@ -1885,9 +2198,6 @@ server_client_key_callback(struct cmdq_item *item, void *data)
 	if (KEYC_IS_MOUSE(key) && !options_get_number(s->options, "mouse"))
 		goto forward_key;
 
-	/* Forward if bracket pasting. */
-	if (server_client_is_bracket_paste (c, key))
-		goto paste_key;
 
 	/* Treat everything as a regular key when pasting is detected. */
 	if (!KEYC_IS_MOUSE(key) &&
@@ -2071,23 +2381,7 @@ forward_key:
 paste_key:
 	if (c->flags & CLIENT_READONLY)
 		goto out;
-	if (event->buf != NULL && (c->flags & CLIENT_BRACKETPASTING)) {
-		/*
-		 * Escape ASCII control characters like paste-buffer. Copy other
-		 * bytes unchanged, since a UTF-8 character can arrive split
-		 * across keys.
-		 */
-		cp = end = xmalloc(4 * event->len + 1);
-		for (i = 0; i < event->len; i++) {
-			if (event->buf[i] & 0x80)
-				*end++ = event->buf[i];
-			else
-				end = vis(end, event->buf[i],
-				    VIS_SAFE|VIS_NOSLASH, 0);
-		}
-		window_pane_paste(wp, key, cp, end - cp);
-		free(cp);
-	} else if (event->buf != NULL)
+	if (event->buf != NULL)
 		window_pane_paste(wp, key, event->buf, event->len);
 	key = KEYC_NONE;
 	goto out;
@@ -2179,6 +2473,27 @@ server_client_handle_key0(struct client *c, struct key_event *event,
 	}
 
 	/*
+	 * Keys from a bracketed paste, marked by the tty, go where the paste
+	 * started and nothing else may act on them. Number them so a paste
+	 * that is aborted can ignore its queued keys. A queued paste key is
+	 * handled when offered to a waiting prompt or when its turn comes.
+	 */
+	if (event->paste) {
+		if (check) {
+			server_client_deliver_paste(c, event);
+			return (0);
+		}
+		if ((event->key & KEYC_MASK_KEY) == KEYC_PASTE_START)
+			c->paste_next++;
+		event->paste = c->paste_next;
+		server_client_update_activity(c);
+		if (server_client_paste_now(c, event))
+			return (0);
+		c->paste_queued++;
+		goto queue;
+	}
+
+	/*
 	 * Dead panes waiting for a key, modal cancel keys, panes capturing all
 	 * keys and the command prompt are special cases. The queue might be
 	 * blocked so they need to be processed immediately rather than queued.
@@ -2233,18 +2548,8 @@ server_client_handle_key0(struct client *c, struct key_event *event,
 			}
 		}
 
-		wp = s->curw->window->active;
-		if (wp == NULL || !window_pane_has_prompt(wp)) {
-			TAILQ_FOREACH(wp, &s->curw->window->panes, entry) {
-				if (window_pane_has_prompt(wp) &&
-				    window_pane_is_visible(wp))
-					break;
-			}
-		}
-		if (d == KEY_EVENT_NOT_OFFERED &&
-		    wp != NULL &&
-		    window_pane_has_prompt(wp) &&
-		    window_pane_is_visible(wp)) {
+		wp = server_client_find_pane_prompt(s);
+		if (d == KEY_EVENT_NOT_OFFERED && wp != NULL) {
 			switch (window_pane_prompt_key(wp, c, event->key,
 			    &event->m)) {
 			case PROMPT_KEY_HANDLED:
@@ -2261,6 +2566,7 @@ server_client_handle_key0(struct client *c, struct key_event *event,
 	if (check)
 		return (1);
 
+queue:
 	/*
 	 * Queue after earlier commands. Mark injected keys too, so waiting
 	 * prompts can consume them.
@@ -3532,13 +3838,6 @@ server_client_dispatch_identify(struct client *c, struct imsg *imsg)
 	}
 	if (c->flags & (CLIENT_CONTROL|CLIENT_TERMINAL))
 		events_fire_client("client-created", c);
-
-	/* If pasting has taken too long, turn it off. */
-	if (c->flags & (CLIENT_BRACKETPASTING|CLIENT_ASSUMEPASTING) &&
-	    current_time - c->paste_time > CLIENT_PASTE_TIME_LIMIT) {
-		log_debug("%s: paste time limit exceeded", c->name);
-		c->flags &= ~(CLIENT_BRACKETPASTING|CLIENT_ASSUMEPASTING);
-	}
 
 	/*
 	 * If this is the first client, load configuration files. Any later

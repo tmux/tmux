@@ -650,15 +650,101 @@ tty_keys_find1(struct tty_key *tk, const char *buf, size_t len, size_t *size)
 	return (tty_keys_find1(tk, buf, len, size));
 }
 
+/* Does the buffer start with a paste start or end? */
 static int
-tty_keys_partial_paste_end(const char *buf, size_t len)
+tty_keys_paste_marker(const char *buf, size_t len)
 {
-	static const char	paste_end[] = "\033[201~";
-	size_t			paste_end_len = (sizeof paste_end) - 1;
+	return (len >= 6 &&
+	    (memcmp(buf, "\033[200~", 6) == 0 ||
+	    memcmp(buf, "\033[201~", 6) == 0));
+}
 
-	if (len == 0 || len >= paste_end_len)
-		return (0);
-	return (memcmp(buf, paste_end, len) == 0);
+/* Fire the text of a bracketed paste as one key. */
+static void
+tty_keys_paste_text(struct tty *tty, const char *buf, size_t size)
+{
+	struct client		*c = tty->client;
+	struct key_event	*event;
+
+	log_debug("%s: paste text of %zu bytes", c->name, size);
+	event = xcalloc(1, sizeof *event);
+	event->key = KEYC_NONE;
+	event->paste = 1;
+	event->buf = xmalloc(size);
+	memcpy(event->buf, buf, size);
+	event->len = size;
+	if (!server_client_handle_key(c, event)) {
+		free(event->buf);
+		free(event);
+	}
+	evbuffer_drain(tty->in, size);
+}
+
+/*
+ * End a bracketed paste that has had no input for too long, passing on what is
+ * left of it first.
+ */
+static void
+tty_keys_paste_timer(__unused int fd, __unused short events, void *data)
+{
+	struct tty	*tty = data;
+	struct client	*c = tty->client;
+	size_t		 len = EVBUFFER_LENGTH(tty->in);
+
+	if (~tty->flags & TTY_BRACKETPASTE)
+		return;
+	log_debug("%s: paste timed out", c->name);
+	if (len != 0)
+		tty_keys_paste_text(tty, EVBUFFER_DATA(tty->in), len);
+	tty->flags &= ~TTY_BRACKETPASTE;
+	server_client_paste_timeout(c);
+}
+
+/* Start or restart the timer that ends a bracketed paste. */
+static void
+tty_keys_paste_timer_add(struct tty *tty)
+{
+	struct timeval	tv = { .tv_sec = TTY_PASTE_TIMEOUT };
+
+	if (!event_initialized(&tty->paste_timer))
+		evtimer_set(&tty->paste_timer, tty_keys_paste_timer, tty);
+	evtimer_add(&tty->paste_timer, &tv);
+}
+
+/*
+ * Inside a bracketed paste, everything before the end is text, not keys,
+ * replies or mouse events. Return how much of the buffer is text, keeping back
+ * what could begin the end or a UTF-8 character until more arrives or the
+ * paste times out.
+ */
+static size_t
+tty_keys_paste_size(const char *buf, size_t len)
+{
+	static const char	 paste_end[] = "\033[201~";
+	size_t			 paste_end_len = (sizeof paste_end) - 1;
+	const char		*cp;
+	size_t			 i, need;
+	u_char			 ch;
+
+	cp = memmem(buf, len, paste_end, paste_end_len);
+	if (cp != NULL)
+		return (cp - buf);
+	for (i = paste_end_len - 1; i > 0; i--) {
+		if (i <= len && memcmp(buf + len - i, paste_end, i) == 0)
+			return (len - i);
+	}
+	for (i = 1; i <= 3 && i <= len; i++) {
+		ch = buf[len - i];
+		if ((ch & 0xc0) == 0x80)
+			continue;
+		if (ch >= 0xc0) {
+			need = (ch >= 0xf0) ? 4 : (ch >= 0xe0) ? 3 : 2;
+			if (need > i)
+				return (len - i);
+		}
+		break;
+	}
+	return (len);
 }
 
 /*
@@ -840,6 +926,44 @@ tty_keys_next(struct tty *tty)
 	}
 
 first_key:
+	/*
+	 * Pass the text of a bracketed paste through without parsing it, and
+	 * take its end without looking at other keys.
+	 */
+	if (tty->flags & TTY_BRACKETPASTE) {
+		tty_keys_paste_timer_add(tty);
+		size = tty_keys_paste_size(buf, len);
+		if (size != 0) {
+			tty_keys_paste_text(tty, buf, size);
+			return (1);
+		}
+		if (len < 6 || memcmp(buf, "\033[201~", 6) != 0)
+			return (0);
+		memset(&kp, 0, sizeof kp);
+		kp.key = KEYC_PASTE_END;
+		kp.size = 6;
+		goto complete_key;
+	}
+
+	/* Paste markers cannot be hidden by user-keys. */
+	if (tty_keys_paste_marker(buf, len)) {
+		memset(&kp, 0, sizeof kp);
+		if (buf[4] == '0')
+			kp.key = KEYC_PASTE_START;
+		else
+			kp.key = KEYC_PASTE_END;
+		kp.size = 6;
+		goto complete_key;
+	}
+	if (len > 1 &&
+	    *buf == '\033' &&
+	    tty_keys_paste_marker(buf + 1, len - 1)) {
+		memset(&kp, 0, sizeof kp);
+		kp.key = '\033';
+		kp.size = 1;
+		goto complete_key;
+	}
+
 	/* Try to lookup complete key. */
 	n = tty_keys_next1(tty, buf, len, &kp, expired);
 	if (n == 0)	/* found */
@@ -949,12 +1073,6 @@ partial_key:
 	delay = options_get_number(global_options, "escape-time");
 	if (delay == 0)
 		delay = 1;
-	if ((tty->flags & TTY_BRACKETPASTE) &&
-	    tty_keys_partial_paste_end(buf, len)) {
-		log_debug("%s: increasing delay (partial paste end)", c->name);
-		if (delay < 500)
-			delay = 500;
-	}
 	if (tty->flags & (TTY_WAITFG|TTY_WAITBG|TTY_OSC52QUERY) ||
 	    tty->flags & (TTY_WINSZQUERY|TTY_WINSZPIXELS) ||
 	    (tty->flags & TTY_ALL_REQUEST_FLAGS) != TTY_ALL_REQUEST_FLAGS ||
@@ -987,11 +1105,19 @@ complete_key:
 	/* Apply terminal replies and mouse state. */
 	tty_keys_apply(tty, buf, &kp);
 
-	/* Check for bracketed paste. */
-	if ((kp.key & KEYC_MASK_KEY) == KEYC_PASTE_START)
+	/* Check for bracketed paste. An end without a start is dropped. */
+	if ((kp.key & KEYC_MASK_KEY) == KEYC_PASTE_START) {
 		tty->flags |= TTY_BRACKETPASTE;
-	else if ((kp.key & KEYC_MASK_KEY) == KEYC_PASTE_END)
+		tty_keys_paste_timer_add(tty);
+	} else if ((kp.key & KEYC_MASK_KEY) == KEYC_PASTE_END) {
+		if (~tty->flags & TTY_BRACKETPASTE) {
+			log_debug("%s: paste end without start", c->name);
+			evbuffer_drain(tty->in, kp.size);
+			return (1);
+		}
 		tty->flags &= ~TTY_BRACKETPASTE;
+		evtimer_del(&tty->paste_timer);
+	}
 
 	/* Check for focus events. */
 	if (kp.key == KEYC_FOCUS_OUT) {
@@ -1008,6 +1134,7 @@ complete_key:
 	if (kp.key != KEYC_UNKNOWN) {
 		event = xcalloc(1, sizeof *event);
 		event->key = kp.key;
+		event->paste = KEYC_IS_PASTE(kp.key);
 		memcpy(&event->m, &kp.m, sizeof event->m);
 
 		event->buf = xmalloc(kp.size);
