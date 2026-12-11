@@ -92,4 +92,23 @@ check "$full" 0
 $INNER send -X cancel || exit 1
 check "$full" 0
 
+# Fold controls share the horizontal viewport with line numbers.
+$INNER copy-mode -H -U || exit 1
+$INNER send -X history-top || exit 1
+check "  1    ${full%789wXyZ}" 0
+$INNER send -X begin-selection || exit 1
+$INNER send -X end-of-line || exit 1
+check "  1    ${full#ABCDEFG}" 0
+$INNER send -X copy-selection -C || exit 1
+output_is "$full" $INNER show-buffer || exit 1
+
+# The fold gutter still pans when line numbers are off.
+$INNER send -X line-numbers-off || exit 1
+$INNER send -X start-of-line || exit 1
+check "   ${full%XyZ}" 0
+$INNER send -X end-of-line || exit 1
+check "   ${full#ABC}" 0
+$INNER send -X cancel || exit 1
+check "$full" 0
+
 exit 0
