@@ -1,4 +1,4 @@
-/* $OpenBSD: tmux.h,v 1.1526 2026/12/11 08:56:41 nicm Exp $ */
+/* $OpenBSD: tmux.h,v 1.1528 2026/12/11 15:03:16 nicm Exp $ */
 
 /*
  * Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -4333,6 +4333,7 @@ void		 session_update_history(struct session *);
 int		 utf8_in_ranges(int, const struct utf8_range *, u_int);
 enum utf8_state	 utf8_towc(const struct utf8_data *, int *);
 enum utf8_state	 utf8_fromwc(int wc, struct utf8_data *);
+enum utf8_state	 utf8_next_codepoint(const struct utf8_data *, u_int *, int *);
 int		 utf8_has_whitespace(const struct utf8_data *);
 void		 utf8_update_width_cache(void);
 utf8_char	 utf8_build_one(u_char);
@@ -4344,6 +4345,7 @@ void		 utf8_set(struct utf8_data *, u_char);
 void		 utf8_copy(struct utf8_data *, const struct utf8_data *);
 enum utf8_state	 utf8_open(struct utf8_data *, u_char);
 enum utf8_state	 utf8_append(struct utf8_data *, u_char);
+enum utf8_state	 utf8_read(struct utf8_data *, const char **);
 int		 utf8_isvalid(const char *);
 int		 utf8_ambiguous_is_wide(void);
 size_t		 utf8_strvis(char *, const char *, size_t, int);

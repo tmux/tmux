@@ -1,4 +1,4 @@
-/* $OpenBSD: format-draw.c,v 1.38 2026/10/23 06:37:28 nicm Exp $ */
+/* $OpenBSD: format-draw.c,v 1.39 2026/12/11 15:03:16 nicm Exp $ */
 
 /*
  * Copyright (c) 2019 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -799,7 +799,6 @@ format_draw1(struct screen_write_ctx *octx, const struct format_style *fs,
 	struct style		 sy, saved_sy;
 	struct utf8_data	*ud = &sy.gc.data;
 	const char		*cp, *end, *link_uri;
-	enum utf8_state		 more;
 	char			*tmp;
 	struct format_range	*fr = NULL, *fr1;
 	struct format_ranges	 frs;
@@ -893,16 +892,8 @@ format_draw1(struct screen_write_ctx *octx, const struct format_style *fs,
 
 		/* Is this not a style? */
 		if (cp[0] != '#' || cp[1] != '[' || sy.ignore) {
-			/* See if this is a UTF-8 character. */
-			if ((more = utf8_open(ud, *cp)) == UTF8_MORE) {
-				while (*++cp != '\0' && more == UTF8_MORE)
-					more = utf8_append(ud, *cp);
-				if (more != UTF8_DONE)
-					cp -= ud->have;
-			}
-
 			/* Not a UTF-8 character - ASCII or not valid. */
-			if (more != UTF8_DONE) {
+			if (utf8_read(ud, &cp) != UTF8_DONE) {
 				if (*cp < 0x20 || *cp > 0x7e) {
 					/* Ignore nonprintable characters. */
 					cp++;
@@ -1522,7 +1513,6 @@ format_width(const char *expanded)
 	const char		*cp, *end;
 	u_int			 n, leading_width, width = 0;
 	struct utf8_data	 ud;
-	enum utf8_state		 more;
 
 	cp = expanded;
 	while (*cp != '\0') {
@@ -1536,12 +1526,11 @@ format_width(const char *expanded)
 					return (0);
 				cp = end + 1;
 			}
-		} else if ((more = utf8_open(&ud, *cp)) == UTF8_MORE) {
-			while (*++cp != '\0' && more == UTF8_MORE)
-				more = utf8_append(&ud, *cp);
-			if (more == UTF8_DONE)
-				width += ud.width;
-		} else if (*cp > 0x1f && *cp < 0x7f) {
+		} else if (utf8_read(&ud, &cp) == UTF8_DONE)
+			width += ud.width;
+		else if (ud.have != 0)
+			cp += ud.have;
+		else if (*cp > 0x1f && *cp < 0x7f) {
 			width++;
 			cp++;
 		} else
@@ -1562,7 +1551,6 @@ format_trim_left(const char *expanded, u_int limit)
 	const char		*cp = expanded, *end;
 	u_int			 n, width = 0, leading_width;
 	struct utf8_data	 ud;
-	enum utf8_state		 more;
 
 	out = copy = xcalloc(2, strlen(expanded) + 1);
 	while (*cp != '\0') {
@@ -1590,19 +1578,12 @@ format_trim_left(const char *expanded, u_int limit)
 				out += (end + 1 - cp);
 				cp = end + 1;
 			}
-		} else if ((more = utf8_open(&ud, *cp)) == UTF8_MORE) {
-			while (*++cp != '\0' && more == UTF8_MORE)
-				more = utf8_append(&ud, *cp);
-			if (more == UTF8_DONE) {
-				if (width + ud.width <= limit) {
-					memcpy(out, ud.data, ud.size);
-					out += ud.size;
-				}
-				width += ud.width;
-			} else {
-				cp -= ud.have;
-				cp++;
+		} else if (utf8_read(&ud, &cp) == UTF8_DONE) {
+			if (width + ud.width <= limit) {
+				memcpy(out, ud.data, ud.size);
+				out += ud.size;
 			}
+			width += ud.width;
 		} else if (*cp > 0x1f && *cp < 0x7f) {
 			if (width + 1 <= limit)
 				*out++ = *cp;
@@ -1624,7 +1605,6 @@ format_trim_right(const char *expanded, u_int limit)
 	u_int			 width = 0, total_width, skip, n;
 	u_int			 leading_width, copy_width;
 	struct utf8_data	 ud;
-	enum utf8_state		 more;
 
 	total_width = format_width(expanded);
 	if (total_width <= limit)
@@ -1660,19 +1640,12 @@ format_trim_right(const char *expanded, u_int limit)
 				out += (end + 1 - cp);
 				cp = end + 1;
 			}
-		} else if ((more = utf8_open(&ud, *cp)) == UTF8_MORE) {
-			while (*++cp != '\0' && more == UTF8_MORE)
-				more = utf8_append(&ud, *cp);
-			if (more == UTF8_DONE) {
-				if (width >= skip) {
-					memcpy(out, ud.data, ud.size);
-					out += ud.size;
-				}
-				width += ud.width;
-			} else {
-				cp -= ud.have;
-				cp++;
+		} else if (utf8_read(&ud, &cp) == UTF8_DONE) {
+			if (width >= skip) {
+				memcpy(out, ud.data, ud.size);
+				out += ud.size;
 			}
+			width += ud.width;
 		} else if (*cp > 0x1f && *cp < 0x7f) {
 			if (width >= skip)
 				*out++ = *cp;

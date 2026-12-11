@@ -1,4 +1,4 @@
-/* $OpenBSD: utf8.c,v 1.86 2026/12/10 12:13:43 nicm Exp $ */
+/* $OpenBSD: utf8.c,v 1.88 2026/12/11 15:03:16 nicm Exp $ */
 
 /*
  * Copyright (c) 2008 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -857,40 +857,43 @@ utf8_towc(const struct utf8_data *ud, int *wc)
 	return (UTF8_DONE);
 }
 
+/* Read one codepoint from a cell. */
+enum utf8_state
+utf8_next_codepoint(const struct utf8_data *ud, u_int *offset, int *wc)
+{
+	struct utf8_data	tmp;
+	u_char			ch;
+
+	if (*offset >= ud->size)
+		return (UTF8_ERROR);
+	ch = ud->data[*offset];
+	if (ch < 0x80) {
+		*wc = ch;
+		(*offset)++;
+		return (UTF8_DONE);
+	}
+	if (utf8_open(&tmp, ch) != UTF8_MORE)
+		return (UTF8_ERROR);
+	if (tmp.size > ud->size - *offset)
+		return (UTF8_ERROR);
+	memcpy(tmp.data, ud->data + *offset, tmp.size);
+	tmp.have = tmp.size;
+	if (utf8_towc(&tmp, wc) != UTF8_DONE)
+		return (UTF8_ERROR);
+	*offset += tmp.size;
+	return (UTF8_DONE);
+}
+
 /* Check for a Unicode whitespace character. */
 int
 utf8_has_whitespace(const struct utf8_data *ud)
 {
-	struct utf8_data tmp;
-	int		 wc;
-	u_int		 offset = 0, size;
-	u_char		 ch;
+	u_int	offset = 0;
+	int	wc;
 
 	while (offset < ud->size) {
-		ch = ud->data[offset];
-		if (ch < 0x80) {
-			wc = ch;
-			size = 1;
-		} else {
-			if (ch >= 0xc2 && ch <= 0xdf)
-				size = 2;
-			else if (ch >= 0xe0 && ch <= 0xef)
-				size = 3;
-			else if (ch >= 0xf0 && ch <= 0xf4)
-				size = 4;
-			else
-				return (0);
-			if (size > ud->size - offset)
-				return (0);
-
-			memset(&tmp, 0, sizeof tmp);
-			memcpy(tmp.data, ud->data + offset, size);
-			tmp.size = tmp.have = size;
-			if (utf8_towc(&tmp, &wc) != UTF8_DONE)
-				return (0);
-		}
-		offset += size;
-
+		if (utf8_next_codepoint(ud, &offset, &wc) != UTF8_DONE)
+			return (0);
 		switch (wc) {
 		case 0x0009:
 		case 0x000A:
@@ -1008,6 +1011,21 @@ utf8_append(struct utf8_data *ud, u_char ch)
 	return (UTF8_DONE);
 }
 
+/* Read one multibyte character from a string. */
+enum utf8_state
+utf8_read(struct utf8_data *ud, const char **s)
+{
+	const char	*cp = *s;
+	enum utf8_state	 more;
+
+	more = utf8_open(ud, *cp);
+	while (more == UTF8_MORE && *++cp != '\0')
+		more = utf8_append(ud, *cp);
+	if (more == UTF8_DONE)
+		*s = cp + 1;
+	return (more);
+}
+
 /*
  * Encode len characters from src into dst, which is guaranteed to have four
  * bytes available for each character from src (for \abc or UTF-8) plus space
@@ -1083,18 +1101,10 @@ int
 utf8_isvalid(const char *s)
 {
 	struct utf8_data ud;
-	const char	*end;
-	enum utf8_state	 more;
 
-	end = s + strlen(s);
-	while (s < end) {
-		if ((more = utf8_open(&ud, *s)) == UTF8_MORE) {
-			while (++s < end && more == UTF8_MORE)
-				more = utf8_append(&ud, *s);
-			if (more == UTF8_DONE)
-				continue;
-			return (0);
-		}
+	while (*s != '\0') {
+		if (utf8_read(&ud, &s) == UTF8_DONE)
+			continue;
 		if (*s != '\t' && *s != '\n' && (*s < 0x20 || *s > 0x7e))
 			return (0);
 		s++;
@@ -1112,23 +1122,16 @@ utf8_sanitize(const char *src)
 {
 	char		*dst = NULL;
 	size_t		 n = 0;
-	enum utf8_state	 more;
 	struct utf8_data ud;
 	u_int		 i;
 
 	while (*src != '\0') {
 		dst = xreallocarray(dst, n + 1, sizeof *dst);
-		if ((more = utf8_open(&ud, *src)) == UTF8_MORE) {
-			while (*++src != '\0' && more == UTF8_MORE)
-				more = utf8_append(&ud, *src);
-			if (more == UTF8_DONE) {
-				dst = xreallocarray(dst, n + ud.width,
-				    sizeof *dst);
-				for (i = 0; i < ud.width; i++)
-					dst[n++] = '_';
-				continue;
-			}
-			src -= ud.have;
+		if (utf8_read(&ud, &src) == UTF8_DONE) {
+			dst = xreallocarray(dst, n + ud.width, sizeof *dst);
+			for (i = 0; i < ud.width; i++)
+				dst[n++] = '_';
+			continue;
 		}
 		if (*src > 0x1f && *src < 0x7f)
 			dst[n++] = *src;
@@ -1189,18 +1192,12 @@ utf8_fromcstr(const char *src)
 {
 	struct utf8_data	*dst;
 	size_t			 n = 0;
-	enum utf8_state		 more;
 
 	dst = xreallocarray(NULL, strlen(src) + 1, sizeof *dst);
 	while (*src != '\0') {
-		if ((more = utf8_open(&dst[n], *src)) == UTF8_MORE) {
-			while (*++src != '\0' && more == UTF8_MORE)
-				more = utf8_append(&dst[n], *src);
-			if (more == UTF8_DONE) {
-				n++;
-				continue;
-			}
-			src -= dst[n].have;
+		if (utf8_read(&dst[n], &src) == UTF8_DONE) {
+			n++;
+			continue;
 		}
 		utf8_set(&dst[n], *src);
 		n++;
@@ -1233,18 +1230,12 @@ utf8_cstrwidth(const char *s)
 {
 	struct utf8_data	tmp;
 	u_int			width;
-	enum utf8_state		more;
 
 	width = 0;
 	while (*s != '\0') {
-		if ((more = utf8_open(&tmp, *s)) == UTF8_MORE) {
-			while (*++s != '\0' && more == UTF8_MORE)
-				more = utf8_append(&tmp, *s);
-			if (more == UTF8_DONE) {
-				width += tmp.width;
-				continue;
-			}
-			s -= tmp.have;
+		if (utf8_read(&tmp, &s) == UTF8_DONE) {
+			width += tmp.width;
+			continue;
 		}
 		if (*s > 0x1f && *s != 0x7f)
 			width++;
