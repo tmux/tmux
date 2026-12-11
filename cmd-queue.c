@@ -59,8 +59,10 @@ struct cmdq_item {
 	char			*name;
 	struct cmdq_list	*queue;
 	struct cmdq_item	*next;
+	struct cmdq_item	*hook_after; /* last item before the after hook */
 
 	struct client		*client;
+	struct client		*queue_client; /* keeps the queue alive */
 	struct client		*target_client;
 
 	enum cmdq_type		 type;
@@ -109,6 +111,9 @@ struct cmdq_list {
 	struct cmdq_item	*waiting;
 	struct cmdq_item_list	 list;
 };
+
+/* Active dispatch context, restored after nested queue processing. */
+static struct cmdq_item *cmdq_active_item;
 
 /* Get command queue name. */
 static const char *
@@ -178,6 +183,26 @@ struct client *
 cmdq_get_client(struct cmdq_item *item)
 {
 	return (item->client);
+}
+
+/* Check whether a client owns the queue or executes the item. */
+int
+cmdq_has_client(struct cmdq_item *item, struct client *c)
+{
+	return (item->queue_client == c || item->client == c);
+}
+
+/* Change a queued item's client without changing its queue. */
+void
+cmdq_set_client(struct cmdq_item *item, struct client *c)
+{
+	if (item->client == c)
+		return;
+	if (c != NULL && c != item->queue_client)
+		c->references++;
+	if (item->client != NULL && item->client != item->queue_client)
+		server_client_unref(item->client);
+	item->client = c;
 }
 
 /* Get item target client. */
@@ -334,11 +359,14 @@ static struct cmdq_item *
 cmdq_insert(struct client *c, struct cmdq_list *queue, struct cmdq_item *after,
     struct cmdq_item *item)
 {
+	struct client		*queue_client = c;
 	struct cmdq_seq		*seq = NULL, *root = NULL;
 	struct cmdq_item	*next;
 
-	if (after != NULL)
+	if (after != NULL) {
 		root = after->seq->root;
+		queue_client = after->queue_client;
+	}
 	do {
 		next = item->next;
 		item->next = NULL;
@@ -356,7 +384,10 @@ cmdq_insert(struct client *c, struct cmdq_list *queue, struct cmdq_item *after,
 		seq->references++;
 		item->seq = seq;
 
-		if (c != NULL)
+		if (queue_client != NULL)
+			queue_client->references++;
+		item->queue_client = queue_client;
+		if (c != NULL && c != queue_client)
 			c->references++;
 		item->client = c;
 
@@ -388,6 +419,48 @@ cmdq_insert_after(struct cmdq_item *after, struct cmdq_item *item)
 	return (cmdq_insert(after->client, after->queue, after, item));
 }
 
+/* Insert work that must finish before the command's after hook fires. */
+struct cmdq_item *
+cmdq_insert_before_hook(struct cmdq_item *item, struct cmdq_item *after,
+    struct cmdq_item *new_item)
+{
+	item->hook_after = cmdq_insert_after(after, new_item);
+	return (item->hook_after);
+}
+
+struct cmdq_hook {
+	char			*name;
+	struct event_payload	*event;
+};
+
+/* Check whether either client needed to run this item has disconnected. */
+static int
+cmdq_client_lost(struct cmdq_item *item)
+{
+	if (item->client != NULL && (item->client->flags & CLIENT_DEAD))
+		return (1);
+	return (item->queue_client != NULL &&
+	    (item->queue_client->flags & CLIENT_DEAD));
+}
+
+/* Fire a hook after its command's queued work has finished. */
+static enum cmd_retval
+cmdq_fire_hook(struct cmdq_item *item, void *arg)
+{
+	struct cmdq_hook	*hook = arg;
+
+	if (cmdq_client_lost(item))
+		event_payload_free(hook->event);
+	else {
+		event_payload_set_pointer(hook->event, "_cmdq_item", item,
+		    NULL, NULL);
+		events_fire(hook->name, hook->event);
+	}
+	free(hook->name);
+	free(hook);
+	return (CMD_RETURN_NORMAL);
+}
+
 /* Insert a hook. */
 void
 cmdq_insert_hook(__unused struct session *s, struct cmdq_item *item,
@@ -398,6 +471,8 @@ cmdq_insert_hook(__unused struct session *s, struct cmdq_item *item,
 	struct args_entry		*ae;
 	struct args_value		*av;
 	struct event_payload		*ep;
+	struct cmdq_item		*cb;
+	struct cmdq_hook		*hook;
 	va_list				 ap;
 	char				*name, tmp[32], flag, *arguments;
 	u_int				 i;
@@ -413,7 +488,6 @@ cmdq_insert_hook(__unused struct session *s, struct cmdq_item *item,
 	ep = event_payload_create();
 	if (current != NULL && cmd_find_valid_state(current))
 		event_payload_set_target(ep, current);
-	event_payload_set_pointer(ep, "_cmdq_item", item, NULL, NULL);
 
 	arguments = args_print(args);
 	event_payload_set_string(ep, "arguments", "%s", arguments);
@@ -444,8 +518,24 @@ cmdq_insert_hook(__unused struct session *s, struct cmdq_item *item,
 		flag = args_next(&ae);
 	}
 
-	events_fire(name, ep);
-	free(name);
+	if (item->hook_after == NULL) {
+		event_payload_set_pointer(ep, "_cmdq_item", item, NULL, NULL);
+		events_fire(name, ep);
+		free(name);
+	} else {
+		hook = xmalloc(sizeof *hook);
+		hook->name = name;
+		hook->event = ep;
+		cb = cmdq_get_callback(cmdq_fire_hook, hook);
+
+		/* Keep the originating command and key available to hooks. */
+		cmdq_free_state(cb->state);
+		cb->state = cmdq_link_state(item->state);
+		cb->cmd = cmd;
+		cb->cmdlist = item->cmdlist;
+		cb->cmdlist->references++;
+		cmdq_insert_after(item->hook_after, cb);
+	}
 }
 
 /* Start a deferred reply. */
@@ -509,12 +599,15 @@ cmdq_prompt_key(struct cmdq_item *item)
 static int
 cmdq_offer_key(struct cmdq_item *item)
 {
-	int	r;
+	struct cmdq_item	*saved = cmdq_active_item;
+	int		 r;
 
+	cmdq_active_item = item;
 	if (item->data == NULL)
 		r = 1;
 	else
 		r = server_client_key_prompt(item, item->data);
+	cmdq_active_item = saved;
 	cmdq_add_flags(item, CMDQ_KEYOFFERED);
 	return (r);
 }
@@ -531,7 +624,9 @@ cmdq_remove(struct cmdq_item *item)
 			free(root);
 		free(seq);
 	}
-	if (item->client != NULL)
+	if (item->queue_client != NULL)
+		server_client_unref(item->queue_client);
+	if (item->client != NULL && item->client != item->queue_client)
 		server_client_unref(item->client);
 	if (item->cmdlist != NULL)
 		cmd_list_free(item->cmdlist);
@@ -681,7 +776,7 @@ cmdq_fire_command(struct cmdq_item *item)
 	int			 flags, quiet = 0;
 	char			*tmp;
 
-	if (item->client != NULL && (item->client->flags & CLIENT_DEAD))
+	if (cmdq_client_lost(item))
 		return (CMD_RETURN_ERROR);
 
 	if (cfg_finished)
@@ -847,7 +942,7 @@ cmdq_next(struct client *c)
 {
 	struct cmdq_list	*queue = cmdq_get(c);
 	const char		*name = cmdq_name(c);
-	struct cmdq_item	*item, *next;
+	struct cmdq_item	*item, *next, *saved;
 	enum cmd_retval		 retval;
 	u_int			 items = 0;
 	static u_int		 number;
@@ -886,6 +981,9 @@ cmdq_next(struct client *c)
 			item->time = time(NULL);
 			item->number = ++number;
 
+			/* Preserve the outer item if dispatch recurses. */
+			saved = cmdq_active_item;
+			cmdq_active_item = item;
 			switch (item->type) {
 			case CMDQ_COMMAND:
 				retval = cmdq_fire_command(item);
@@ -900,6 +998,7 @@ cmdq_next(struct client *c)
 				retval = CMD_RETURN_ERROR;
 				break;
 			}
+			cmdq_active_item = saved;
 			item->flags |= CMDQ_FIRED;
 
 			if (CMD_RETURN_IS_WAIT(retval)) {
@@ -927,6 +1026,13 @@ cmdq_next(struct client *c)
 waiting:
 	log_debug("%s %s: exit (wait)", __func__, name);
 	return (items);
+}
+
+/* Get the item being dispatched, regardless of which client owns its queue. */
+struct cmdq_item *
+cmdq_active(void)
+{
+	return (cmdq_active_item);
 }
 
 /* Get running item if any. */

@@ -501,7 +501,7 @@ cmd_wait_for_client_lost(struct client *c)
 	struct wait_event_item	*wei, *wei1;
 
 	TAILQ_FOREACH_SAFE(wei, &wait_event_items, entry, wei1) {
-		if (cmdq_get_client(wei->item) == c) {
+		if (cmdq_has_client(wei->item, c)) {
 			TAILQ_REMOVE(&wait_event_items, wei, entry);
 			cmdq_continue(wei->item);
 			cmd_wait_for_event_free(wei);
@@ -510,14 +510,14 @@ cmd_wait_for_client_lost(struct client *c)
 
 	RB_FOREACH_SAFE(wc, wait_channels, &wait_channels, wc1) {
 		TAILQ_FOREACH_SAFE(wi, &wc->waiters, entry, wi1) {
-			if (cmdq_get_client(wi->item) == c) {
+			if (cmdq_has_client(wi->item, c)) {
 				cmdq_continue(wi->item);
 				TAILQ_REMOVE(&wc->waiters, wi, entry);
 				free(wi);
 			}
 		}
 		TAILQ_FOREACH_SAFE(wi, &wc->lockers, entry, wi1) {
-			if (cmdq_get_client(wi->item) == c) {
+			if (cmdq_has_client(wi->item, c)) {
 				cmdq_continue(wi->item);
 				TAILQ_REMOVE(&wc->lockers, wi, entry);
 				free(wi);

@@ -59,6 +59,73 @@ const struct cmd_entry cmd_send_prefix_entry = {
 	.exec = cmd_send_keys_exec
 };
 
+struct cmd_send_keys_pane {
+	struct client	*client;
+	u_int		 pane;
+	u_int		 session;
+	key_code	 key;
+};
+
+/* Deliver a pane key or dispatch its mode binding. */
+static struct cmdq_item *
+cmd_send_keys_pane_key(struct cmdq_item *item, struct cmdq_item *after,
+    struct client *c, struct cmd_find_state *fs, struct window_mode_entry *wme,
+    key_code key)
+{
+	struct key_table	*table;
+	struct key_binding	*bd;
+
+	if (wme == NULL || wme->mode->key_table == NULL) {
+		if (window_pane_key(fs->wp, c, fs->s, fs->wl, key, NULL) != 0)
+			return (NULL);
+		return (item);
+	}
+
+	table = key_bindings_get_table(wme->mode->key_table(wme), 1);
+	bd = key_bindings_get(table, key & ~KEYC_MASK_FLAGS);
+	if (bd != NULL) {
+		table->references++;
+		after = key_bindings_dispatch(bd, after, c, NULL, fs);
+		key_bindings_unref_table(table);
+	}
+	return (after);
+}
+
+/* Deliver a queued key to its target pane or mode. */
+static enum cmd_retval
+cmd_send_keys_pane_callback(struct cmdq_item *item, void *arg)
+{
+	struct cmd_send_keys_pane	*data = arg;
+	struct client			*c = data->client;
+	struct session			*s;
+	struct window_pane		*wp;
+	struct window_mode_entry	*wme;
+	struct cmd_find_state		 fs;
+
+	if (c != NULL && (c->flags & CLIENT_DEAD))
+		goto out;
+	wp = window_pane_find_by_id(data->pane);
+	if (wp == NULL)
+		goto out;
+
+	/* Earlier keys may have moved the pane or destroyed its session. */
+	s = session_find_by_id(data->session);
+	if (s == NULL ||
+	    cmd_find_from_session_window(&fs, s, wp->window, 0) != 0) {
+		if (cmd_find_from_pane(&fs, wp, 0) != 0)
+			goto out;
+	}
+	fs.wp = wp;
+	wme = TAILQ_FIRST(&wp->modes);
+	cmd_send_keys_pane_key(item, item, c, &fs, wme, data->key);
+
+out:
+	if (c != NULL)
+		server_client_unref(c);
+	free(data);
+	return (CMD_RETURN_NORMAL);
+}
+
 static struct cmdq_item *
 cmd_send_keys_inject_key(struct cmdq_item *item, struct cmdq_item *after,
     struct args *args, key_code key)
@@ -66,11 +133,9 @@ cmd_send_keys_inject_key(struct cmdq_item *item, struct cmdq_item *after,
 	struct cmd_find_state		*target = cmdq_get_target(item);
 	struct client			*tc = cmdq_get_target_client(item);
 	struct session			*s = target->s;
-	struct winlink			*wl = target->wl;
 	struct window_pane		*wp = target->wp;
 	struct window_mode_entry	*wme;
-	struct key_table		*table = NULL;
-	struct key_binding		*bd;
+	struct cmd_send_keys_pane	*data;
 	struct key_event		*event;
 	struct cmdq_item		*new_after = after;
 
@@ -94,19 +159,24 @@ cmd_send_keys_inject_key(struct cmdq_item *item, struct cmdq_item *after,
 	}
 
 	wme = TAILQ_FIRST(&wp->modes);
-	if (wme == NULL || wme->mode->key_table == NULL) {
-		if (window_pane_key(wp, tc, s, wl, key, NULL) != 0)
-			return (NULL);
-		return (item);
+	if (wme == NULL || wme->mode != &window_tree_mode) {
+		after = cmd_send_keys_pane_key(item, after, tc, target, wme,
+		    key);
+		return (after);
 	}
-	table = key_bindings_get_table(wme->mode->key_table(wme), 1);
 
-	bd = key_bindings_get(table, key & ~KEYC_MASK_FLAGS);
-	if (bd != NULL) {
-		table->references++;
-		after = key_bindings_dispatch(bd, after, tc, NULL, target);
-		key_bindings_unref_table(table);
-	}
+	/* Let each chooser command finish before delivering the next key. */
+	data = xcalloc(1, sizeof *data);
+	data->client = tc;
+	data->pane = wp->id;
+	data->session = s->id;
+	data->key = key;
+	if (tc != NULL)
+		tc->references++;
+	if (after == NULL)
+		after = item;
+	after = cmdq_insert_before_hook(item, after,
+	    cmdq_get_callback(cmd_send_keys_pane_callback, data));
 	return (after);
 }
 
