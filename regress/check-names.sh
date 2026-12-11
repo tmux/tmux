@@ -142,5 +142,29 @@ $TMUX send-keys "printf '\\033]2;bad\\302title\\007'" Enter || exit 1
 sleep 1
 must_equal "$($TMUX display-message -p '#{pane_title}')" 'before-invalid-title'
 
+# Backslashes are left as they are, and setting a name or title again from
+# its own value does not change it.
+$TMUX rename-session 'back\slash' || exit 1
+must_equal "$($TMUX display-message -p '#{session_name}')" 'back\slash'
+$TMUX rename-window 'back\slash' || exit 1
+must_equal "$($TMUX display-message -p '#{window_name}')" 'back\slash'
+$TMUX rename-window '#{window_name}' || exit 1
+must_equal "$($TMUX display-message -p '#{window_name}')" 'back\slash'
+$TMUX select-pane -T 'back\slash' || exit 1
+must_equal "$($TMUX display-message -p '#{pane_title}')" 'back\slash'
+$TMUX select-pane -T '#{pane_title}' || exit 1
+must_equal "$($TMUX display-message -p '#{pane_title}')" 'back\slash'
+$TMUX set-buffer -b 'buffer#:.ok' -n 'back\slash' || exit 1
+must_equal "$($TMUX list-buffers -F '#{buffer_name}')" 'back\slash'
+$TMUX send-keys "printf '\\033]2;esc\\\\ape\\007\\033kesc\\\\ape\\033\\\\'" \
+	Enter || exit 1
+sleep 1
+must_equal "$($TMUX display-message -p '#{pane_title}')" 'esc\ape'
+must_equal "$($TMUX display-message -p '#{window_name}')" 'esc\ape'
+
+# Control characters are still made visible.
+$TMUX rename-window "$(printf 'tab\there')" || exit 1
+must_equal "$($TMUX display-message -p '#{window_name}')" 'tab\there'
+
 $TMUX kill-server 2>/dev/null
 exit 0
