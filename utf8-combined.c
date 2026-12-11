@@ -1,4 +1,4 @@
-/* $OpenBSD: utf8-combined.c,v 1.17 2026/12/11 15:21:45 nicm Exp $ */
+/* $OpenBSD: utf8-combined.c,v 1.18 2026/12/11 15:37:11 nicm Exp $ */
 
 /*
  * Copyright (c) 2023 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -18,7 +18,6 @@
 
 #include <sys/types.h>
 
-#include <stdlib.h>
 #include <string.h>
 #include <wchar.h>
 

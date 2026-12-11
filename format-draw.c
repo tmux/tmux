@@ -1,4 +1,4 @@
-/* $OpenBSD: format-draw.c,v 1.40 2026/12/11 15:21:45 nicm Exp $ */
+/* $OpenBSD: format-draw.c,v 1.41 2026/12/11 15:37:11 nicm Exp $ */
 
 /*
  * Copyright (c) 2019 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -1507,6 +1507,106 @@ format_draw_lines(struct screen_write_ctx *octx, const struct grid_cell *base,
 	return (y);
 }
 
+/*
+ * Apply a style and return 1 if it starts a new line or moves drawing to a
+ * different list, marker or alignment.
+ */
+static int
+format_apply_style(struct style *sy, const char *cp, const char *end)
+{
+	struct style		 nsy;
+	enum style_list		 before = STYLE_LIST_ON, after = STYLE_LIST_ON;
+	enum style_align	 align;
+	char			*copy;
+	int			 error, changed;
+
+	if (utf8_get_cluster_width() == UNICODE_CLUSTER_SEPARATE)
+		return (0);
+
+	style_copy(&nsy, sy);
+	nsy.nl = 0;
+
+	copy = xstrndup(cp, end - cp);
+	error = style_parse(&nsy, &grid_default_cell, copy);
+	free(copy);
+	if (error != 0)
+		return (0);
+
+	/* Outside the list, ignore focus and markers. */
+	if (!nsy.nl && sy->list == STYLE_LIST_OFF && nsy.list != STYLE_LIST_ON)
+		nsy.list = STYLE_LIST_OFF;
+
+	/* The focus is part of the list. */
+	if (sy->list != STYLE_LIST_FOCUS)
+		before = sy->list;
+	if (nsy.list != STYLE_LIST_FOCUS)
+		after = nsy.list;
+	if (nsy.nl || before != after)
+		changed = 1;
+	else if (after != STYLE_LIST_OFF)
+		changed = 0;
+	else {
+		/* No alignment is the same as left. */
+		align = sy->align;
+		if (align == STYLE_ALIGN_DEFAULT)
+			align = STYLE_ALIGN_LEFT;
+		if (nsy.align == STYLE_ALIGN_DEFAULT)
+			changed = (align != STYLE_ALIGN_LEFT);
+		else
+			changed = (align != nsy.align);
+	}
+
+	style_copy(sy, &nsy);
+	return (changed);
+}
+
+/* Join across style changes that keep drawing in the same place. */
+static const char *
+format_join_cluster(struct utf8_data *ud, const char *cp, struct style *sy)
+{
+	struct style	 tmp;
+	const char	*end, *next;
+
+	if (!utf8_starts_cluster(ud))
+		return (cp);
+	cp = utf8_join_cluster(ud, cp);
+	while (cp[0] == '#' && cp[1] == '[') {
+		style_copy(&tmp, sy);
+		next = cp;
+		do {
+			end = format_skip(next + 2, "]");
+			if (end == NULL)
+				return (cp);
+			if (format_apply_style(&tmp, next + 2, end))
+				return (cp);
+			next = end + 1;
+		} while (next[0] == '#' && next[1] == '[');
+		end = utf8_join_cluster(ud, next);
+		if (end == next)
+			return (cp);
+		style_copy(sy, &tmp);
+		cp = end;
+	}
+	return (cp);
+}
+
+/* Copy embedded styles from a trimmed cluster. */
+static char *
+format_copy_style(char *out, const char *cp, const char *end)
+{
+	const char	*style;
+
+	for (; cp < end; cp++) {
+		if (cp[0] != '#' || cp[1] != '[')
+			continue;
+		style = format_skip(cp + 2, "]");
+		memcpy(out, cp, style + 1 - cp);
+		out += style + 1 - cp;
+		cp = style;
+	}
+	return (out);
+}
+
 /* Get width, taking #[] into account. */
 u_int
 format_width(const char *expanded)
@@ -1514,6 +1614,9 @@ format_width(const char *expanded)
 	const char		*cp, *end;
 	u_int			 n, leading_width, width = 0;
 	struct utf8_data	 ud;
+	struct style		 sy;
+
+	style_set(&sy, &grid_default_cell);
 
 	cp = expanded;
 	while (*cp != '\0') {
@@ -1525,10 +1628,11 @@ format_width(const char *expanded)
 				end = format_skip(cp + 2, "]");
 				if (end == NULL)
 					return (0);
+				format_apply_style(&sy, cp + 2, end);
 				cp = end + 1;
 			}
 		} else if (utf8_read(&ud, &cp) == UTF8_DONE) {
-			cp = utf8_join_cluster(&ud, cp);
+			cp = format_join_cluster(&ud, cp, &sy);
 			width += ud.width;
 		} else if (ud.have != 0)
 			cp += ud.have;
@@ -1553,6 +1657,9 @@ format_trim_left(const char *expanded, u_int limit)
 	const char		*cp = expanded, *end, *start;
 	u_int			 n, width = 0, leading_width;
 	struct utf8_data	 ud;
+	struct style		 sy;
+
+	style_set(&sy, &grid_default_cell);
 
 	out = copy = xcalloc(2, strlen(expanded) + 1);
 	while (*cp != '\0') {
@@ -1576,14 +1683,17 @@ format_trim_left(const char *expanded, u_int limit)
 				end = format_skip(cp + 2, "]");
 				if (end == NULL)
 					break;
+				format_apply_style(&sy, cp + 2, end);
 				memcpy(out, cp, end + 1 - cp);
 				out += (end + 1 - cp);
 				cp = end + 1;
 			}
 		} else if (utf8_read(&ud, &cp) == UTF8_DONE) {
 			start = cp - ud.size;
-			cp = utf8_join_cluster(&ud, cp);
-			if (width + ud.width <= limit) {
+			cp = format_join_cluster(&ud, cp, &sy);
+			if (width + ud.width > limit)
+				out = format_copy_style(out, start, cp);
+			else {
 				memcpy(out, start, cp - start);
 				out += cp - start;
 			}
@@ -1609,6 +1719,9 @@ format_trim_right(const char *expanded, u_int limit)
 	u_int			 width = 0, total_width, skip, n;
 	u_int			 leading_width, copy_width;
 	struct utf8_data	 ud;
+	struct style		 sy;
+
+	style_set(&sy, &grid_default_cell);
 
 	total_width = format_width(expanded);
 	if (total_width <= limit)
@@ -1640,14 +1753,17 @@ format_trim_right(const char *expanded, u_int limit)
 				end = format_skip(cp + 2, "]");
 				if (end == NULL)
 					break;
+				format_apply_style(&sy, cp + 2, end);
 				memcpy(out, cp, end + 1 - cp);
 				out += (end + 1 - cp);
 				cp = end + 1;
 			}
 		} else if (utf8_read(&ud, &cp) == UTF8_DONE) {
 			start = cp - ud.size;
-			cp = utf8_join_cluster(&ud, cp);
-			if (width >= skip) {
+			cp = format_join_cluster(&ud, cp, &sy);
+			if (width < skip)
+				out = format_copy_style(out, start, cp);
+			else {
 				memcpy(out, start, cp - start);
 				out += cp - start;
 			}
