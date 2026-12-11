@@ -1,4 +1,4 @@
-/* $OpenBSD: tty-term.c,v 1.120 2026/12/04 13:51:23 nicm Exp $ */
+/* $OpenBSD: tty-term.c,v 1.121 2026/12/11 20:33:51 nicm Exp $ */
 
 /*
  * Copyright (c) 2008 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -258,7 +258,6 @@ static const struct tty_term_code_entry tty_term_codes[] = {
 	[TTYC_OL] = { TTYCODE_STRING, "ol" },
 	[TTYC_OP] = { TTYCODE_STRING, "op" },
 	[TTYC_RECT] = { TTYCODE_STRING, "Rect" },
-	[TTYC_REP] = { TTYCODE_STRING, "rep" },
 	[TTYC_REV] = { TTYCODE_STRING, "rev" },
 	[TTYC_RGB] = { TTYCODE_FLAG, "RGB" },
 	[TTYC_RIN] = { TTYCODE_STRING, "rin" },

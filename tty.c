@@ -1,4 +1,4 @@
-/* $OpenBSD: tty.c,v 1.515 2026/12/11 07:42:02 nicm Exp $ */
+/* $OpenBSD: tty.c,v 1.516 2026/12/11 20:33:51 nicm Exp $ */
 
 /*
  * Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -1014,35 +1014,6 @@ tty_emulate_repeat(struct tty *tty, enum tty_code_code code,
 	}
 }
 
-static int
-tty_try_repeat(struct tty *tty, u_char c, u_int n)
-{
-	u_int	m = n, right = tty->sx;
-
-	if (n < 6 ||
-	    (tty->cell.attr & GRID_ATTR_CHARSET) ||
-	    !tty_term_has(tty->term, TTYC_REP))
-		return (0);
-
-	if ((tty->term->flags & TERM_NOAM) &&
-	    tty->cy == tty->sy - 1 &&
-	    tty->cx + n == tty->sx)
-		return (0);
-
-	if (tty_use_margin(tty) && tty->rright < right)
-		right = tty->rright + 1;
-	if (tty->cx >= right || n > right - tty->cx)
-		return (0);
-
-	if (n == right - tty->cx)
-		m--;
-	tty_putcode_ii(tty, TTYC_REP, c, m);
-	tty->cx += m;
-	if (m != n)
-		tty_putc(tty, c);
-	return (1);
-}
-
 void
 tty_repeat_space(struct tty *tty, u_int n)
 {
@@ -1059,8 +1030,6 @@ tty_repeat_space(struct tty *tty, u_int n)
 		return;
 	}
 
-	if (tty_try_repeat(tty, ' ', n))
-		return;
 	if (*s != ' ')
 		memset(s, ' ', sizeof s);
 

@@ -1,4 +1,4 @@
-/* $OpenBSD: tmux.h,v 1.1529 2026/12/11 15:21:45 nicm Exp $ */
+/* $OpenBSD: tmux.h,v 1.1530 2026/12/11 20:33:51 nicm Exp $ */
 
 /*
  * Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -694,7 +694,6 @@ enum tty_code_code {
 	TTYC_OL,
 	TTYC_OP,
 	TTYC_RECT,
-	TTYC_REP,
 	TTYC_REV,
 	TTYC_RGB,
 	TTYC_RI,
