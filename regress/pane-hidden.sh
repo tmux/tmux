@@ -13,6 +13,8 @@
 #   only the panes it hid;
 # - floating, tiling, swapping and killing hidden panes.
 
+. ./regress-common.inc
+
 PATH=/bin:/usr/bin
 TERM=screen
 
@@ -68,7 +70,7 @@ same_layout()
 
 reset()
 {
-	$TMUX kill-server 2>/dev/null
+	stop_server $TMUX || exit 1
 	run new-session -d -x 80 -y 24
 	A=$(run display-message -p '#{pane_id}') || exit 1
 	B=$(run split-window -dPF '#{pane_id}') || exit 1
@@ -608,7 +610,7 @@ build()
 {
 	size=$1
 	shift
-	$TMUX kill-server 2>/dev/null
+	stop_server $TMUX || exit 1
 	run new-session -d -x "${size%x*}" -y "${size#*x}" cat
 	while [ $# -gt 0 ]; do
 		run split-window -d "$1" -t "$2" ''
