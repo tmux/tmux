@@ -192,6 +192,11 @@ cmd_select_pane_exec(struct cmd *self, struct cmdq_item *item)
 				visible = 1;
 			else
 				visible = window_pane_is_visible(lastwp);
+			if (!visible && Zflag && (w->flags & WINDOW_ZOOMED)) {
+				window_switch_zoom(w, lastwp);
+				server_redraw_window(w);
+				visible = 1;
+			}
 			if (!visible && window_push_zoom(w, 0, Zflag))
 				server_redraw_window(w);
 			window_redraw_active_switch(w, lastwp);
@@ -223,23 +228,14 @@ cmd_select_pane_exec(struct cmd *self, struct cmdq_item *item)
 		return (CMD_RETURN_NORMAL);
 	}
 
-	if (args_has(args, 'L')) {
-		window_push_zoom(w, 0, 1);
+	if (args_has(args, 'L'))
 		wp = window_pane_find_left(wp);
-		window_pop_zoom(w);
-	} else if (args_has(args, 'R')) {
-		window_push_zoom(w, 0, 1);
+	else if (args_has(args, 'R'))
 		wp = window_pane_find_right(wp);
-		window_pop_zoom(w);
-	} else if (args_has(args, 'U')) {
-		window_push_zoom(w, 0, 1);
+	else if (args_has(args, 'U'))
 		wp = window_pane_find_up(wp);
-		window_pop_zoom(w);
-	} else if (args_has(args, 'D')) {
-		window_push_zoom(w, 0, 1);
+	else if (args_has(args, 'D'))
 		wp = window_pane_find_down(wp);
-		window_pop_zoom(w);
-	}
 	if (wp == NULL)
 		return (CMD_RETURN_NORMAL);
 
@@ -283,6 +279,11 @@ cmd_select_pane_exec(struct cmd *self, struct cmdq_item *item)
 		visible = 1;
 	else
 		visible = window_pane_is_visible(wp);
+	if (!visible && Zflag && (w->flags & WINDOW_ZOOMED)) {
+		window_switch_zoom(w, wp);
+		server_redraw_window(w);
+		visible = 1;
+	}
 	if (!visible && window_push_zoom(w, 0, Zflag))
 		server_redraw_window(w);
 	window_redraw_active_switch(w, wp);
