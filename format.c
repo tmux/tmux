@@ -866,25 +866,17 @@ format_cb_window_layout(struct format_tree *ft)
 {
 	struct client		*c = ft->client;
 	struct window		*w = ft->w;
-	struct layout_cell	*lcroot;
 	char			*layout;
 	int			 flags = 0;
 
 	if (w == NULL)
 		return (NULL);
 
-	lcroot = w->layout_root;
-
 	if (c != NULL &&
 	    (c->flags & CLIENT_CONTROL) &&
-	    (~c->flags & CLIENT_CONTROL_NEWLAYOUTS)) {
+	    (~c->flags & CLIENT_CONTROL_NEWLAYOUTS))
 		flags |= LAYOUT_CUSTOM_OLD_FORMAT;
-		if (window_zoomed_pane(w) != NULL)
-			lcroot = layout_unzoomed_copy(w);
-	}
-	layout = layout_dump(w, lcroot, flags);
-	if (lcroot != w->layout_root)
-		layout_free_cell(lcroot, 0);
+	layout = layout_dump_window(w, flags);
 	return (layout);
 }
 

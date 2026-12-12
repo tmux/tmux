@@ -4163,6 +4163,7 @@ void		 layout_insert_tile(struct window *, struct layout_cell *);
 /* layout-custom.c */
 #define LAYOUT_CUSTOM_OLD_FORMAT 0x1
 char		*layout_dump(struct window *, struct layout_cell *, int);
+char		*layout_dump_window(struct window *, int);
 char		*layout_dump_visible(struct window *, int);
 int		 layout_parse(struct window *, const char *, char **);
 

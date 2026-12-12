@@ -320,6 +320,23 @@ bad:
 	return (xstrdup("0000,"));
 }
 
+/* Dump the window with its underlying tiles for a legacy client. */
+char *
+layout_dump_window(struct window *w, int flags)
+{
+	struct layout_cell	*root = w->layout_root;
+	char			*layout;
+
+	if ((flags & LAYOUT_CUSTOM_OLD_FORMAT) &&
+	    window_zoomed_pane(w) != NULL) {
+		root = layout_unzoomed_copy(w);
+	}
+	layout = layout_dump(w, root, flags);
+	if (root != w->layout_root)
+		layout_free_cell(root, 0);
+	return (layout);
+}
+
 /*
  * Dump the layout as it is seen while a pane is zoomed: the zoomed pane fills
  * the window with the floating panes in front of it. The cells are temporary
@@ -686,7 +703,7 @@ layout_parse(struct window *w, const char *input, char **cause)
 	struct layout_cell	*lcchild, *lc = NULL;
 	struct layout_parse_ctx	 pctx;
 	u_int			 npanes, ncells, sx = 0, sy = 0;
-	int			 with_floating;
+	int			 with_floating, was_zoomed, zoomed;
 
 	/* Build the layout. */
 	layout_parse_init_ctx(&pctx, cause);
@@ -697,7 +714,15 @@ layout_parse(struct window *w, const char *input, char **cause)
 	with_floating = pctx.version > 1;
 
 	/* Check this window will fit into the layout. */
-	npanes = window_count_panes(w, with_floating);
+	npanes = 0;
+	TAILQ_FOREACH(wp, &w->panes, entry) {
+		lcchild = wp->layout_cell;
+		if (with_floating ||
+		    !window_pane_is_floating(wp) ||
+		    (lcchild->flags & LAYOUT_CELL_ZOOMEDTILED)) {
+			npanes++;
+		}
+	}
 	if (npanes == 0) {
 		xasprintf(cause, "window @%u has no panes", w->id);
 		goto fail;
@@ -772,8 +797,11 @@ layout_parse(struct window *w, const char *input, char **cause)
 		goto fail;
 	}
 
-	/* Preserve floating panes for version 1. */
+	/* The layout is valid. Restore floats before reusing them for v1. */
+	was_zoomed = (window_zoomed_pane(w) != NULL);
 	if (pctx.version == 1) {
+		if (was_zoomed)
+			window_unzoom(w, 0);
 		TAILQ_FOREACH(wp, &w->panes, entry) {
 			if (!window_pane_is_floating(wp))
 				continue;
@@ -781,6 +809,10 @@ layout_parse(struct window *w, const char *input, char **cause)
 			TAILQ_REMOVE(&lcchild->parent->cells, lcchild, entry);
 			lcchild->parent = NULL;
 		}
+	} else {
+		/* V2 supplies all cells, so apply its final zooms directly. */
+		TAILQ_FOREACH(wp, &w->panes, entry)
+			wp->flags &= ~PANE_ZOOMED;
 	}
 
 	/* Destroy the old layout and swap to the new. */
@@ -802,6 +834,13 @@ layout_parse(struct window *w, const char *input, char **cause)
 	}
 	recalculate_sizes();
 	layout_print_cell(lc, __func__, 0);
+
+	/* Report a transition between the old and final fullscreen states. */
+	zoomed = (window_zoomed_pane(w) != NULL);
+	if (was_zoomed && !zoomed)
+		events_fire_window("window-unzoomed", w);
+	else if (!was_zoomed && zoomed)
+		events_fire_window("window-zoomed", w);
 
 	/* Backwards compatibility. */
 	if (pctx.version == 1)
@@ -1318,7 +1357,7 @@ layout_parse_apply_ctx(struct window *w, struct layout_parse_ctx *pctx)
 {
 	struct layout_parse_cell_ctx	 *cctx;
 	struct window_pane		 *wp, *wpnext;
-	int				  i, zoomed = 0;
+	int				  i;
 	uint64_t			  order = 0;
 
 	qsort(pctx->cctxs, pctx->size, sizeof pctx->cctxs[0],
@@ -1341,7 +1380,6 @@ layout_parse_apply_ctx(struct window *w, struct layout_parse_ctx *pctx)
 			cctx->lc->zoom_order = ++order;
 		}
 		window_zoom_place(cctx->lc->wp);
-		zoomed = 1;
 	}
 
 	/* Apply z-indexes. */
@@ -1359,6 +1397,7 @@ layout_parse_apply_ctx(struct window *w, struct layout_parse_ctx *pctx)
 		if (window_pane_is_floating(wp))
 			TAILQ_INSERT_HEAD(&w->z_index, wp, zentry);
 	}
+	window_fix_pane_stack(w);
 	layout_fix_offsets(w);
 	layout_fix_panes(w, NULL);
 	redraw_invalidate_scene(w);
@@ -1386,14 +1425,9 @@ layout_parse_apply_ctx(struct window *w, struct layout_parse_ctx *pctx)
 	for (i = 0; i < pctx->size; i++) {
 		cctx = &pctx->cctxs[i];
 		wp = cctx->lc->wp;
-		if (cctx->last < 0 || cctx->active == 1)
+		if (cctx->last < 0 || wp == w->active)
 			continue;
 		window_pane_stack_push(&w->last_panes, wp);
-	}
-
-	if (zoomed) {
-		events_fire_window("window-zoomed", w);
-		events_fire_window("window-layout-changed", w);
 	}
 }
 
