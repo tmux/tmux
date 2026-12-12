@@ -775,6 +775,28 @@ must_equal 'Nested tiled allocation after unzooming' \
     "$(v1_layout L:zoom-nested)" "$legacy"
 check_ok kill-window -t L:zoom-nested
 
+# Detached windows restore layout dimensions even with all tiles fullscreen.
+check_ok new-window -d -t L: -n zoom-size
+target=L:zoom-size
+for count in one two; do
+	check_ok resize-window -t "$target" -x 80 -y 24
+	check_ok resize-pane -Z -t "$target.0"
+	if [ "$count" = two ]; then
+		check_ok resize-pane -Z -t "$target.1"
+	fi
+	saved=$(raw_layout "$target")
+	check_ok resize-window -t "$target" -x 100 -y 30
+	check_ok set-option -w -t "$target" window-size latest
+	check_ok select-layout -t "$target" "$saved"
+	size=$($TMUX display -p -t "$target" '#{window_width}x#{window_height}')
+	must_equal 'Fullscreen layout restores window dimensions' "$size" 80x24
+	check_ok resize-pane -aZ -t "$target"
+	if [ "$count" = one ]; then
+		check_ok split-window -dh -t "$target.0"
+	fi
+done
+check_ok kill-window -t "$target"
+
 # A saved stack must respect the stacking classes of the current panes.
 check_ok new-window -d -t L: -n zoom-priority
 target=L:zoom-priority

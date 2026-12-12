@@ -429,10 +429,12 @@ layout_append_v2(struct layout_cell *lc, struct layout_string *ls, int flags)
 	wp = lc->wp;
 	if (wp != NULL && wp->layout_cell == lc &&
 	    (wp->flags & PANE_ZOOMED)) {
-		if (lc->flags & LAYOUT_CELL_ZOOMEDTILED)
+		if (~lc->flags & LAYOUT_CELL_ZOOMEDTILED)
+			memcpy(&g, &lc->fg, sizeof g);
+		else if (lc->parent != NULL)
 			memcpy(&g, &lc->saved.g, sizeof g);
 		else
-			memcpy(&g, &lc->fg, sizeof g);
+			memcpy(&g, &lc->g, sizeof g);
 	} else
 		memcpy(&g, &lc->g, sizeof g);
 	if (g.sx == 0)
@@ -695,6 +697,21 @@ layout_check(struct layout_cell *lc)
 	return (1);
 }
 
+/* A saved layout can have tiled positions that are all fullscreen. */
+static int
+layout_parse_has_tiles(struct layout_parse_ctx *pctx, struct layout_cell *lc)
+{
+	int	i;
+
+	if (layout_cell_is_tiled(lc) || layout_cell_has_tiled_child(lc))
+		return (1);
+	for (i = 0; i < pctx->size; i++) {
+		if (pctx->cctxs[i].lc->flags & LAYOUT_CELL_ZOOMEDTILED)
+			return (1);
+	}
+	return (0);
+}
+
 /* Parse a layout string and arrange window as layout. */
 int
 layout_parse(struct window *w, const char *input, char **cause)
@@ -824,7 +841,7 @@ layout_parse(struct window *w, const char *input, char **cause)
 
 	/* Update pane attributes. */
 	layout_fit(w, NULL);
-	if (layout_cell_is_tiled(lc) || layout_cell_has_tiled_child(lc))
+	if (layout_parse_has_tiles(&pctx, lc))
 		window_resize(w, lc->g.sx, lc->g.sy, -1, -1);
 	if (pctx.version > 1)
 		layout_parse_apply_ctx(w, &pctx);
