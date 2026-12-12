@@ -146,6 +146,10 @@ send '\033[200~x\304'
 sleep 1
 send '\203\033[200~\033[I\033[<0;1;1M\033[99;5uy\033[201~'
 assert_bytes pane '\033[200~x\304\203^[[200~^[[I^[[<0;1;1M^[[99;5uy\033[201~'
+send '\033[200~\033]52;c;YWJj\007\033[201~'
+assert_bytes pane '\033[200~x\304\203^[[200~^[[I^[[<0;1;1M^[[99;5uy\033[201~'\
+'\033[200~^[]52;c;YWJj\007\033[201~'
+[ -z "$($INNER list-buffers)" ] || fail 'pasted OSC 52 set a buffer'
 
 # A popup gets the paste escaped, C-c in a paste does not close a popup
 # without -E, and nothing reaches the pane behind it or a key binding.
@@ -166,6 +170,17 @@ send 'z'
 assert_bytes pane 'z'
 [ "$(count list-windows -t inner)" = 1 ] || fail 'paste ran a key binding'
 
+# A popup is never synchronized with the panes behind it.
+start
+$INNER set-option -w -t inner synchronize-panes on || exit 1
+popup -E
+send '\033[200~a\003b\033[201~'
+assert_bytes popup '\033[200~a^Cb\033[201~'
+$INNER display-popup -C -c "$CLIENT" || exit 1
+wait_until output_is 1 count list-panes -t inner || fail 'popup did not close'
+send 'z'
+assert_bytes pane 'z'
+
 # A paste stays with a popup that exits: the rest is not sent to the pane.
 start
 popup -E 'head -c10'
@@ -183,6 +198,16 @@ send '\033[200~abc\rdef\033[201~'
 screen_has 'Q> abc'
 send '\r'
 wait_for_output abc option || fail "prompt got $(option)"
+send 'z'
+assert_bytes pane 'z'
+
+start
+$INNER command-prompt -b -P -t "$CLIENT" -p 'P>' 'set -g @x "%%"' || exit 1
+screen_has 'P>'
+send '\033[200~abc\rdef\033[201~'
+screen_has 'P> abc'
+send '\r'
+wait_for_output abc option || fail "pane prompt got $(option)"
 send 'z'
 assert_bytes pane 'z'
 
@@ -234,6 +259,21 @@ wait_until output_is 1 count list-windows -t inner ||
 send 'w'
 assert_bytes pane 'w'
 
+start
+$INNER set-option -g display-panes-time 10000 || exit 1
+send '\002q'
+sleep 0.5
+send '\033[200~ab\033[201~'
+send 'z'
+send 'y'
+assert_bytes pane 'y'
+
+# A paste keeps its place among typed keys around a key that runs a command.
+start
+$INNER bind-key -n F12 run-shell 'sleep 0.5' || exit 1
+send '\033[24~a\033[200~bc\033[201~d'
+assert_bytes pane 'a\033[200~bc\033[201~d'
+
 # Synchronized panes get the same text, with markers only where asked for.
 start
 $INNER split-window -t inner "$(record other off)" || exit 1
@@ -283,6 +323,12 @@ assert_bytes pane '\033[200~abc\033[201~'
 send '\033[201~z'
 assert_bytes pane '\033[200~abc\033[201~z'
 [ -z "$(option)" ] || fail 'late paste end ran a key binding'
+
+start
+send '\033[200~abc\033[20'
+assert_bytes pane '\033[200~abc'
+sleep 4
+assert_bytes pane '\033[200~abc^[[20\033[201~'
 
 # Slow input keeps one paste going past five seconds.
 start

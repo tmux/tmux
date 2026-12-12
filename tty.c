@@ -622,6 +622,8 @@ tty_close(struct tty *tty)
 {
 	if (event_initialized(&tty->key_timer))
 		evtimer_del(&tty->key_timer);
+	if (event_initialized(&tty->paste_timer))
+		evtimer_del(&tty->paste_timer);
 	tty_stop_tty(tty);
 	tty->flags &= ~TTY_HAVEPROGRAMSTATUS;
 

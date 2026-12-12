@@ -462,6 +462,7 @@ server_client_lost(struct client *c)
 
 	cfg_client_lost(c);
 	c->flags |= CLIENT_DEAD;
+	server_client_abort_paste(c);
 
 	status_prompt_clear(c);
 	status_message_clear(c);
@@ -1784,8 +1785,9 @@ server_client_abort_paste(struct client *c)
 }
 
 /*
- * End a paste whose end has not arrived. If it has started, close it now,
- * since the queue may be waiting; otherwise queue the end after its start.
+ * End a paste whose end has not arrived. If it has started and nothing of it
+ * is queued, close it now, since the queue may be waiting; otherwise queue the
+ * end after the rest.
  */
 void
 server_client_paste_timeout(struct client *c)
@@ -1793,7 +1795,8 @@ server_client_paste_timeout(struct client *c)
 	struct key_event	*event;
 
 	if (c->paste_target != CLIENT_PASTE_NONE &&
-	    c->paste_open == c->paste_next) {
+	    c->paste_open == c->paste_next &&
+	    c->paste_queued == 0) {
 		server_client_abort_paste(c);
 		return;
 	}
@@ -1892,7 +1895,8 @@ server_client_paste_target(struct client *c, struct window_pane **wpp,
 
 /*
  * Start a bracketed paste. Earlier keys have been handled, so a pending prefix
- * or repeat is cancelled. Panes and their synchronized panes are fixed now.
+ * or repeat is cancelled. The pane and any synchronized panes, which never
+ * include popups, are fixed now.
  */
 static void
 server_client_start_paste(struct client *c)
@@ -1920,9 +1924,11 @@ server_client_start_paste(struct client *c)
 		break;
 	case CLIENT_PASTE_PANES:
 		server_client_add_paste_pane(c, wp);
-		if (options_get_number(wp->options, "synchronize-panes")) {
+		if ((~wp->flags & PANE_CAPTUREALLKEYS) &&
+		    options_get_number(wp->options, "synchronize-panes")) {
 			TAILQ_FOREACH(loop, &wp->window->panes, entry) {
 				if (loop != wp &&
+				    (~loop->flags & PANE_CAPTUREALLKEYS) &&
 				    server_client_paste_pane_ok(c, loop) &&
 				    window_pane_is_visible(loop) &&
 				    options_get_number(loop->options,
@@ -1957,7 +1963,7 @@ server_client_paste_text(struct client *c, struct key_event *event)
 	}
 	switch (c->paste_target) {
 	case CLIENT_PASTE_PANES:
-		cp = end = xmalloc(4 * event->len + 1);
+		cp = end = xreallocarray(NULL, event->len + 1, 4);
 		for (i = 0; i < event->len; i++) {
 			if (event->buf[i] & 0x80)
 				*end++ = event->buf[i];
@@ -2041,8 +2047,6 @@ server_client_is_assume_paste(struct client *c)
 	struct timeval	 tv;
 	long long	 t;
 
-	if (c->tty.flags & TTY_BRACKETPASTE)
-		return (0);
 	if ((t = options_get_number(s->options, "assume-paste-time")) == 0)
 		return (0);
 	if (tty_term_has(c->tty.term, TTYC_ENBP))
@@ -2485,6 +2489,8 @@ server_client_handle_key0(struct client *c, struct key_event *event,
 		}
 		if ((event->key & KEYC_MASK_KEY) == KEYC_PASTE_START)
 			c->paste_next++;
+		if (c->paste_next == 0)
+			return (0);
 		event->paste = c->paste_next;
 		server_client_update_activity(c);
 		if (server_client_paste_now(c, event))
