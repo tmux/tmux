@@ -83,7 +83,7 @@ cmd_select_layout_exec(struct cmd *self, struct cmdq_item *item)
 	const char		*layoutname;
 	char			*oldlayout, *cause = NULL;
 	int			 next, previous, spread, builtin, layout = -1;
-	int			 saved, flags = 0;
+	int			 saved, unzoomed = 0, flags = 0;
 
 	next = (cmd_get_entry(self) == &cmd_next_layout_entry);
 	if (args_has(args, 'n'))
@@ -115,7 +115,9 @@ cmd_select_layout_exec(struct cmd *self, struct cmdq_item *item)
 	/* Saved layouts are validated before changing the live window. */
 	builtin = next || previous || spread || layout != -1;
 	saved = !builtin && layoutname != NULL;
-	if (!saved)
+	if (builtin)
+		unzoomed = (window_unzoom(w, 0) == 0);
+	else if (!saved)
 		server_unzoom_window(w);
 	oldlayout = layout_dump_window(w, flags);
 
@@ -138,6 +140,10 @@ cmd_select_layout_exec(struct cmd *self, struct cmdq_item *item)
 	w->old_layout = oldlayout;
 	if (!builtin && !saved)
 		return (CMD_RETURN_NORMAL);
+	if (unzoomed) {
+		window_reconcile_panes(w, NULL);
+		window_notify_zoom(w, 1);
+	}
 	recalculate_sizes();
 	server_redraw_window(w);
 	events_fire_window("window-layout-changed", w);
