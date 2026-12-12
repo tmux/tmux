@@ -2694,6 +2694,15 @@ struct options_name_map {
 #define CMD_SRCDST_CLIENT_USAGE "[-s src-client] [-t dst-client]"
 #define CMD_BUFFER_USAGE "[-b buffer-name]"
 
+/* A proposed layout for splitting or joining panes in a zoomed window. */
+struct layout_edit {
+	struct layout_cell	*root;		/* candidate cells */
+	struct layout_cell	*previous;	/* tree saved for rollback */
+	struct window_pane	*unzoom[2];	/* panes to unzoom */
+	u_int			 sx, sy;	/* candidate window size */
+	u_int			 old_sx, old_sy;	/* prior window size */
+};
+
 /* Spawn common context. */
 struct spawn_context {
 	struct cmdq_item	 *item;
@@ -2704,6 +2713,7 @@ struct spawn_context {
 
 	struct window_pane	 *wp0;
 	struct layout_cell	 *lc;
+	struct layout_edit	 *edit;
 
 	const char		 *name;
 	char			**argv;
@@ -3964,6 +3974,9 @@ void		 window_raise_pane(struct window_pane *);
 void		 window_lower_pane(struct window_pane *);
 void		 window_fix_pane_stack(struct window *);
 void		 window_fix_pane_focus(struct window *);
+void		 window_unzoom_placement(struct window_pane *);
+void		 window_reconcile_panes(struct window *, struct window_pane *);
+void		 window_notify_zoom(struct window *, int);
 struct window_pane *window_get_top_pane(struct window *, struct window_pane *);
 void		 window_zoom_place(struct window_pane *);
 int		 window_zoom(struct window_pane *);
@@ -4133,21 +4146,23 @@ int		 layout_resize_floating_pane_to(struct window_pane *,
 		     enum layout_type, u_int, char **);
 void		 layout_assign_pane(struct layout_cell *, struct window_pane *,
 		     int);
-int		 layout_split_check_space(struct window_pane *,
-		     struct layout_cell *, enum layout_type);
 void		 layout_split_sizes(struct window *, struct layout_cell *, int,
 		     int, enum layout_type, u_int *, u_int *, u_int *);
 struct layout_cell *layout_replace_with_node(struct window *,
 		     struct layout_cell *, enum layout_type);
-struct layout_cell *layout_split_pane(struct window_pane *, enum layout_type,
-		     int, int);
 struct layout_cell *layout_floating_pane(struct window *, struct window_pane *,
 		     struct layout_geometry *);
+void		 layout_remove_pane_cell(struct window_pane *);
 void		 layout_close_pane(struct window_pane *);
 int		 layout_spread_cell(struct window *, struct layout_cell *);
 void		 layout_spread_out(struct window_pane *);
 struct layout_cell *layout_get_tiled_cell(struct cmdq_item *, struct args *,
 		     struct window *, struct window_pane *, int, char **);
+void		 layout_edit_begin(struct layout_edit *, struct window *,
+		     struct window *, struct window_pane *,
+		     struct window_pane *);
+void		 layout_edit_apply(struct layout_edit *, struct window *);
+void		 layout_edit_finish(struct layout_edit *, struct window *, int);
 struct layout_cell *layout_get_floating_cell(struct cmdq_item *, struct args *,
 		     enum pane_lines, struct window *, struct window_pane *,
 		     int, char **);

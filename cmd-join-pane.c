@@ -490,7 +490,7 @@ cmd_join_pane_move_to_window(struct window_pane *wp, struct window *dst_w)
 	struct window	*src_w = wp->window;
 	struct options	*oo = wp->options;
 
-	layout_close_pane(wp);
+	layout_remove_pane_cell(wp);
 	server_client_remove_pane(wp);
 	if (src_w != dst_w)
 		window_lost_pane(src_w, wp);
@@ -516,6 +516,7 @@ cmd_join_pane_float(struct cmdq_item *item, struct args *args,
 	struct options		*oo = src_wp->options;
 	struct layout_cell	*lc;
 	struct layout_geometry	 lg;
+	int			 was_zoomed;
 	enum pane_lines		 lines;
 	char			*cause = NULL;
 	int			 src_idx = src_wl->idx, dst_idx = dst_wl->idx;
@@ -544,8 +545,9 @@ cmd_join_pane_float(struct cmdq_item *item, struct args *args,
 		return (CMD_RETURN_ERROR);
 	}
 
-	if (src_wp->flags & PANE_ZOOMED)
-		window_unzoom_pane(src_wp, 1);
+	was_zoomed = (window_zoomed_pane(dst_w) != NULL);
+	if (src_w == dst_w && (src_wp->flags & PANE_ZOOMED))
+		window_unzoom_placement(src_wp);
 	cmd_join_pane_move_to_window(src_wp, dst_w);
 	if (args_has(args, 'A'))
 		src_wp->flags |= PANE_ALWAYS_ON_TOP;
@@ -555,10 +557,13 @@ cmd_join_pane_float(struct cmdq_item *item, struct args *args,
 	TAILQ_INSERT_TAIL(&dst_w->panes, src_wp, entry);
 	TAILQ_INSERT_TAIL(&dst_w->z_index, src_wp, zentry);
 	lc = layout_floating_pane(dst_w, dst_wp, &lg);
-	layout_assign_pane(lc, src_wp, 0);
+	layout_make_leaf(lc, src_wp);
 	window_raise_pane(src_wp);
 	colour_palette_from_option(&src_wp->palette, oo);
-	redraw_invalidate_scene(dst_w);
+	window_reconcile_panes(dst_w, NULL);
+	if (src_w != dst_w && src_w->layout_root != NULL)
+		window_reconcile_panes(src_w, NULL);
+	window_notify_zoom(dst_w, was_zoomed);
 
 	if (!args_has(args, 'd')) {
 		window_set_active_pane(dst_w, src_wp, 1);
@@ -601,6 +606,9 @@ cmd_join_pane_exec(struct cmd *self, struct cmdq_item *item)
 	char			*cause = NULL;
 	int			 flags = 0, dst_idx;
 	struct layout_cell	*lc;
+	struct layout_edit	 edit = { 0 };
+	struct window		 preview, *layout;
+	int			 was_zoomed;
 	enum cmd_retval		 retval;
 
 	dst_s = target->s;
@@ -673,15 +681,29 @@ cmd_join_pane_exec(struct cmd *self, struct cmdq_item *item)
 	if (args_has(args, 'f'))
 		flags |= SPAWN_FULLSIZE;
 
-	if (src_wp->flags & PANE_ZOOMED)
-		window_unzoom_pane(src_wp, 1);
-	if (dst_wp->flags & PANE_ZOOMED)
-		window_unzoom_pane(dst_wp, 1);
-	lc = layout_get_tiled_cell(item, args, dst_w, dst_wp, flags, &cause);
+	/* Prepare the destination split before changing either window. */
+	layout = dst_w;
+	was_zoomed = (window_zoomed_pane(dst_w) != NULL);
+	if ((dst_wp->flags & PANE_ZOOMED) ||
+	    (src_w == dst_w && (src_wp->flags & PANE_ZOOMED))) {
+		layout_edit_begin(&edit, &preview, dst_w, src_wp, dst_wp);
+		layout = &preview;
+	}
+	lc = layout_get_tiled_cell(item, args, layout, dst_wp, flags, &cause);
+	if (layout == &preview) {
+		edit.root = preview.layout_root;
+		edit.sx = preview.sx;
+		edit.sy = preview.sy;
+	}
 	if (cause != NULL) {
+		layout_edit_finish(&edit, dst_w, 0);
 		cmdq_error(item, "size or position %s", cause);
 		free(cause);
 		return (CMD_RETURN_ERROR);
+	}
+	if (edit.root != NULL) {
+		layout_edit_apply(&edit, dst_w);
+		layout_edit_finish(&edit, dst_w, 1);
 	}
 
 	cmd_join_pane_move_to_window(src_wp, dst_w);
@@ -697,17 +719,25 @@ cmd_join_pane_exec(struct cmd *self, struct cmdq_item *item)
 			TAILQ_INSERT_AFTER(&dst_w->panes, dst_wp, src_wp, entry);
 	}
 	TAILQ_INSERT_TAIL(&dst_w->z_index, src_wp, zentry);
-	layout_assign_pane(lc, src_wp, 0);
+	layout_make_leaf(lc, src_wp);
 	colour_palette_from_option(&src_wp->palette, src_wp->options);
-	redraw_invalidate_scene(dst_w);
 
+	if (!args_has(args, 'd') && !window_pane_is_visible(src_wp)) {
+		/* Selecting a covered tile reports its own unzoom. */
+		window_set_active_pane(dst_w, src_wp, 1);
+		was_zoomed = 0;
+	} else if (!args_has(args, 'd'))
+		window_focus_pane(dst_w, src_wp, 1);
+	window_reconcile_panes(dst_w, NULL);
+	if (src_w != dst_w && src_w->layout_root != NULL)
+		window_reconcile_panes(src_w, NULL);
+	window_notify_zoom(dst_w, was_zoomed);
 	recalculate_sizes();
 
 	server_redraw_window(src_w);
 	server_redraw_window(dst_w);
 
 	if (!args_has(args, 'd')) {
-		window_set_active_pane(dst_w, src_wp, 1);
 		session_select(dst_s, dst_idx);
 		cmd_find_from_session(current, dst_s, 0);
 		server_redraw_session(dst_s);

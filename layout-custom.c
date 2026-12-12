@@ -720,7 +720,7 @@ layout_parse(struct window *w, const char *input, char **cause)
 	struct layout_cell	*lcchild, *lc = NULL;
 	struct layout_parse_ctx	 pctx;
 	u_int			 npanes, ncells, sx = 0, sy = 0;
-	int			 with_floating, was_zoomed, zoomed;
+	int			 with_floating, was_zoomed;
 
 	/* Build the layout. */
 	layout_parse_init_ctx(&pctx, cause);
@@ -852,12 +852,7 @@ layout_parse(struct window *w, const char *input, char **cause)
 	recalculate_sizes();
 	layout_print_cell(lc, __func__, 0);
 
-	/* Report a transition between the old and final fullscreen states. */
-	zoomed = (window_zoomed_pane(w) != NULL);
-	if (was_zoomed && !zoomed)
-		events_fire_window("window-unzoomed", w);
-	else if (!was_zoomed && zoomed)
-		events_fire_window("window-zoomed", w);
+	window_notify_zoom(w, was_zoomed);
 
 	/* Backwards compatibility. */
 	if (pctx.version == 1)
@@ -1373,7 +1368,7 @@ static void
 layout_parse_apply_ctx(struct window *w, struct layout_parse_ctx *pctx)
 {
 	struct layout_parse_cell_ctx	 *cctx;
-	struct window_pane		 *wp, *wpnext;
+	struct window_pane		 *wp, *wpnext, *active = NULL;
 	int				  i;
 	uint64_t			  order = 0;
 
@@ -1415,20 +1410,14 @@ layout_parse_apply_ctx(struct window *w, struct layout_parse_ctx *pctx)
 			TAILQ_INSERT_HEAD(&w->z_index, wp, zentry);
 	}
 	window_fix_pane_stack(w);
-	layout_fix_offsets(w);
-	layout_fix_panes(w, NULL);
-	redraw_invalidate_scene(w);
-
-	/* Set the active pane. */
 	for (i = 0; i < pctx->size; i++) {
 		cctx = &pctx->cctxs[i];
-		wp = cctx->lc->wp;
-		if (cctx->active == 1 && window_pane_is_visible(wp)) {
-			window_focus_pane(w, wp, 1);
+		if (cctx->active == 1) {
+			active = cctx->lc->wp;
 			break;
 		}
 	}
-	window_fix_pane_focus(w);
+	window_reconcile_panes(w, active);
 
 	/* Apply last panes. */
 	while (!TAILQ_EMPTY(&w->last_panes)) {

@@ -1125,6 +1125,19 @@ window_get_top_pane(struct window *w, struct window_pane *exclude)
 	return (wp);
 }
 
+/* Clear fullscreen state after a pane's normal cell has been installed. */
+void
+window_unzoom_placement(struct window_pane *wp)
+{
+	struct window	*w = wp->window;
+
+	wp->flags &= ~PANE_ZOOMED;
+	if (!window_pane_is_floating(wp)) {
+		TAILQ_REMOVE(&w->z_index, wp, zentry);
+		TAILQ_INSERT_TAIL(&w->z_index, wp, zentry);
+	}
+}
+
 /* Restore one fullscreen pane's normal placement. */
 static void
 window_unzoom_one(struct window_pane *wp)
@@ -1132,15 +1145,13 @@ window_unzoom_one(struct window_pane *wp)
 	struct window		*w = wp->window;
 	struct layout_cell	*lc = wp->layout_cell;
 
-	wp->flags &= ~PANE_ZOOMED;
 	if (lc->flags & LAYOUT_CELL_ZOOMEDTILED) {
 		lc->flags &= ~LAYOUT_CELL_ZOOMEDTILED;
 		lc->zoom_order = 0;
 		layout_insert_tile(w, lc);
-		TAILQ_REMOVE(&w->z_index, wp, zentry);
-		TAILQ_INSERT_TAIL(&w->z_index, wp, zentry);
 	} else
 		memcpy(&lc->g, &lc->fg, sizeof lc->g);
+	window_unzoom_placement(wp);
 }
 
 /* Focus the top pane if a fullscreen pane now covers the active one. */
@@ -1156,19 +1167,39 @@ window_fix_pane_focus(struct window *w)
 	}
 }
 
+/* Apply final geometry and focus after placements and stacking are settled. */
+void
+window_reconcile_panes(struct window *w, struct window_pane *preferred)
+{
+	layout_fix_offsets(w);
+	layout_fix_panes(w, NULL);
+	if (preferred != NULL && window_pane_is_visible(preferred))
+		window_focus_pane(w, preferred, 1);
+	window_fix_pane_focus(w);
+	redraw_invalidate_scene(w);
+}
+
+/* Report only a change in whether the window has a fullscreen pane. */
+void
+window_notify_zoom(struct window *w, int was_zoomed)
+{
+	int	zoomed = (window_zoomed_pane(w) != NULL);
+
+	if (was_zoomed && !zoomed)
+		events_fire_window("window-unzoomed", w);
+	else if (!was_zoomed && zoomed)
+		events_fire_window("window-zoomed", w);
+}
+
 /* Finish restoring panes and move focus above any remaining fullscreen pane. */
 static void
 window_unzoom_finish(struct window *w, int notify)
 {
-	layout_fix_offsets(w);
-	layout_fix_panes(w, NULL);
-	window_fix_pane_focus(w);
+	window_reconcile_panes(w, NULL);
 	if (notify) {
-		if (window_zoomed_pane(w) == NULL)
-			events_fire_window("window-unzoomed", w);
+		window_notify_zoom(w, 1);
 		events_fire_window("window-layout-changed", w);
 	}
-	redraw_invalidate_scene(w);
 }
 
 /* Prepare the fullscreen cell before updating focus and stacking. */
@@ -1202,17 +1233,10 @@ window_zoom_finish(struct window_pane *wp, int was_zoomed)
 	struct window	*w = wp->window;
 
 	window_raise_pane(wp);
-	layout_fix_offsets(w);
-	layout_fix_panes(w, NULL);
-	if (window_pane_is_visible(wp))
-		window_focus_pane(w, wp, 1);
-	else
-		window_fix_pane_focus(w);
+	window_reconcile_panes(w, wp);
 
-	if (!was_zoomed)
-		events_fire_window("window-zoomed", w);
+	window_notify_zoom(w, was_zoomed);
 	events_fire_window("window-layout-changed", w);
-	redraw_invalidate_scene(w);
 }
 
 /* Float a pane fullscreen and focus it if it is exposed. */

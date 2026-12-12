@@ -293,4 +293,54 @@ check "$A" '#{pane_active}:#{pane_zoomed_flag}' '0:1'
 run select-pane -Z -t "$A"
 check "$X" '#{pane_active}:#{pane_zoomed_flag}' '1:1'
 
+# Failed geometry must leave both windows, focus and zoom hooks unchanged.
+reset
+D=$(run new-window -dPF '#{pane_id}' 'sleep 100')
+run resize-pane -Z -t "$D"
+run resize-pane -Z -t "$A"
+run resize-pane -Z -t "$B"
+before=$(run display -p -t "$A" '#{window_layout}')
+source=$(run display -p -t "$D" '#{window_layout}')
+run set-hook -g window-unzoomed 'set -g @unzoomed yes'
+for command in split join break; do
+	case $command in
+	split) set -- split-window -t "$A" -l bad ;;
+	join) set -- join-pane -s "$D" -t "$A" -l bad ;;
+	break) set -- break-pane -s "$A" -t :1 ;;
+	esac
+	if $TMUX "$@" 2>/dev/null; then
+		fail "invalid $command succeeded"
+	fi
+	[ "$(run display -p -t "$A" '#{window_layout}')" = "$before" ] ||
+	    fail "failed $command changed the destination"
+	[ "$(run display -p -t "$D" '#{window_layout}')" = "$source" ] ||
+	    fail "failed $command changed the source"
+	check "$A" '#{@unzoomed}' ''
+done
+
+# A successful split only unzooms its target and uses the underlying size.
+run split-window -dh -t "$A" -l 50%
+check "$A" '#{pane_zoomed_flag}' 0
+check "$B" '#{pane_zoomed_flag}' 1
+check "$D" '#{pane_zoomed_flag}' 1
+
+# A successful detached join preserves zooms unrelated to the move.
+run resize-pane -Z -t "$A"
+run join-pane -dh -t "$A" -s "$D"
+check "$A" '#{pane_zoomed_flag}' 0
+check "$B" '#{pane_zoomed_flag}' 1
+check "$D" '#{pane_zoomed_flag}:#{pane_floating_flag}' '0:0'
+
+# A valid split can also fail when the restored tile is too narrow.
+stop_server $TMUX || exit 1
+run new-session -d -x 5 -y 10 'sleep 100'
+run split-window -dh -t %0 'sleep 100'
+run resize-pane -Z -t %0
+before=$(run display -p '#{window_layout}')
+if $TMUX split-window -dh -t %0 2>/dev/null; then
+	fail 'split of a narrow fullscreen tile succeeded'
+fi
+[ "$(run display -p '#{window_layout}')" = "$before" ] ||
+    fail 'split with no space changed the fullscreen layout'
+
 exit 0

@@ -722,25 +722,24 @@ layout_apply_borders(struct window *w, struct layout_cell *root,
 	layout_inset_borders(bx, by, xoff, yoff, sx, sy);
 }
 
-/* Get pane geometry, optionally using the placement saved before fullscreen. */
-void
-layout_get_pane_geometry(struct window_pane *wp, int layout, int *xoff,
-    int *yoff, u_int *sx, u_int *sy)
+/* Calculate content geometry for a live or proposed cell. */
+static void
+layout_pane_geometry(struct window *w, struct window_pane *wp,
+    struct layout_cell *lc, int zoomed, int layout, int *xoff, int *yoff,
+    u_int *sx, u_int *sy)
 {
-	struct window		*w = wp->window;
-	struct layout_cell	*lc = wp->layout_cell;
 	struct layout_geometry	*g = &lc->g;
 	int			 status, sb_w, sb_pad, border, reserve, tiled;
 
-	tiled = !window_pane_is_floating(wp);
-	if (layout && (wp->flags & PANE_ZOOMED)) {
+	tiled = !(lc->flags & LAYOUT_CELL_FLOATING);
+	if (layout && zoomed) {
 		if (lc->flags & LAYOUT_CELL_ZOOMEDTILED) {
 			g = &lc->saved.g;
 			tiled = 1;
 		} else
 			g = &lc->fg;
 	}
-	if (layout && tiled)
+	if (tiled && (layout || !zoomed))
 		status = window_get_pane_status(w);
 	else
 		status = window_pane_get_pane_status(wp);
@@ -748,7 +747,7 @@ layout_get_pane_geometry(struct window_pane *wp, int layout, int *xoff,
 	*yoff = g->yoff;
 	*sx = g->sx;
 	*sy = g->sy;
-	if ((wp->flags & PANE_ZOOMED) && !layout)
+	if (zoomed && !layout)
 		border = (status != PANE_STATUS_OFF);
 	else if (tiled && window_border_type_is_separate(w)) {
 		if (layout && (lc->flags & LAYOUT_CELL_ZOOMEDTILED)) {
@@ -778,7 +777,7 @@ layout_get_pane_geometry(struct window_pane *wp, int layout, int *xoff,
 	 * The layout ignores anything a mode does to the scrollbars while the
 	 * window is zoomed.
 	 */
-	if (layout && (wp->flags & PANE_ZOOMED)) {
+	if ((layout && zoomed) || w != wp->window) {
 		reserve = (!SCREEN_IS_ALTERNATE(&wp->base) &&
 		    w->sb == PANE_SCROLLBARS_ALWAYS);
 	} else
@@ -804,6 +803,15 @@ layout_get_pane_geometry(struct window_pane *wp, int layout, int *xoff,
 			else
 				*sx = *sx - sb_w - sb_pad;
 	}
+}
+
+/* Get live pane geometry, optionally using the placement before fullscreen. */
+void
+layout_get_pane_geometry(struct window_pane *wp, int layout, int *xoff,
+    int *yoff, u_int *sx, u_int *sy)
+{
+	layout_pane_geometry(wp->window, wp, wp->layout_cell,
+	    wp->flags & PANE_ZOOMED, layout, xoff, yoff, sx, sy);
 }
 
 /* Update pane offsets and sizes based on their cells. */
@@ -1665,11 +1673,10 @@ layout_replace_with_node(struct window *w, struct layout_cell *lc,
 }
 
 /* Checks if there is enough space for two new panes. */
-int
-layout_split_check_space(struct window_pane *wp, struct layout_cell *lc,
-   enum layout_type type)
+static int
+layout_split_check_space(struct window *w, struct window_pane *wp,
+    struct layout_cell *lc, enum layout_type type)
 {
-	struct window		*w = wp->window;
 	struct layout_cell	*root = w->layout_root;
 	struct style		*sb_style = &wp->scrollbar_style;
 	u_int			 minimum, sx = lc->g.sx, sy = lc->g.sy;
@@ -1764,24 +1771,18 @@ layout_split_sizes(struct window *w, struct layout_cell *lc, int size,
  * Split a pane into two. size is a hint, or -1 for default half/half
  * split. This must be followed by layout_assign_pane before much else happens!
  */
-struct layout_cell *
-layout_split_pane(struct window_pane *wp, enum layout_type type, int size,
-    int flags)
+static struct layout_cell *
+layout_split_pane(struct window *w, struct layout_cell *lc,
+    struct window_pane *wp, enum layout_type type, int size, int flags)
 {
-	struct layout_cell	*lc, *lcparent, *lcnew, *lc1, *lc2;
+	struct layout_cell	*lcparent, *lcnew, *lc1, *lc2;
 	u_int			 sx, sy, xoff, yoff, size1, size2;
 	u_int			 new_size, saved_size, resize_first = 0;
 	int			 full_size = (flags & SPAWN_FULLSIZE);
 	int			 before = (flags & SPAWN_BEFORE);
 
-	/*
-	 * If full_size is specified, add a new cell at the top of the window
-	 * layout. Otherwise, split the cell for the current pane.
-	 */
 	if (full_size)
-		lc = wp->window->layout_root;
-	else
-		lc = wp->layout_cell;
+		lc = w->layout_root;
 
 	/* Copy the old cell size. */
 	sx = lc->g.sx;
@@ -1790,14 +1791,14 @@ layout_split_pane(struct window_pane *wp, enum layout_type type, int size,
 	yoff = lc->g.yoff;
 
 	/* Check there is enough space for the two new panes. */
-	if (!layout_split_check_space(wp, lc, type))
+	if (!layout_split_check_space(w, wp, lc, type))
 		return (NULL);
 
 	/*
 	 * Calculate new cell sizes. size is the target size or -1 for middle
 	 * split, size1 is the size of the top/left and size2 the bottom/right.
 	 */
-	layout_split_sizes(wp->window, lc, size, before, type, &size1, &size2,
+	layout_split_sizes(w, lc, size, before, type, &size1, &size2,
 	    &saved_size);
 
 	/* Which size are we using? */
@@ -1807,7 +1808,7 @@ layout_split_pane(struct window_pane *wp, enum layout_type type, int size,
 		new_size = size1;
 
 	/* Confirm there is enough space for full size pane. */
-	if (full_size && !layout_set_size_check(wp->window, lc, type, new_size))
+	if (full_size && !layout_set_size_check(w, lc, type, new_size))
 		return (NULL);
 
 	if (lc->parent != NULL && lc->parent->type == type) {
@@ -1830,11 +1831,11 @@ layout_split_pane(struct window_pane *wp, enum layout_type type, int size,
 		 */
 		if (lc->type == LAYOUT_LEFTRIGHT) {
 			lc->g.sx = new_size;
-			layout_resize_child_cells(wp->window, lc);
+			layout_resize_child_cells(w, lc);
 			lc->g.sx = saved_size;
 		} else if (lc->type == LAYOUT_TOPBOTTOM) {
 			lc->g.sy = new_size;
-			layout_resize_child_cells(wp->window, lc);
+			layout_resize_child_cells(w, lc);
 			lc->g.sy = saved_size;
 		}
 		resize_first = 1;
@@ -1856,7 +1857,7 @@ layout_split_pane(struct window_pane *wp, enum layout_type type, int size,
 		 */
 
 		/* Create and insert the replacement parent. */
-		lcparent = layout_replace_with_node(wp->window, lc, type);
+		lcparent = layout_replace_with_node(w, lc, type);
 
 		/* Create the new child cell. */
 		lcnew = layout_create_cell(lcparent);
@@ -1886,10 +1887,9 @@ layout_split_pane(struct window_pane *wp, enum layout_type type, int size,
 	}
 	if (full_size) {
 		if (!resize_first)
-			layout_resize_child_cells(wp->window, lc);
-		layout_fix_offsets(wp->window);
-	} else
-		layout_make_leaf(lc, wp);
+			layout_resize_child_cells(w, lc);
+		layout_fix_offsets(w);
+	}
 
 	return (lcnew);
 }
@@ -1907,7 +1907,7 @@ layout_floating_pane(struct window *w, struct window_pane *wp,
 	if (wp == NULL)
 		lc = w->layout_root;
 	else
-		lc = wp->layout_cell;
+		lc = layout_find_pane_cell(w->layout_root, wp);
 	lcparent = lc->parent;
 
 	if (lcparent == NULL) {
@@ -1926,9 +1926,9 @@ layout_floating_pane(struct window *w, struct window_pane *wp,
 	return (lcnew);
 }
 
-/* Destroy the cell associated with a pane. */
+/* Remove a pane from the tree without reconciling pane sizes. */
 void
-layout_close_pane(struct window_pane *wp)
+layout_remove_pane_cell(struct window_pane *wp)
 {
 	struct window	*w = wp->window;
 
@@ -1938,6 +1938,17 @@ layout_close_pane(struct window_pane *wp)
 	/* Remove the cell. */
 	layout_destroy_cell(w, wp->layout_cell, &w->layout_root);
 	wp->layout_cell = NULL;
+}
+
+/* Remove a pane's cell and publish the resulting layout. */
+void
+layout_close_pane(struct window_pane *wp)
+{
+	struct window	*w = wp->window;
+
+	if (wp->layout_cell == NULL)
+		return;
+	layout_remove_pane_cell(wp);
 
 	/* Fix pane offsets and sizes. */
 	if (w->layout_root != NULL) {
@@ -2052,13 +2063,16 @@ struct layout_cell *
 layout_get_tiled_cell(struct cmdq_item *item, struct args *args,
     struct window *w, struct window_pane *wp, int flags, char **cause)
 {
-	struct layout_cell	*lc;
+	struct layout_cell	*lc, *target;
+	int			 xoff, yoff;
+	u_int			 sx, sy;
 	enum layout_type	 type = LAYOUT_TOPBOTTOM;
 	u_int			 curval;
 	int			 size = -1;
 	char			*error = NULL;
 
-	if (window_pane_is_floating(wp)) {
+	target = layout_find_pane_cell(w->layout_root, wp);
+	if (!layout_cell_is_tiled(target)) {
 		*cause = xstrdup("can't split a floating pane");
 		return (NULL);
 	}
@@ -2072,11 +2086,18 @@ layout_get_tiled_cell(struct cmdq_item *item, struct args *args,
 				curval = w->sy;
 			else
 				curval = w->sx;
-		} else {
+		} else if (w == wp->window && window_pane_is_visible(wp)) {
 			if (type == LAYOUT_TOPBOTTOM)
 				curval = wp->sy;
 			else
 				curval = wp->sx;
+		} else {
+			layout_pane_geometry(w, wp, target, 0, 0, &xoff, &yoff,
+			    &sx, &sy);
+			if (type == LAYOUT_TOPBOTTOM)
+				curval = sy;
+			else
+				curval = sx;
 		}
 	}
 
@@ -2095,7 +2116,7 @@ layout_get_tiled_cell(struct cmdq_item *item, struct args *args,
 		return (NULL);
 	}
 
-	lc = layout_split_pane(wp, type, size, flags);
+	lc = layout_split_pane(w, target, wp, type, size, flags);
 	if (lc == NULL)
 		*cause = xstrdup("no space for a new pane");
 
@@ -2107,11 +2128,12 @@ layout_get_floating_cell(struct cmdq_item *item, struct args *args,
     enum pane_lines lines, struct window *w, struct window_pane *wp, int flags,
     char **cause)
 {
-	struct layout_cell	*lcnew, *lc = wp->layout_cell;
+	struct layout_cell	*lcnew, *lc;
 	struct layout_geometry	 fg;
 
 	layout_geometry_init(&fg);
 	if (flags & SPAWN_SPLIT) {
+		lc = layout_find_pane_cell(w->layout_root, wp);
 		if (layout_split_floating_cell(lc, w, &fg, lines, flags, cause)
 		    != 0)
 			return (NULL);
@@ -2451,7 +2473,7 @@ layout_restore_tile(struct window *w, struct layout_cell *lc)
 	} else {
 		tiled = layout_cell_get_first_tiled(neighbour);
 		while (!window_border_type_is_separate(w) &&
-		    !layout_split_check_space(tiled->wp, neighbour, type))
+		    !layout_split_check_space(w, tiled->wp, neighbour, type))
 			layout_grow_cell(w, neighbour, type, 1);
 		if (type == LAYOUT_LEFTRIGHT)
 			size = lc->saved.g.sx;
@@ -2520,6 +2542,7 @@ layout_copy_cells(struct layout_cell *lc, struct layout_cell *parent)
 	copy->flags = lc->flags;
 	copy->wp = lc->wp;
 	copy->generation = lc->generation;
+	copy->zoom_order = lc->zoom_order;
 	memcpy(&copy->g, &lc->g, sizeof copy->g);
 	memcpy(&copy->fg, &lc->fg, sizeof copy->fg);
 	memcpy(&copy->saved, &lc->saved, sizeof copy->saved);
@@ -2611,4 +2634,101 @@ layout_unzoomed_copy(struct window *w)
 	}
 	layout_fix_offsets(&preview);
 	return (preview.layout_root);
+}
+
+/* Copy the layout and restore the panes required for a proposed edit. */
+void
+layout_edit_begin(struct layout_edit *edit, struct window *preview,
+    struct window *w, struct window_pane *first, struct window_pane *second)
+{
+	struct window_pane	*wp;
+	struct layout_cell	*lc;
+	u_int			 i;
+
+	memcpy(preview, w, sizeof *preview);
+	preview->menu = NULL;
+	preview->layout_root = layout_copy_cells(w->layout_root, NULL);
+	if (first != NULL && first->window == w && (first->flags & PANE_ZOOMED))
+		edit->unzoom[0] = first;
+	if (second != NULL && second->window == w &&
+	    (second->flags & PANE_ZOOMED)) {
+		edit->unzoom[1] = second;
+	}
+	if (edit->unzoom[0] != NULL &&
+	    edit->unzoom[1] != NULL &&
+	    first->layout_cell->zoom_order < second->layout_cell->zoom_order) {
+		edit->unzoom[0] = second;
+		edit->unzoom[1] = first;
+	}
+
+	for (i = 0; i < nitems(edit->unzoom); i++) {
+		wp = edit->unzoom[i];
+		if (wp == NULL)
+			continue;
+		lc = layout_find_pane_cell(preview->layout_root, wp);
+		if (lc->flags & LAYOUT_CELL_ZOOMEDTILED) {
+			lc->flags &= ~LAYOUT_CELL_ZOOMEDTILED;
+			lc->zoom_order = 0;
+			layout_insert_tile(preview, lc);
+		} else
+			memcpy(&lc->g, &lc->fg, sizeof lc->g);
+	}
+	layout_fix_offsets(preview);
+}
+
+/* Link an installed layout to its existing panes. */
+static void
+layout_edit_link(struct layout_cell *lc)
+{
+	struct layout_cell	*child;
+
+	if (lc->wp != NULL)
+		lc->wp->layout_cell = lc;
+	TAILQ_FOREACH(child, &lc->cells, entry)
+		layout_edit_link(child);
+}
+
+/* Install the proposed cells, keeping the old tree for rollback. */
+void
+layout_edit_apply(struct layout_edit *edit, struct window *w)
+{
+	edit->previous = w->layout_root;
+	edit->old_sx = w->sx;
+	edit->old_sy = w->sy;
+	w->layout_root = edit->root;
+	w->sx = edit->sx;
+	w->sy = edit->sy;
+	layout_edit_link(w->layout_root);
+}
+
+/* Release the previous tree, or restore it after a failed spawn. */
+void
+layout_edit_finish(struct layout_edit *edit, struct window *w, int success)
+{
+	struct window_pane	*wp;
+	u_int			 i;
+
+	if (edit->previous == NULL) {
+		layout_free_cell(edit->root, 0);
+		edit->root = NULL;
+		return;
+	}
+	if (!success) {
+		w->layout_root = edit->previous;
+		w->sx = edit->old_sx;
+		w->sy = edit->old_sy;
+		layout_edit_link(w->layout_root);
+		layout_free_cell(edit->root, 0);
+		edit->root = edit->previous = NULL;
+		return;
+	}
+
+	layout_free_cell(edit->previous, 0);
+	if (w->sx != edit->old_sx || w->sy != edit->old_sy)
+		window_resize(w, w->sx, w->sy, -1, -1);
+	for (i = 0; i < nitems(edit->unzoom); i++) {
+		wp = edit->unzoom[i];
+		if (wp != NULL)
+			window_unzoom_placement(wp);
+	}
 }

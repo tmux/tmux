@@ -16,6 +16,8 @@
 #   select-layout/next-layout still unzooming;
 # - break-pane -W, move-pane and kill-pane working while panes are zoomed.
 
+. ./regress-common.inc
+
 PATH=/bin:/usr/bin
 TERM=screen
 
@@ -71,7 +73,7 @@ ahead()
 
 reset()
 {
-	$TMUX kill-server 2>/dev/null
+	stop_server $TMUX || exit 1
 	run new-session -d -x 80 -y 24
 	A=$(run display-message -p '#{pane_id}') || exit 1
 	B=$(run split-window -dPF '#{pane_id}') || exit 1

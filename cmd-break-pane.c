@@ -111,9 +111,6 @@ cmd_break_pane_exec(struct cmd *self, struct cmdq_item *item)
 	if (args_has(args, 'W'))
 		return (cmd_break_pane_float(item, args, w, wp));
 
-	if (wp->flags & PANE_ZOOMED)
-		window_unzoom_pane(wp, 1);
-
 	if (name != NULL && !check_name(name)) {
 		cmdq_error(item, "invalid window name: %s", name);
 		return (CMD_RETURN_ERROR);
@@ -135,6 +132,8 @@ cmd_break_pane_exec(struct cmd *self, struct cmdq_item *item)
 			free(cause);
 			return (CMD_RETURN_ERROR);
 		}
+		if (wp->flags & PANE_ZOOMED)
+			window_unzoom_pane(wp, 1);
 		if (name != NULL) {
 			window_set_name(w, name, 0);
 			options_set_number(w->options, "automatic-rename", 0);
@@ -151,9 +150,15 @@ cmd_break_pane_exec(struct cmd *self, struct cmdq_item *item)
 		return (CMD_RETURN_ERROR);
 	}
 
-	is_floating = window_pane_is_floating(wp);
-	if (is_floating)
-		memcpy(&floating, &wp->layout_cell->g, sizeof floating);
+	is_floating = window_pane_is_floating(wp) &&
+	    (~wp->layout_cell->flags & LAYOUT_CELL_ZOOMEDTILED);
+	if (is_floating) {
+		if (wp->flags & PANE_ZOOMED)
+			memcpy(&floating, &wp->layout_cell->fg,
+			    sizeof floating);
+		else
+			memcpy(&floating, &wp->layout_cell->g, sizeof floating);
+	}
 
 	TAILQ_REMOVE(&w->panes, wp, entry);
 	TAILQ_REMOVE(&w->z_index, wp, zentry);
