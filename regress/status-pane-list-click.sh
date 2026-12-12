@@ -49,23 +49,34 @@ cleanup
 $TMUX new-session -d -s inner -x 60 -y 12 'sleep 100' || exit 1
 $TMUX set -g mouse on || exit 1
 $TMUX set -g status 2 || exit 1
+$TMUX set -g window-pane-status-format '#P:[#T] ' || exit 1
+$TMUX set -g window-pane-current-status-format '#P:[#T] ' || exit 1
 a=$($TMUX display-message -p '#{pane_id}') || exit 1
 b=$($TMUX split-window -dPF '#{pane_id}' 'sleep 100') || exit 1
 f=$($TMUX new-pane -dPF '#{pane_id}' -x 20 -y 4 -X 20 -Y 2 'sleep 100') ||
 	exit 1
+
+$TMUX select-pane -T 'pane-a' -t "$a" || exit 1
+$TMUX select-pane -T 'pane-b' -t "$b" || exit 1
+$TMUX select-pane -T 'pane-f' -t "$f" || exit 1
 
 $TMUX2 new-session -d -x 60 -y 12 "$TMUX attach -t inner" || exit 1
 sleep 1
 OUTER=$($TMUX2 list-panes -F '#{pane_id}' | head -1)
 [ -n "$OUTER" ] || fail "No outer pane."
 
-# The second status line is the last row: "  P: " then one entry per pane in
-# pane order (a, b, f), each about twelve columns wide, and the button at the
-# far right.
+# Locate the pane entry in the rendered second status line.
 row=12
-
-entry_b=24
 button=59
+entry_column()
+{
+	$TMUX2 capture-pane -p -t "$OUTER" |
+	    awk 'NR == 12 { column = index($0, "1:[pane-b]"); if (column) print column }'
+}
+wait_until output_has '1:[pane-b]' $TMUX2 capture-pane -p -t "$OUTER" ||
+    fail 'pane list did not appear'
+entry_b=$(entry_column)
+[ -n "$entry_b" ] || fail 'pane entry is missing from the second status line'
 
 # Clicking another pane selects it without hiding it.
 check "$a" '#{pane_active}' 1
