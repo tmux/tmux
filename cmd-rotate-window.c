@@ -115,8 +115,11 @@ cmd_rotate_window_exec(struct cmd *self, struct cmdq_item *item)
 	}
 	free(slots);
 	layout_fix_panes(w, NULL);
-	window_focus_pane(w, active->wp, 1);
-	cmd_find_from_winlink_pane(current, wl, active->wp, 0);
+	if (window_pane_is_visible(active->wp))
+		window_focus_pane(w, active->wp, 1);
+	else
+		window_fix_pane_focus(w);
+	cmd_find_from_winlink_pane(current, wl, w->active, 0);
 	redraw_invalidate_scene(w);
 	server_redraw_window(w);
 	return (CMD_RETURN_NORMAL);
