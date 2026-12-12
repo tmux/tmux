@@ -248,15 +248,15 @@ spawn_pane(struct spawn_context *sc, char **cause)
 	struct session		 *s = sc->s;
 	struct session		 *ts;
 	struct window		 *w = sc->wl->window;
-	struct window_pane	 *new_wp;
+	struct window_pane	 *new_wp, *zoom;
 	struct environ		 *child;
 	struct environ_entry	 *ee;
 	char			**argv, *cp, **argvp, *argv0, *cwd, *new_cwd;
 	char			  path[PATH_MAX];
 	const char		 *cmd, *tmp, *home = find_home();
 	const char		 *actual_cwd = NULL;
-	int			  argc;
-	u_int			  idx;
+	int			  argc, was_zoomed = 0, xoff, yoff;
+	u_int			  idx, sx, sy;
 	struct termios		  now;
 	u_int			  hlimit;
 	struct winsize		  ws;
@@ -355,8 +355,22 @@ spawn_pane(struct spawn_context *sc, char **cause)
 			new_wp = window_add_pane(w, NULL, hlimit, sc->flags);
 			layout_init(w, new_wp);
 		} else {
+			if (sc->edit != NULL) {
+				was_zoomed = (window_zoomed_pane(w) != NULL);
+				layout_edit_apply(sc->edit, w);
+			}
 			new_wp = window_add_pane(w, sc->wp0, hlimit, sc->flags);
-			if (sc->flags & SPAWN_ZOOM)
+			if (sc->edit != NULL) {
+				/* Size only the new pane before forking. */
+				layout_make_leaf(sc->lc, new_wp);
+				if (~sc->flags & SPAWN_ZOOM) {
+					layout_get_pane_geometry(new_wp, 0,
+					    &xoff, &yoff, &sx, &sy);
+					screen_resize(&new_wp->base, sx, sy, 0);
+					new_wp->sx = sx;
+					new_wp->sy = sy;
+				}
+			} else if (sc->flags & SPAWN_ZOOM)
 				layout_assign_pane(sc->lc, new_wp, 1);
 			else
 				layout_assign_pane(sc->lc, new_wp, 0);
@@ -483,7 +497,10 @@ spawn_pane(struct spawn_context *sc, char **cause)
 		new_wp->fd = -1;
 		if (~sc->flags & SPAWN_RESPAWN) {
 			server_client_remove_pane(new_wp);
-			layout_close_pane(new_wp);
+			if (sc->edit != NULL)
+				layout_edit_finish(sc->edit, w, 0);
+			else
+				layout_close_pane(new_wp);
 			window_remove_pane(w, new_wp);
 		}
 		sigprocmask(SIG_SETMASK, &oldset, NULL);
@@ -577,6 +594,8 @@ spawn_pane(struct spawn_context *sc, char **cause)
 	_exit(1);
 
 complete:
+	if (sc->edit != NULL)
+		layout_edit_finish(sc->edit, w, 1);
 	new_wp->flags &= ~PANE_EXITED;
 	window_pane_utmp_add(new_wp);
 
@@ -587,6 +606,19 @@ complete:
 
 	if (sc->flags & SPAWN_RESPAWN)
 		return (new_wp);
+	/*
+	 * A prepared split can replace its target's fullscreen placement.
+	 * Install the replacement before anything can expose the tiles.
+	 */
+	if (sc->edit != NULL && (sc->flags & SPAWN_ZOOM)) {
+		zoom = new_wp;
+		if (w->modal != NULL)
+			zoom = w->modal;
+		if (~zoom->flags & PANE_ZOOMED) {
+			window_zoom_place(zoom);
+			window_raise_pane(zoom);
+		}
+	}
 	if (sc->flags & SPAWN_MODAL) {
 		w->modal = new_wp;
 		window_redraw_active_switch(w, new_wp);
@@ -601,7 +633,10 @@ complete:
 		else
 			window_set_active_pane(w, new_wp, 1);
 	}
-	if (sc->flags & SPAWN_ZOOM)
+	if (sc->edit != NULL) {
+		window_reconcile_panes(w, NULL);
+		window_notify_zoom(w, was_zoomed);
+	} else if (sc->flags & SPAWN_ZOOM)
 		window_zoom(w->active);
 	if (~sc->flags & SPAWN_NONOTIFY)
 		events_fire_window("window-layout-changed", w);
