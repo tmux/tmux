@@ -84,4 +84,12 @@ send_raw "$(printf '~a\033[201~a')"
 expected=$expected'E^[[200~a^[[201~A'
 assert_output "$expected"
 
+# If the terminal loses the end marker, bindings resume after five seconds.
+send_raw "$(printf '\033[200~a')"
+expected=$expected'^[[200~a'
+assert_output "$expected"
+sleep 6
+send_raw a
+assert_output "${expected}A"
+
 exit 0

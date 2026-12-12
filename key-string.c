@@ -483,6 +483,8 @@ out:
 			strlcat(out, "B", sizeof out);
 		if (saved & KEYC_SENT)
 			strlcat(out, "S", sizeof out);
+		if (saved & KEYC_PASTE)
+			strlcat(out, "P", sizeof out);
 		strlcat(out, "]", sizeof out);
 	}
 	return (out);
