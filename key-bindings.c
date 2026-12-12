@@ -199,6 +199,22 @@ key_bindings_get(struct key_table *table, key_code key)
 	return (RB_FIND(key_bindings, &table->key_bindings, &bd));
 }
 
+/* Find a binding, falling back to the ordinary keypad equivalent. */
+struct key_binding *
+key_bindings_get_for_key(struct key_table *table, key_code key)
+{
+	struct key_binding	*bd;
+	key_code		 standard;
+
+	bd = key_bindings_get(table, key);
+	if (bd == NULL) {
+		standard = input_key_keypad_to_standard(key) & ~KEYC_MASK_FLAGS;
+		if (standard != key)
+			bd = key_bindings_get(table, standard);
+	}
+	return (bd);
+}
+
 struct key_binding *
 key_bindings_get_default(struct key_table *table, key_code key)
 {

@@ -1946,7 +1946,7 @@ try_again:
 	if (c->flags & CLIENT_REPEAT)
 		log_debug("currently repeating");
 
-	bd = key_bindings_get(table, key0);
+	bd = key_bindings_get_for_key(table, key0);
 
 	/*
 	 * If prefix-timeout is enabled and we're in the prefix table, see if
@@ -2629,6 +2629,7 @@ server_client_reset_state(struct client *c)
 		mode = s->mode;
 	log_debug("%s: client %s mode %s", __func__, c->name,
 	    screen_mode_to_string(mode));
+	tty_update_kitty(tty, s);
 
 	/* Reset region and margin. */
 	tty_region_off(tty);

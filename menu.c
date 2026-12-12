@@ -428,7 +428,8 @@ menu_key(struct client *c, struct menu_data *md, struct key_event *event)
 			goto chosen;
 		}
 	}
-	switch (event->key & ~KEYC_MASK_FLAGS) {
+	key = input_key_keypad_to_standard(event->key);
+	switch (key & ~KEYC_MASK_FLAGS) {
 	case KEYC_BTAB:
 	case KEYC_UP:
 	case 'k':

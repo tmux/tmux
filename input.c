@@ -304,6 +304,10 @@ enum input_csi_type {
 	INPUT_CSI_DA_TWO = 256,
 	INPUT_CSI_DECSCUSR,
 	INPUT_CSI_DSR_PRIVATE,
+	INPUT_CSI_KITTY_POP,
+	INPUT_CSI_KITTY_PUSH,
+	INPUT_CSI_KITTY_QUERY,
+	INPUT_CSI_KITTY_SET,
 	INPUT_CSI_MODOFF,
 	INPUT_CSI_MODSET,
 	INPUT_CSI_QUERY,
@@ -1625,6 +1629,36 @@ input_csi_execute(struct input_ctx *ictx, enum input_csi_type type)
 		if (options_get_number(global_options, "extended-keys") == 2)
 			screen_write_mode_set(sctx, MODE_KEYS_EXTENDED);
 		break;
+	case INPUT_CSI_KITTY_QUERY:
+		if (options_get_number(global_options, "extended-keys") == 0)
+			break;
+		input_reply(ictx, 1, "\033[?%uu", s->kitty_keys.flags);
+		break;
+	case INPUT_CSI_KITTY_SET:
+		if (options_get_number(global_options, "extended-keys") == 0)
+			break;
+		n = input_get(ictx, 0, 0, 0);
+		m = input_get(ictx, 1, 0, 1);
+		if (n >= 0 &&
+		    m >= KITTY_KEY_REPLACE &&
+		    m <= KITTY_KEY_DISABLE) {
+			input_kitty_set(s, n, m);
+		}
+		break;
+	case INPUT_CSI_KITTY_PUSH:
+		if (options_get_number(global_options, "extended-keys") == 0)
+			break;
+		n = input_get(ictx, 0, 0, 0);
+		if (n >= 0)
+			input_kitty_push(s, n);
+		break;
+	case INPUT_CSI_KITTY_POP:
+		if (options_get_number(global_options, "extended-keys") == 0)
+			break;
+		n = input_get(ictx, 0, 0, 1);
+		if (n >= 0)
+			input_kitty_pop(s, n);
+		break;
 	case INPUT_CSI_WINOPS:
 		input_csi_dispatch_winops(ictx);
 		break;
@@ -2031,6 +2065,16 @@ input_csi_dispatch(struct input_ctx *ictx)
 			type = INPUT_CSI_DECSCUSR;
 		else if (strcmp(interm, ">") == 0)
 			type = INPUT_CSI_XDA;
+		break;
+	case 'u':
+		if (strcmp(interm, "<") == 0)
+			type = INPUT_CSI_KITTY_POP;
+		else if (strcmp(interm, "=") == 0)
+			type = INPUT_CSI_KITTY_SET;
+		else if (strcmp(interm, ">") == 0)
+			type = INPUT_CSI_KITTY_PUSH;
+		else if (strcmp(interm, "?") == 0)
+			type = INPUT_CSI_KITTY_QUERY;
 		break;
 	}
 
