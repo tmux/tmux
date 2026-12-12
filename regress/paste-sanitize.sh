@@ -503,8 +503,10 @@ assert_bytes pane '\033[200~abc'
 sleep 4
 assert_bytes pane '\033[200~abc^[[20\033[201~'
 
-# Slow input keeps one paste going past five seconds.
+# Slow input keeps one paste going past five seconds; a key binding would turn
+# any of it handled as a key into B.
 start
+$INNER bind-key -n b send-keys -l B || exit 1
 send '\033[200~a'
 for i in 1 2 3 4 5 6; do
 	sleep 1
