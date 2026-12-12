@@ -273,6 +273,51 @@ run resize-pane -aZ
 [ "$(geometry)" = "$before" ] ||
     fail 'reordering fullscreen panes changed the restored allocation'
 
+# Individual unzooms restore the same allocation in any order.
+for order in ABC ACB BAC BCA CAB CBA; do
+	for p in "$A" "$B" "$C"; do
+		run resize-pane -Z -t "$p"
+	done
+	for name in $(printf '%s' "$order" | sed 's/./& /g'); do
+		case $name in
+		A) p=$A ;;
+		B) p=$B ;;
+		C) p=$C ;;
+		esac
+		run resize-pane -Z -t "$p"
+	done
+	[ "$(geometry)" = "$before" ] ||
+	    fail "unzoom order $order changed the restored allocation"
+done
+
+# An imported removal order must leave room for another fullscreen tile.
+run resize-pane -Z -t "$A"
+saved=$(run display -p '#{window_layout}' |
+    sed 's/"o":[0-9][0-9]*/"o":9223372036854775806/') || exit 1
+run select-layout "$saved"
+run resize-pane -Z -t "$B"
+saved=$(run display -p '#{window_layout}') || exit 1
+run select-layout "$saved"
+run resize-pane -aZ
+[ "$(geometry)" = "$before" ] || fail 'large order changed tiled allocation'
+
+# Applying a legacy layout must only report its final pane sizes.
+run resize-pane -x 40 -t "$A"
+run resize-pane -Z -t "$A"
+run set-hook -g pane-resized 'set -ag @resize-events x'
+run select-layout "$legacy"
+check "$A" '#{@resize-events}' xx
+run set-hook -gu pane-resized
+[ "$(geometry)" = "$before" ] || fail 'legacy layout changed tiled allocation'
+
+# Built-in redistribution also publishes only the final sizes.
+run resize-pane -Z -t "$A"
+run set -gu @resize-events
+run set-hook -g pane-resized 'set -ag @resize-events x'
+run select-layout even-horizontal
+check "$A" '#{@resize-events}' xxx
+run set-hook -gu pane-resized
+
 # Selecting a fullscreen pane with -Z raises it without clearing other zooms.
 for p in "$A" "$B" "$C"; do
 	run resize-pane -Z -t "$p"

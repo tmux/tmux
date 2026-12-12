@@ -845,10 +845,8 @@ layout_parse(struct window *w, const char *input, char **cause)
 		window_resize(w, lc->g.sx, lc->g.sy, -1, -1);
 	if (pctx.version > 1)
 		layout_parse_apply_ctx(w, &pctx);
-	else {
-		layout_fix_offsets(w);
-		layout_fix_panes(w, NULL);
-	}
+	else
+		window_reconcile_panes(w, NULL);
 	recalculate_sizes();
 	layout_print_cell(lc, __func__, 0);
 
@@ -1363,6 +1361,23 @@ layout_construct(const char *input, struct layout_parse_ctx *pctx)
 	return (0);
 }
 
+/* Compare saved removal order, with older layouts ordered by z-index. */
+static int
+layout_parse_zoom_order_cmp(const void *a, const void *b)
+{
+	const struct layout_parse_cell_ctx	*cca = a, *ccb = b;
+
+	if (cca->lc->zoom_order < ccb->lc->zoom_order)
+		return (-1);
+	if (cca->lc->zoom_order > ccb->lc->zoom_order)
+		return (1);
+	if (cca->zindex > ccb->zindex)
+		return (-1);
+	if (cca->zindex < ccb->zindex)
+		return (1);
+	return (0);
+}
+
 /* Apply the remaining context to the layout. */
 static void
 layout_parse_apply_ctx(struct window *w, struct layout_parse_ctx *pctx)
@@ -1372,17 +1387,26 @@ layout_parse_apply_ctx(struct window *w, struct layout_parse_ctx *pctx)
 	int				  i;
 	uint64_t			  order = 0;
 
-	qsort(pctx->cctxs, pctx->size, sizeof pctx->cctxs[0],
-	    layout_parse_zindex_cmp);
-
-	/* Old v2 layouts used the stacking order to restore tiled panes. */
+	/* Leave room to record subsequent tiled departures. */
 	for (i = 0; i < pctx->size; i++) {
 		cctx = &pctx->cctxs[i];
 		if (cctx->lc->zoom_order > order)
 			order = cctx->lc->zoom_order;
 	}
+	if (order > UINT_MAX) {
+		qsort(pctx->cctxs, pctx->size, sizeof pctx->cctxs[0],
+		    layout_parse_zoom_order_cmp);
+		order = 0;
+		for (i = 0; i < pctx->size; i++) {
+			cctx = &pctx->cctxs[i];
+			if (cctx->lc->zoom_order != 0)
+				cctx->lc->zoom_order = ++order;
+		}
+	}
 
-	/* Prepare every fullscreen cell before exposing the saved stack. */
+	/* Old v2 layouts used the stacking order to restore tiled panes. */
+	qsort(pctx->cctxs, pctx->size, sizeof pctx->cctxs[0],
+	    layout_parse_zindex_cmp);
 	for (i = 0; i < pctx->size; i++) {
 		cctx = &pctx->cctxs[i];
 		if (!cctx->zoomed)

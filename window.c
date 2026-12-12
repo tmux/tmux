@@ -1140,17 +1140,20 @@ window_unzoom_placement(struct window_pane *wp)
 
 /* Restore one fullscreen pane's normal placement. */
 static void
-window_unzoom_one(struct window_pane *wp)
+window_unzoom_one(struct window_pane *wp, int ordered)
 {
 	struct window		*w = wp->window;
 	struct layout_cell	*lc = wp->layout_cell;
 
-	if (lc->flags & LAYOUT_CELL_ZOOMEDTILED) {
+	if (!(lc->flags & LAYOUT_CELL_ZOOMEDTILED))
+		memcpy(&lc->g, &lc->fg, sizeof lc->g);
+	else if (!ordered)
+		layout_unzoom_tile(w, lc);
+	else {
 		lc->flags &= ~LAYOUT_CELL_ZOOMEDTILED;
 		lc->zoom_order = 0;
 		layout_insert_tile(w, lc);
-	} else
-		memcpy(&lc->g, &lc->fg, sizeof lc->g);
+	}
 	window_unzoom_placement(wp);
 }
 
@@ -1191,7 +1194,7 @@ window_notify_zoom(struct window *w, int was_zoomed)
 		events_fire_window("window-zoomed", w);
 }
 
-/* Finish restoring panes and move focus above any remaining fullscreen pane. */
+/* Reconcile focus and geometry after restoring panes. */
 static void
 window_unzoom_finish(struct window *w, int notify)
 {
@@ -1211,7 +1214,7 @@ window_zoom_place(struct window_pane *wp)
 	struct window_pane	*other;
 
 	if (!window_pane_is_floating(wp)) {
-		/* Restore departures in reverse order, independently of z-index. */
+		/* Record removal order independently of z-index. */
 		lc->zoom_order = 0;
 		TAILQ_FOREACH(other, &w->panes, entry) {
 			if (other->layout_cell->zoom_order > lc->zoom_order)
@@ -1262,7 +1265,7 @@ window_unzoom_pane(struct window_pane *wp, int notify)
 
 	if ((~wp->flags & PANE_ZOOMED) || wp->layout_cell == NULL)
 		return (-1);
-	window_unzoom_one(wp);
+	window_unzoom_one(wp, 0);
 	window_unzoom_finish(w, notify);
 	return (0);
 }
@@ -1278,18 +1281,20 @@ window_unzoom(struct window *w, int notify)
 
 	tiles = layout_zoomed_tiles(w, &n);
 	for (i = 0; i < n; i++)
-		window_unzoom_one(tiles[i]->wp);
+		window_unzoom_one(tiles[i]->wp, 1);
 	free(tiles);
 
 	TAILQ_FOREACH_SAFE(wp, &w->z_index, zentry, next) {
 		if (wp->flags & PANE_ZOOMED) {
-			window_unzoom_one(wp);
+			window_unzoom_one(wp, 1);
 			changed = 1;
 		}
 	}
 	if (!changed && n == 0)
 		return (-1);
-	window_unzoom_finish(w, notify);
+	/* A caller replacing the layout reconciles its final geometry. */
+	if (notify)
+		window_unzoom_finish(w, 1);
 	return (0);
 }
 
@@ -1314,7 +1319,7 @@ window_zoom_move(struct window_pane *from, struct window_pane *to)
 		return;
 
 	/* Keep the window fullscreen while moving the zoom to the target. */
-	window_unzoom_one(from);
+	window_unzoom_one(from, 0);
 	window_zoom_place(to);
 	window_zoom_finish(to, 1);
 }

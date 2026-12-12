@@ -880,8 +880,10 @@ server_client_pane_border_side(struct window_pane *wp,
 		if (px == bdr_right)
 			return ("Right");
 		/* Also check left border. */
-		if ((window_pane_is_unzoomed_float(wp) || separate) && px == bdr_left)
+		if ((window_pane_is_unzoomed_float(wp) || separate) &&
+		    px == bdr_left) {
 			return ("Left");
+		}
 	}
 
 	/* Include the scrollbar in floating pane borders. */

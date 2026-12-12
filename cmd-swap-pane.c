@@ -59,7 +59,7 @@ cmd_swap_pane_prev_tiled_pane(struct window_pane *wp)
 	return (wp);
 }
 
-/* Select a swap destination without disturbing a preserved fullscreen stack. */
+/* Select a swap destination and preserve the fullscreen stack. */
 static void
 cmd_swap_pane_select(struct window *w, struct window_pane *wp, int keep_zoom)
 {
@@ -81,7 +81,7 @@ cmd_swap_pane_exec(struct cmd *self, struct cmdq_item *item)
 	struct window		*src_w, *dst_w;
 	struct window_pane	*tmp_wp, *src_wp, *dst_wp;
 	struct layout_cell	*src_lc, *dst_lc;
-	int			 src_idx, dst_idx, keep_zoom = args_has(args, 'Z');
+	int			 src_idx, dst_idx, keep_zoom;
 
 	dst_w = target->wl->window;
 	dst_wp = target->wp;
@@ -89,6 +89,7 @@ cmd_swap_pane_exec(struct cmd *self, struct cmdq_item *item)
 	src_w = source->wl->window;
 	src_wp = source->wp;
 	src_idx = source->wl->idx;
+	keep_zoom = args_has(args, 'Z');
 
 	if (src_wp == src_w->modal || dst_wp == dst_w->modal) {
 		cmdq_error(item, "pane is modal");
@@ -185,7 +186,7 @@ cmd_swap_pane_exec(struct cmd *self, struct cmdq_item *item)
 			cmd_swap_pane_select(dst_w, src_wp, keep_zoom);
 	}
 
-		if (src_w != dst_w) {
+	if (src_w != dst_w) {
 		window_pane_stack_remove(&src_w->last_panes, src_wp);
 		window_pane_stack_remove(&dst_w->last_panes, dst_wp);
 		colour_palette_from_option(&src_wp->palette, src_wp->options);

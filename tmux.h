@@ -1712,7 +1712,7 @@ struct layout_cell {
 	struct layout_geometry	 fg;	/* saved floating rectangle */
 	struct layout_saved	 saved;
 	u_int			 generation;	/* tiled allocation revision */
-	uint64_t		 zoom_order;	/* order of removal from the tiles */
+	uint64_t		 zoom_order;	/* tiled removal order */
 
 	struct window_pane	*wp;
 	struct layout_cells	 cells;
@@ -4174,6 +4174,7 @@ int		 layout_split_floating_cell(struct layout_cell *,
 		     int, char **);
 void		 layout_remove_tile(struct window *, struct layout_cell *);
 void		 layout_insert_tile(struct window *, struct layout_cell *);
+void		 layout_unzoom_tile(struct window *, struct layout_cell *);
 
 /* layout-custom.c */
 #define LAYOUT_CUSTOM_OLD_FORMAT 0x1

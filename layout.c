@@ -2481,7 +2481,7 @@ layout_restore_tile(struct window *w, struct layout_cell *lc)
 			size = lc->saved.g.sy;
 		available = layout_resize_check(w, neighbour, type);
 		if (window_border_type_is_separate(w)) {
-			/* Fit the two panes with their own borders and scrollbars. */
+			/* Fit both panes with their borders and scrollbars. */
 			old = layout_get_cell_size(neighbour, type);
 			if (!unchanged)
 				size = old / 2;
@@ -2517,7 +2517,7 @@ layout_restore_tile(struct window *w, struct layout_cell *lc)
 		parent->generation++;
 }
 
-/* Refit the live layout once all ancestors of the restored tile are present. */
+/* Refit the layout after restoring the tile and its ancestors. */
 void
 layout_insert_tile(struct window *w, struct layout_cell *lc)
 {
@@ -2605,6 +2605,38 @@ layout_zoomed_tiles(struct window *w, u_int *n)
 	return (tiles);
 }
 
+/*
+ * Restore a tile, temporarily unwinding newer removals so they can be
+ * reapplied against the layout with this tile back in place.
+ */
+void
+layout_unzoom_tile(struct window *w, struct layout_cell *target)
+{
+	struct layout_cell	**tiles, *lc;
+	uint64_t		  order = target->zoom_order;
+	u_int			  i, n;
+
+	tiles = layout_zoomed_tiles(target->wp->window, &n);
+	for (i = 0; i < n && tiles[i]->zoom_order > order; i++) {
+		lc = layout_find_pane_cell(w->layout_root, tiles[i]->wp);
+		if (lc->flags & LAYOUT_CELL_ZOOMEDTILED)
+			layout_insert_tile(w, lc);
+	}
+	target->flags &= ~LAYOUT_CELL_ZOOMEDTILED;
+	target->zoom_order = 0;
+	layout_insert_tile(w, target);
+	while (i != 0) {
+		lc = layout_find_pane_cell(w->layout_root, tiles[--i]->wp);
+		if (~lc->flags & LAYOUT_CELL_ZOOMEDTILED)
+			continue;
+		layout_fix_offsets(w);
+		layout_remove_tile(w, lc);
+		lc->flags |= LAYOUT_CELL_FLOATING;
+		layout_set_size(lc, w->sx, w->sy, 0, 0);
+	}
+	free(tiles);
+}
+
 /* Copy normal placements without resizing the processes behind the panes. */
 struct layout_cell *
 layout_unzoomed_copy(struct window *w)
@@ -2666,11 +2698,9 @@ layout_edit_begin(struct layout_edit *edit, struct window *preview,
 		if (wp == NULL)
 			continue;
 		lc = layout_find_pane_cell(preview->layout_root, wp);
-		if (lc->flags & LAYOUT_CELL_ZOOMEDTILED) {
-			lc->flags &= ~LAYOUT_CELL_ZOOMEDTILED;
-			lc->zoom_order = 0;
-			layout_insert_tile(preview, lc);
-		} else
+		if (lc->flags & LAYOUT_CELL_ZOOMEDTILED)
+			layout_unzoom_tile(preview, lc);
+		else
 			memcpy(&lc->g, &lc->fg, sizeof lc->g);
 	}
 	layout_fix_offsets(preview);
