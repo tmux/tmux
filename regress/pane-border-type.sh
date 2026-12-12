@@ -509,8 +509,7 @@ must_equal "$($TMUX display-message -p -t dynamic:0 '#{window_width}')" "15" \
 	"widening scrollbar must grow window"
 stop_server $TMUX || exit 1
 
-# Scrollbar changes while zoomed must fit the saved full layout, not only the
-# temporary one-pane zoom layout.
+# Fit the remaining tile while zoomed, then fit both panes when it is restored.
 $TMUX new-session -d -s zoomopt -x 6 -y 5 'cat' || exit 1
 $TMUX set -g status off &&
 $TMUX set -g pane-border-type separate || fail "set zoom options failed"
@@ -519,12 +518,12 @@ $TMUX select-layout -t zoomopt:0 even-horizontal ||
 	fail "create zoom option layout failed"
 $TMUX resize-pane -Z -t zoomopt:0.0 || fail "zoom option pane failed"
 $TMUX set -g pane-scrollbars on || fail "enable zoomed scrollbars failed"
-must_equal "$($TMUX display-message -p -t zoomopt:0 '#{window_width}')" "8" \
-	"zoomed scrollbar change must grow window"
+must_equal "$($TMUX display-message -p -t zoomopt:0 '#{window_width}')" "6" \
+	"the remaining tile already fits its scrollbar"
 $TMUX set -p -t zoomopt:0.1 pane-scrollbars-style 'width=5,pad=3' ||
 	fail "widen zoomed scrollbar failed"
-must_equal "$($TMUX display-message -p -t zoomopt:0 '#{window_width}')" "15" \
-	"zoomed scrollbar style change must grow window"
+must_equal "$($TMUX display-message -p -t zoomopt:0 '#{window_width}')" "11" \
+	"fit the remaining tile and its wider scrollbar"
 $TMUX resize-pane -Z -t zoomopt:0.0 || fail "unzoom option pane failed"
 layout=$($TMUX display-message -p -t zoomopt:0 '#{window_layout}')
 layout_cell_w "$layout" 15 ||

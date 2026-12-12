@@ -856,7 +856,7 @@ server_client_pane_border_side(struct window_pane *wp,
 
 	if (!window_pane_is_visible(fwp))
 		return (NULL);
-	if (window_pane_is_floating(fwp) &&
+	if (window_pane_is_unzoomed_float(fwp) &&
 	    window_pane_get_pane_lines(fwp) == PANE_LINES_NONE)
 		return (NULL);
 	if (window_pane_scrollbar_reserve(fwp)) {
@@ -880,18 +880,20 @@ server_client_pane_border_side(struct window_pane *wp,
 		if (px == bdr_right)
 			return ("Right");
 		/* Also check left border. */
-		if ((window_pane_is_floating(wp) || separate) && px == bdr_left)
+		if ((window_pane_is_unzoomed_float(wp) || separate) &&
+		    px == bdr_left) {
 			return ("Left");
+		}
 	}
 
 	/* Include the scrollbar in floating pane borders. */
-	if (window_pane_is_floating(fwp))
+	if (window_pane_is_unzoomed_float(fwp))
 		right_limit = bdr_right;
 	else
 		right_limit = fwp->xoff + fwp->sx;
 	if (px >= bdr_left && px <= right_limit) {
 		/* Cells beside floating bottom corners also resize. */
-		if (py == bdr_bottom && window_pane_is_floating(fwp)) {
+		if (py == bdr_bottom && window_pane_is_unzoomed_float(fwp)) {
 			if (px == bdr_left + 1)
 				return ("Left");
 			if (px == bdr_right - 1)
@@ -920,7 +922,8 @@ server_client_check_mouse_in_pane(struct window_pane *wp, int px, int py,
 
 	pane_status = window_pane_get_pane_status(wp);
 	sb_overlay = window_pane_scrollbar_overlay(wp);
-	separate = window_border_type_is_separate(w);
+	separate = window_border_type_is_separate(w) &&
+	    (~wp->flags & PANE_ZOOMED);
 
 	if (window_pane_scrollbar_visible(wp)) {
 		sb_w = wp->scrollbar_style.width;
@@ -996,7 +999,7 @@ server_client_check_mouse_in_pane(struct window_pane *wp, int px, int py,
 				return (KEYC_MOUSE_LOCATION_SCROLLBAR_SLIDER);
 			} else /* py > sl_bottom */
 				return (KEYC_MOUSE_LOCATION_SCROLLBAR_DOWN);
-		} else if ((separate || (window_pane_is_floating(wp) &&
+		} else if ((separate || (window_pane_is_unzoomed_float(wp) &&
 		    window_pane_get_pane_lines(wp) != PANE_LINES_NONE)) &&
 		    (px == bdr_left ||
 		    py == wp->yoff - 1 ||
@@ -1008,7 +1011,7 @@ server_client_check_mouse_in_pane(struct window_pane *wp, int px, int py,
 				*side = "Top";
 			else
 				*side = "Bottom";
-			if (!window_pane_is_floating(wp) &&
+			if (!window_pane_is_unzoomed_float(wp) &&
 			    server_client_outer_border(w, *side, px, py))
 				*side = NULL;
 			goto border;
@@ -1032,7 +1035,7 @@ server_client_check_mouse_in_pane(struct window_pane *wp, int px, int py,
 		}
 		if (*side != NULL) {
 			/* Tiled borders on the edge cannot be dragged. */
-			if (!window_pane_is_floating(bwp) &&
+			if (!window_pane_is_unzoomed_float(bwp) &&
 			    server_client_outer_border(w, *side, px, py))
 				*side = NULL;
 			goto border;
@@ -1537,7 +1540,7 @@ have_event:
 		    wp != w->active &&
 		    options_get_number(s->options, "focus-follows-mouse")) {
 			window_redraw_active_switch(w, wp);
-			window_set_active_pane(w, wp, 1);
+			window_focus_pane(w, wp, 1);
 			server_redraw_window_borders(w);
 			server_status_window(w);
 		}
@@ -2316,9 +2319,13 @@ server_client_loop(void)
 	RB_FOREACH(w, windows, &windows)
 		server_client_check_window_resize(w);
 
-	/* Notify modes that pane styles may have changed. */
+	/* Apply newly exposed pane sizes and notify modes of style changes. */
 	RB_FOREACH(w, windows, &windows) {
 		TAILQ_FOREACH(wp, &w->panes, entry) {
+			if ((wp->flags & PANE_RESIZEDEFERRED) &&
+			    window_pane_is_visible(wp)) {
+				layout_fix_panes(w, NULL);
+			}
 			if (wp->flags & PANE_STYLECHANGED) {
 				wme = TAILQ_FIRST(&wp->modes);
 				if (wme != NULL &&
@@ -2406,7 +2413,7 @@ server_client_check_pane_resize(struct window_pane *wp)
 	struct window_pane_resize	*r, *first, *last;
 	struct timeval			 tv = { .tv_usec = 250000 };
 
-	if (TAILQ_EMPTY(&wp->resize_queue))
+	if (TAILQ_EMPTY(&wp->resize_queue) || !window_pane_is_visible(wp))
 		return;
 
 	if (!event_initialized(&wp->resize_timer))

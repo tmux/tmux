@@ -81,17 +81,19 @@ cmd_split_window_exec(struct cmd *self, struct cmdq_item *item)
 	struct cmd_find_state	*current = cmdq_get_current(item);
 	struct cmd_find_state	*target = cmdq_get_target(item);
 	struct spawn_context	 sc = { 0 };
+	struct layout_edit	 edit = { 0 };
+	struct window		 preview;
 	struct client		*tc = cmdq_get_target_client(item);
 	struct session		*s = target->s;
 	struct winlink		*wl = target->wl;
-	struct window		*w = wl->window;
+	struct window		*w = wl->window, *layout = w;
 	struct window_pane	*wp = target->wp, *new_wp = NULL;
 	struct layout_cell	*lc = NULL;
 	struct event_payload	*ep;
 	struct cmd_find_state	 fs;
 	struct key_event	*event = cmdq_get_event(item);
-	int			 input, empty, is_floating, flags = 0;
-	int			 restore_zoom = 0;
+	int			 input, empty, is_floating, unzoom = 0;
+	int			 flags = 0;
 	const char		*template, *style, *value;
 	char			*cause = NULL, *cp, *title;
 	const struct options_table_entry *oe;
@@ -99,17 +101,12 @@ cmd_split_window_exec(struct cmd *self, struct cmdq_item *item)
 	enum pane_lines		 lines;
 	u_int			 count = args_count(args);
 
-	if (window_active_pane_is_over_zoom(w))
-		restore_zoom = 1;
-
 	if (cmd_get_entry(self) == &cmd_new_pane_entry)
 		is_floating = !args_has(args, 'L');
 	else {
-		if (!window_pane_is_visible(wp))
-			restore_zoom = 0;
-		if (!restore_zoom)
-			window_unzoom(w, 1);
-		is_floating = window_pane_is_floating(wp);
+		unzoom = !!(wp->flags & PANE_ZOOMED);
+		is_floating = window_pane_is_floating(wp) &&
+		    (~wp->layout_cell->flags & LAYOUT_CELL_ZOOMEDTILED);
 		flags |= SPAWN_SPLIT;
 	}
 
@@ -139,14 +136,14 @@ cmd_split_window_exec(struct cmd *self, struct cmdq_item *item)
 		flags |= SPAWN_FULLSIZE;
 	if (args_has(args, 'd'))
 		flags |= SPAWN_DETACHED;
-	if (args_has(args, 'Z'))
+	if (args_has(args, 'Z')) {
+		flags &= ~SPAWN_DETACHED;
 		flags |= SPAWN_ZOOM;
+	}
 	if (args_has(args, 'O'))
-		flags |= SPAWN_MODAL|SPAWN_FLOATOVERZOOM;
+		flags |= SPAWN_MODAL|SPAWN_ALWAYS_ON_TOP;
 	if (is_floating && args_has(args, 'A'))
-		flags |= SPAWN_FLOATOVERZOOM;
-	if ((w->flags & WINDOW_ZOOMED) && (flags & SPAWN_FLOATOVERZOOM))
-		restore_zoom = 1;
+		flags |= SPAWN_ALWAYS_ON_TOP;
 
 	input = args_has(args, 'I');
 	if (input || (count == 1 && *args_string(args, 0) == '\0'))
@@ -174,18 +171,31 @@ cmd_split_window_exec(struct cmd *self, struct cmdq_item *item)
 		}
 	}
 
-	if (flags & SPAWN_FLOATING) {
-		lc = layout_get_floating_cell(item, args, lines, w, wp, flags,
+	/* A split of a fullscreen pane uses its normal placement. */
+	if (unzoom) {
+		layout_edit_begin(&edit, &preview, w, wp, NULL);
+		layout = &preview;
+	}
+	if (is_floating) {
+		lc = layout_get_floating_cell(item, args, lines, layout, wp,
+		    flags, &cause);
+	} else {
+		lc = layout_get_tiled_cell(item, args, layout, wp, flags,
 		    &cause);
-	} else
-		lc = layout_get_tiled_cell(item, args, w, wp, flags, &cause);
+	}
+	if (unzoom) {
+		edit.root = preview.layout_root;
+		edit.sx = preview.sx;
+		edit.sy = preview.sy;
+	}
 	if (cause != NULL) {
+		layout_edit_finish(&edit, w, 0);
 		cmdq_error(item, "%s", cause);
 		free(cause);
-		if (restore_zoom)
-			window_pop_zoom(w);
 		return (CMD_RETURN_ERROR);
 	}
+	if (unzoom)
+		sc.edit = &edit;
 
 	sc.item = item;
 	sc.s = s;
@@ -208,6 +218,8 @@ cmd_split_window_exec(struct cmd *self, struct cmdq_item *item)
 	sc.flags = flags;
 
 	if ((new_wp = spawn_pane(&sc, &cause)) == NULL) {
+		if (sc.edit != NULL)
+			layout_edit_finish(&edit, w, 0);
 		cmdq_error(item, "create pane failed: %s", cause);
 		free(cause);
 		/*
@@ -290,7 +302,6 @@ cmd_split_window_exec(struct cmd *self, struct cmdq_item *item)
 	if (~flags & SPAWN_DETACHED)
 		cmd_find_from_winlink_pane(current, wl, new_wp, 0);
 
-	window_pop_zoom(w);
 	server_redraw_window(w);
 	server_redraw_session(s);
 
@@ -340,7 +351,6 @@ fail:
 			layout_close_pane(new_wp);
 		window_remove_pane(wp->window, new_wp);
 	}
-	window_pop_zoom(w);
 	if (sc.argv != NULL)
 		cmd_free_argv(sc.argc, sc.argv);
 	environ_free(sc.environ);

@@ -82,9 +82,8 @@ cmd_select_layout_exec(struct cmd *self, struct cmdq_item *item)
 	struct window_pane	*wp = target->wp;
 	const char		*layoutname;
 	char			*oldlayout, *cause = NULL;
-	int			 next, previous, layout, flags = 0;
-
-	server_unzoom_window(w);
+	int			 next, previous, spread, builtin, layout = -1;
+	int			 saved, unzoomed = 0, flags = 0;
 
 	next = (cmd_get_entry(self) == &cmd_next_layout_entry);
 	if (args_has(args, 'n'))
@@ -92,66 +91,61 @@ cmd_select_layout_exec(struct cmd *self, struct cmdq_item *item)
 	previous = (cmd_get_entry(self) == &cmd_previous_layout_entry);
 	if (args_has(args, 'p'))
 		previous = 1;
+	spread = args_has(args, 'E');
 
 	if (c != NULL &&
 	    (c->flags & CLIENT_CONTROL) &&
 	    (~c->flags & CLIENT_CONTROL_NEWLAYOUTS))
 		flags |= LAYOUT_CUSTOM_OLD_FORMAT;
-	oldlayout = w->old_layout;
-	w->old_layout = layout_dump(w, w->layout_root, flags);
-
-	if (next || previous) {
-		if (next)
-			layout_set_next(w);
-		else
-			layout_set_previous(w);
-		goto changed;
-	}
-
-	if (args_has(args, 'E')) {
-		layout_spread_out(wp);
-		goto changed;
-	}
 
 	if (args_count(args) != 0)
 		layoutname = args_string(args, 0);
 	else if (args_has(args, 'o'))
-		layoutname = oldlayout;
+		layoutname = w->old_layout;
 	else
 		layoutname = NULL;
 
-	if (!args_has(args, 'o')) {
+	if (!next && !previous && !spread && !args_has(args, 'o')) {
 		if (layoutname == NULL)
 			layout = w->lastlayout;
 		else
 			layout = layout_set_lookup(layoutname);
-		if (layout != -1) {
-			layout_set_select(w, layout);
-			goto changed;
-		}
 	}
 
-	if (layoutname != NULL) {
-		if (layout_parse(w, layoutname, &cause) == -1) {
-			cmdq_error(item, "%s: %s", cause, layoutname);
-			free(cause);
-			goto error;
-		}
-		goto changed;
+	/* Saved layouts are validated before changing the live window. */
+	builtin = next || previous || spread || layout != -1;
+	saved = !builtin && layoutname != NULL;
+	if (builtin)
+		unzoomed = (window_unzoom(w, 0) == 0);
+	else if (!saved)
+		server_unzoom_window(w);
+	oldlayout = layout_dump_window(w, flags);
+
+	if (next)
+		layout_set_next(w);
+	else if (previous)
+		layout_set_previous(w);
+	else if (spread)
+		layout_spread_out(wp);
+	else if (layout != -1)
+		layout_set_select(w, layout);
+	else if (saved && layout_parse(w, layoutname, &cause) != 0) {
+		cmdq_error(item, "%s: %s", cause, layoutname);
+		free(cause);
+		free(oldlayout);
+		return (CMD_RETURN_ERROR);
 	}
 
-	free(oldlayout);
-	return (CMD_RETURN_NORMAL);
-
-changed:
-	free(oldlayout);
+	free(w->old_layout);
+	w->old_layout = oldlayout;
+	if (!builtin && !saved)
+		return (CMD_RETURN_NORMAL);
+	if (unzoomed) {
+		window_reconcile_panes(w, NULL);
+		window_notify_zoom(w, 1);
+	}
 	recalculate_sizes();
 	server_redraw_window(w);
 	events_fire_window("window-layout-changed", w);
 	return (CMD_RETURN_NORMAL);
-
-error:
-	free(w->old_layout);
-	w->old_layout = oldlayout;
-	return (CMD_RETURN_ERROR);
 }

@@ -173,48 +173,26 @@ window_panes_add_area(struct window_panes_modedata *data,
 	area->sy = sy;
 }
 
+/* Get the pane rectangle within the preview. */
 static int
-window_panes_pane_floating(struct window_pane *wp)
-{
-	struct layout_cell	*lc = wp->saved_layout_cell;
-
-	if (lc == NULL)
-		lc = wp->layout_cell;
-	if (lc == NULL || (~lc->flags & LAYOUT_CELL_FLOATING))
-		return (0);
-	return (1);
-}
-
-static int
-window_panes_pane_visible(struct window_pane *wp)
-{
-	if (wp->saved_layout_cell != NULL)
-		return (1);
-	return (window_pane_is_visible(wp));
-}
-
-static int
-window_panes_get_geometry(struct window_pane *wp, struct layout_cell *root,
+window_panes_get_geometry(struct layout_cell *lc, struct layout_cell *root,
     u_int osx, u_int osy, u_int dsx, u_int dsy, u_int *xp, u_int *yp,
     u_int *sxp, u_int *syp)
 {
-	struct window		*w = wp->window;
-	struct layout_cell	*lc = wp->saved_layout_cell;
+	struct window_pane	*wp;
+	struct window		*w;
 	int			 status, xoff, yoff;
 	u_int			 x, y, sx, sy, x2, y2;
 
-	if (lc == NULL)
-		lc = wp->layout_cell;
 	if (lc == NULL || osx == 0 || osy == 0 || dsx == 0 || dsy == 0)
 		return (0);
+	wp = lc->wp;
+	w = wp->window;
 
-	/*
-	 * Single pane cannot zoom; the mode screen is already inside the
-	 * border, so fill it.
-	 */
-	if (wp->saved_layout_cell == NULL &&
+	/* An unzoomed single tile already draws inside its own border. */
+	if (window_zoomed_pane(w) == NULL &&
 	    window_border_type_is_separate(w) &&
-	    window_count_panes(w, 0) == 1) {
+	    layout_cell_is_tiled(lc) && window_count_panes(w, 0) == 1) {
 		*xp = 0;
 		*yp = 0;
 		*sxp = dsx;
@@ -423,12 +401,7 @@ window_panes_mark_pane_status_borders(u_char *map, struct window *w,
 		return;
 
 	TAILQ_FOREACH(wp, &w->panes, entry) {
-		if (!window_panes_pane_visible(wp))
-			continue;
-
-		lc = wp->saved_layout_cell;
-		if (lc == NULL)
-			lc = wp->layout_cell;
+		lc = layout_find_pane_cell(root, wp);
 		if (lc == NULL ||
 		    !layout_add_horizontal_border(root, lc, status))
 			continue;
@@ -452,13 +425,15 @@ window_panes_mark_pane_border_separate(u_char *map, struct window *w,
     struct layout_cell *root, u_int osx, u_int osy, u_int dsx, u_int dsy)
 {
 	struct window_pane	*wp;
+	struct layout_cell	*lc;
 	u_int			 x, y, sx, sy;
 	int			 left, right, top, bottom;
 
 	TAILQ_FOREACH(wp, &w->panes, entry) {
-		if (window_panes_pane_floating(wp))
+		lc = layout_find_pane_cell(root, wp);
+		if (!layout_cell_is_tiled(lc))
 			continue;
-		if (!window_panes_get_geometry(wp, root, osx, osy, dsx, dsy, &x,
+		if (!window_panes_get_geometry(lc, root, osx, osy, dsx, dsy, &x,
 		    &y, &sx, &sy))
 			continue;
 
@@ -487,14 +462,9 @@ window_panes_mark_pane_border_separate(u_char *map, struct window *w,
 }
 
 static int
-window_panes_get_floating_borders(struct window_pane *wp, u_int osx, u_int osy,
+window_panes_get_floating_borders(struct layout_cell *lc, u_int osx, u_int osy,
     u_int dsx, u_int dsy, int *xp, int *yp, int *x2p, int *y2p)
 {
-	struct layout_cell	*lc;
-
-	lc = wp->saved_layout_cell;
-	if (lc == NULL)
-		lc = wp->layout_cell;
 	if (lc == NULL || (~lc->flags & LAYOUT_CELL_FLOATING))
 		return (0);
 
@@ -512,14 +482,15 @@ window_panes_get_floating_borders(struct window_pane *wp, u_int osx, u_int osy,
 }
 
 static int
-window_panes_clip_floating_pane(struct window_pane *wp, u_int osx, u_int osy,
+window_panes_clip_floating_pane(struct layout_cell *lc, u_int osx, u_int osy,
     u_int dsx, u_int dsy, u_int *xp, u_int *yp, u_int *sxp, u_int *syp)
 {
 	int	x, y, x2, y2, bx, by, bx2, by2;
 
-	if (!window_panes_get_floating_borders(wp, osx, osy, dsx, dsy, &x, &y,
-	    &x2, &y2))
+	if (!window_panes_get_floating_borders(lc, osx, osy, dsx, dsy, &x, &y,
+	    &x2, &y2)) {
 		return (1);
+	}
 
 	bx = *xp;
 	by = *yp;
@@ -676,11 +647,10 @@ window_panes_draw_borders(struct screen_write_ctx *ctx, struct window *w,
 		return;
 
 	map = xcalloc(dsx, dsy);
-	if (window_border_type_is_separate(w) &&
-	    window_count_panes(w, 0) > 1) {
+	if (window_border_type_is_separate(w)) {
 		window_panes_mark_pane_border_separate(map, w, lc, osx, osy, dsx,
 		    dsy);
-	} else if (!window_border_type_is_separate(w)) {
+	} else {
 		window_panes_mark_borders_cell(map, lc, osx, osy, dsx, dsy);
 		window_panes_mark_pane_status_borders(map, w, lc, osx, osy, dsx,
 		    dsy);
@@ -705,7 +675,7 @@ window_panes_draw_borders(struct screen_write_ctx *ctx, struct window *w,
 
 static void
 window_panes_draw_floating_border(struct screen_write_ctx *ctx,
-    struct window_pane *wp, const struct grid_cell *gc, u_int osx, u_int osy,
+    struct layout_cell *lc, const struct grid_cell *gc, u_int osx, u_int osy,
     u_int dsx, u_int dsy)
 {
 	struct grid_cell	 border_gc;
@@ -715,9 +685,10 @@ window_panes_draw_floating_border(struct screen_write_ctx *ctx,
 
 	if (dsx == 0 || dsy == 0)
 		return;
-	if (!window_panes_get_floating_borders(wp, osx, osy, dsx, dsy, &x, &y,
-	    &x2, &y2))
+	if (!window_panes_get_floating_borders(lc, osx, osy, dsx, dsy, &x, &y,
+	    &x2, &y2)) {
 		return;
+	}
 
 	map = xcalloc(dsx, dsy);
 	window_panes_mark_hline(map, dsx, dsy, x, x2 + 1, y);
@@ -743,14 +714,15 @@ window_panes_draw_floating_border(struct screen_write_ctx *ctx,
 
 static void
 window_panes_clear_floating_area(struct screen_write_ctx *ctx,
-    struct window_pane *wp, u_int osx, u_int osy, u_int dsx, u_int dsy)
+    struct layout_cell *lc, u_int osx, u_int osy, u_int dsx, u_int dsy)
 {
 	struct grid_cell	gc;
 	int			x, y, x2, y2, xx, yy;
 
-	if (!window_panes_get_floating_borders(wp, osx, osy, dsx, dsy, &x, &y,
-	    &x2, &y2))
+	if (!window_panes_get_floating_borders(lc, osx, osy, dsx, dsy, &x, &y,
+	    &x2, &y2)) {
 		return;
+	}
 
 	memcpy(&gc, &grid_default_cell, sizeof gc);
 	if (x < 0)
@@ -889,20 +861,21 @@ window_panes_draw_number(struct window_panes_modedata *data,
 
 static void
 window_panes_draw_pane(struct window_panes_modedata *data,
-    struct screen_write_ctx *ctx, struct window_pane *wp,
+    struct screen_write_ctx *ctx, struct layout_cell *lc,
     struct layout_cell *root, u_int osx, u_int osy, u_int dsx, u_int dsy)
 {
+	struct window_pane	*wp = lc->wp;
 	struct screen		*s = (wp == data->wp ? &wp->base : wp->screen);
 	u_int			 pane, x, y, sx, sy;
 
-	if (!window_panes_pane_visible(wp))
+	if (!window_panes_get_geometry(lc, root, osx, osy, dsx, dsy, &x, &y,
+	    &sx, &sy)) {
 		return;
-	if (!window_panes_get_geometry(wp, root, osx, osy, dsx, dsy, &x, &y,
-	    &sx, &sy))
+	}
+	if (!window_panes_clip_floating_pane(lc, osx, osy, dsx, dsy, &x, &y,
+	    &sx, &sy)) {
 		return;
-	if (!window_panes_clip_floating_pane(wp, osx, osy, dsx, dsy, &x, &y,
-	    &sx, &sy))
-		return;
+	}
 	if (window_pane_index(wp, &pane) != 0)
 		return;
 	window_panes_add_area(data, wp, x, y, sx, sy);
@@ -927,7 +900,7 @@ window_panes_draw_screen(struct window_mode_entry *wme)
 	struct window			*w;
 	struct window_pane		*wp;
 	struct screen_write_ctx		 ctx;
-	struct layout_cell		*root;
+	struct layout_cell		*root, *lc;
 	struct grid_cell		 border_gc;
 	u_int				 osx, osy, sx, sy;
 
@@ -935,11 +908,11 @@ window_panes_draw_screen(struct window_mode_entry *wme)
 		return;
 	if (!window_panes_get_source(data, NULL, NULL, &w))
 		return;
-	root = w->saved_layout_root;
-	if (root == NULL)
-		root = w->layout_root;
-	if (root == NULL)
+	if (w->layout_root == NULL)
 		return;
+	root = w->layout_root;
+	if (window_zoomed_pane(w) != NULL)
+		root = layout_unzoomed_copy(w);
 
 	osx = root->g.sx;
 	osy = root->g.sy;
@@ -950,21 +923,25 @@ window_panes_draw_screen(struct window_mode_entry *wme)
 	screen_write_start(&ctx, &data->screen);
 	screen_write_clearscreen(&ctx, 8);
 	TAILQ_FOREACH(wp, &w->panes, entry) {
-		if (window_panes_pane_floating(wp))
+		lc = layout_find_pane_cell(root, wp);
+		if (lc->flags & LAYOUT_CELL_FLOATING)
 			continue;
-		window_panes_draw_pane(data, &ctx, wp, root, osx, osy, sx, sy);
+		window_panes_draw_pane(data, &ctx, lc, root, osx, osy, sx, sy);
 	}
 	window_panes_get_border_cell(data, &border_gc);
 	window_panes_draw_borders(&ctx, w, root, &border_gc, osx, osy, sx, sy);
 	TAILQ_FOREACH_REVERSE(wp, &w->z_index, window_panes_zindex, zentry) {
-		if (!window_panes_pane_floating(wp))
+		lc = layout_find_pane_cell(root, wp);
+		if (~lc->flags & LAYOUT_CELL_FLOATING)
 			continue;
-		window_panes_clear_floating_area(&ctx, wp, osx, osy, sx, sy);
-		window_panes_draw_pane(data, &ctx, wp, root, osx, osy, sx, sy);
-		window_panes_draw_floating_border(&ctx, wp, &border_gc, osx,
+		window_panes_clear_floating_area(&ctx, lc, osx, osy, sx, sy);
+		window_panes_draw_pane(data, &ctx, lc, root, osx, osy, sx, sy);
+		window_panes_draw_floating_border(&ctx, lc, &border_gc, osx,
 		    osy, sx, sy);
 	}
 	screen_write_stop(&ctx);
+	if (root != w->layout_root)
+		layout_free_cell(root, 0);
 
 	data->wp->flags |= PANE_REDRAW;
 }
@@ -1049,10 +1026,13 @@ window_panes_init(struct window_mode_entry *wme, struct cmdq_item *item,
 	data->ignore_keys = args_has(args, 'N');
 
 	window_panes_set_preview(data);
-	if (args_has(args, 'Z'))
+	if (args_has(args, 'Z') ||
+	    (window_border_type_is_separate(w) &&
+	    layout_cell_is_tiled(wp->layout_cell) &&
+	    window_count_panes(w, 1) == 1))
 		data->zoomed = -1;
 	else {
-		data->zoomed = (w->flags & WINDOW_ZOOMED);
+		data->zoomed = (wp->flags & PANE_ZOOMED);
 		if (!data->zoomed && window_zoom(wp) == 0)
 			server_redraw_window(w);
 	}
@@ -1077,7 +1057,7 @@ window_panes_free(struct window_mode_entry *wme)
 	evtimer_del(&data->timer);
 
 	if (data->zoomed == 0)
-		server_unzoom_window(w);
+		window_unzoom_pane(wme->wp, 1);
 	server_redraw_window(w);
 	server_redraw_window_borders(w);
 	server_status_window(w);
@@ -1231,8 +1211,6 @@ window_panes_key(struct window_mode_entry *wme, struct client *c,
 		return;
 	}
 
-	if (wp->window->flags & WINDOW_ZOOMED)
-		window_unzoom(wp->window, 1);
 	window_panes_run_command(data, c, target);
 	window_pane_reset_mode(wp);
 }

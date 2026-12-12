@@ -91,7 +91,7 @@ for cmd in join-pane move-pane; do
 	# Round-trip the floating pane out to a stash session and back.
 	run new-session -d -s stash -x 80 -y 24 'exec cat'
 	run break-pane -d -s "$stash_p" -t stash:
-	check "$stash_p" '#{session_name}:#{pane_floating_flag}' 'stash:0'
+	check "$stash_p" '#{session_name}:#{pane_floating_flag}' 'stash:1'
 	run "$cmd" -W -s "$stash_p" -t "$left" -x 50% -y 50% -X 10% -Y 10%
 	check "$stash_p" '#{session_name}:#{pane_floating_flag}' 'main:1'
 	check "$stash_p" "$geometry" '38:10:9:3'
@@ -118,8 +118,7 @@ check "$stash_p" '#{window_id}:#{pane_floating_flag}' "$small_w:1"
 check "$small_p" '#{pane_width}:#{pane_height}' '2:2'
 run kill-window -t "$small_w"
 
-# -A floats above a zoomed target window without unzooming it; without -A
-# the target window is unzoomed and PANE_FLOATOVERZOOM is cleared.
+# Joining a float leaves fullscreen panes in place.
 run select-pane -t "$left"
 run resize-pane -Z -t "$left"
 check "$left" '#{window_zoomed_flag}:#{pane_zoomed_flag}' '1:1'
@@ -138,7 +137,7 @@ check "$left" '#{window_zoomed_flag}' 0
 check "$stash_p" "#{pane_floating_flag}:$geometry" '1:18:4:6:3'
 
 # Move the -A float to a stash window, re-zoom main:0, and pull it back with
-# -A -d (staying detached on the zoomed pane) then without -A (unzooming).
+# -A -d (staying detached on the zoomed pane) then without -A (ordinary floating).
 run new-session -d -s stash -x 80 -y 24 'exec cat'
 run break-pane -d -s "$stash_p" -t stash:
 run select-pane -t "$left"
@@ -150,9 +149,9 @@ check "$stash_p" "$geometry" '22:6:5:3'
 
 run break-pane -d -s "$stash_p" -t stash:
 run select-pane -t "$left"
-run resize-pane -Z -t "$left"
 run join-pane -W -s "$stash_p" -t "$left" -x 20 -y 6 -X 5 -Y 2
-check "$left" '#{window_zoomed_flag}' 0
+check "$left" '#{window_zoomed_flag}' 1
+run resize-pane -Z -t "$left"
 check "$stash_p" '#{pane_floating_flag}:#{pane_active}' '1:1'
 check "$stash_p" '#{m:*A*,#{pane_flags}}' 0
 run kill-pane -t "$stash_p"

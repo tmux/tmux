@@ -41,77 +41,83 @@ const struct cmd_entry cmd_rotate_window_entry = {
 	.exec = cmd_rotate_window_exec
 };
 
+/* Layout cells in pane list order and stacking order during rotation. */
+struct cmd_rotate_window_slot {
+	struct layout_cell	*cell;   /* original pane list position */
+	struct layout_cell	*stack;  /* original stack position */
+};
+
+/* Rotate tiles, including the tiled positions temporarily shown fullscreen. */
 static enum cmd_retval
 cmd_rotate_window_exec(struct cmd *self, struct cmdq_item *item)
 {
-	struct args		*args = cmd_get_args(self);
-	struct cmd_find_state	*current = cmdq_get_current(item);
-	struct cmd_find_state	*target = cmdq_get_target(item);
-	struct winlink		*wl = target->wl;
-	struct window		*w = wl->window;
-	struct window_pane	*wp, *wp2;
-	struct layout_cell	*lc;
-	u_int			 sx, sy, xoff, yoff;
+	struct args			*args = cmd_get_args(self);
+	struct cmd_find_state		*current = cmdq_get_current(item);
+	struct winlink			*wl = cmdq_get_target(item)->wl;
+	struct window			*w = wl->window;
+	struct window_pane		*wp, *first = NULL, *previous;
+	struct layout_cell		*lc, *active;
+	struct cmd_rotate_window_slot	*slots;
+	u_int				 i, n;
 
-	window_push_zoom(w, 0, args_has(args, 'Z'));
+	if (!args_has(args, 'Z'))
+		window_unzoom(w, 1);
+	active = w->active->layout_cell;
+	n = window_count_panes(w, 1);
+	slots = xcalloc(n, sizeof *slots);
 
-	if (args_has(args, 'D')) {
-		wp = TAILQ_LAST(&w->panes, window_panes);
-		TAILQ_REMOVE(&w->panes, wp, entry);
-		TAILQ_INSERT_HEAD(&w->panes, wp, entry);
-
+	/* Keep each stack position attached to its original layout cell. */
+	i = 0;
+	TAILQ_FOREACH(wp, &w->z_index, zentry)
+		slots[i++].stack = wp->layout_cell;
+	previous = NULL;
+	TAILQ_FOREACH(wp, &w->panes, entry) {
 		lc = wp->layout_cell;
-		xoff = wp->xoff; yoff = wp->yoff;
-		sx = wp->sx; sy = wp->sy;
-		TAILQ_FOREACH(wp, &w->panes, entry) {
-			if ((wp2 = TAILQ_NEXT(wp, entry)) == NULL)
-				break;
-			wp->layout_cell = wp2->layout_cell;
-			if (wp->layout_cell != NULL)
-				wp->layout_cell->wp = wp;
-			wp->xoff = wp2->xoff; wp->yoff = wp2->yoff;
-			window_pane_resize(wp, wp2->sx, wp2->sy);
+		if (!layout_cell_is_tiled(lc) &&
+		    (~lc->flags & LAYOUT_CELL_ZOOMEDTILED)) {
+			continue;
 		}
-		wp->layout_cell = lc;
-		if (wp->layout_cell != NULL)
-			wp->layout_cell->wp = wp;
-		wp->xoff = xoff; wp->yoff = yoff;
-		window_pane_resize(wp, sx, sy);
-
-		if ((wp = TAILQ_PREV(w->active, window_panes, entry)) == NULL)
-			wp = TAILQ_LAST(&w->panes, window_panes);
-	} else {
-		wp = TAILQ_FIRST(&w->panes);
-		TAILQ_REMOVE(&w->panes, wp, entry);
-		TAILQ_INSERT_TAIL(&w->panes, wp, entry);
-
-		lc = wp->layout_cell;
-		xoff = wp->xoff; yoff = wp->yoff;
-		sx = wp->sx; sy = wp->sy;
-		TAILQ_FOREACH_REVERSE(wp, &w->panes, window_panes, entry) {
-			if ((wp2 = TAILQ_PREV(wp, window_panes, entry)) == NULL)
-				break;
-			wp->layout_cell = wp2->layout_cell;
-			if (wp->layout_cell != NULL)
-				wp->layout_cell->wp = wp;
-			wp->xoff = wp2->xoff; wp->yoff = wp2->yoff;
-			window_pane_resize(wp, wp2->sx, wp2->sy);
-		}
-		wp->layout_cell = lc;
-		if (wp->layout_cell != NULL)
-			wp->layout_cell->wp = wp;
-		wp->xoff = xoff; wp->yoff = yoff;
-		window_pane_resize(wp, sx, sy);
-
-		if ((wp = TAILQ_NEXT(w->active, entry)) == NULL)
-			wp = TAILQ_FIRST(&w->panes);
+		if (previous == NULL)
+			first = wp;
+		else if (args_has(args, 'D'))
+			lc->wp = previous;
+		else
+			previous->layout_cell->wp = wp;
+		previous = wp;
+	}
+	if (first != NULL) {
+		if (args_has(args, 'D'))
+			first->layout_cell->wp = previous;
+		else
+			previous->layout_cell->wp = first;
 	}
 
-	window_set_active_pane(w, wp, 1);
-	cmd_find_from_winlink_pane(current, wl, wp, 0);
-	window_pop_zoom(w);
-	redraw_invalidate_scene(w);
-	server_redraw_window(w);
+	/* Save the cells in pane order before changing their back pointers. */
+	i = 0;
+	TAILQ_FOREACH(wp, &w->panes, entry)
+		slots[i++].cell = wp->layout_cell;
+	TAILQ_INIT(&w->panes);
+	TAILQ_INIT(&w->z_index);
+	for (i = 0; i < n; i++) {
+		wp = slots[i].stack->wp;
+		TAILQ_INSERT_TAIL(&w->z_index, wp, zentry);
+	}
+	for (i = 0; i < n; i++) {
+		lc = slots[i].cell;
+		wp = lc->wp;
+		TAILQ_INSERT_TAIL(&w->panes, wp, entry);
+		wp->layout_cell = lc;
+		if (lc->flags & LAYOUT_CELL_ZOOMEDTILED)
+			wp->flags |= PANE_ZOOMED;
+		else if (layout_cell_is_tiled(lc))
+			wp->flags &= ~PANE_ZOOMED;
+	}
+	free(slots);
 
+	/* Apply pane stacking rules before choosing focus or resizing. */
+	window_fix_pane_stack(w);
+	window_reconcile_panes(w, active->wp);
+	cmd_find_from_winlink_pane(current, wl, w->active, 0);
+	server_redraw_window(w);
 	return (CMD_RETURN_NORMAL);
 }
