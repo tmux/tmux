@@ -65,10 +65,16 @@ open_prompt wide-選 || exit 1
 $TMUX2 send-keys Tab || exit 1
 wait_for_text 'cmd wide-選 字 詞' $TMUX2 capture-pane -p || exit 1
 
-# With only one column left for 詞, the whole character is clipped.
+# With only one column left for 詞, clicking the blank cell selects nothing.
 $TMUX2 resize-window -x 16 || exit 1
 wait_for_output 'cmd wide-選 字' $TMUX2 capture-pane -p -S 23 -E 23 || exit 1
+click_column 16 || exit 1
+$TMUX2 send-keys Enter || exit 1
+wait_for_output 'wide-選' $TMUX show -gv @result || exit 1
+
 $TMUX2 resize-window -x 80 || exit 1
+open_prompt wide-選 || exit 1
+$TMUX2 send-keys Tab || exit 1
 wait_for_text 'cmd wide-選 字 詞' $TMUX2 capture-pane -p || exit 1
 
 # Either cell of the suffix belongs to its match. Click the second cell.
