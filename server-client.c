@@ -1777,12 +1777,16 @@ server_client_end_paste(struct client *c)
 	c->paste_prompt = NULL;
 }
 
-/* End a paste early and ignore any of its keys still queued. */
+/*
+ * End a paste early and ignore every paste key still queued, which then no
+ * longer counts as queued.
+ */
 void
 server_client_abort_paste(struct client *c)
 {
 	server_client_end_paste(c);
 	c->paste_valid = c->paste_next + 1;
+	c->paste_queued = 0;
 }
 
 /*
@@ -1998,11 +2002,17 @@ server_client_paste_text(struct client *c, struct key_event *event)
 	}
 }
 
-/* Handle a key from a bracketed paste, in key order. */
+/*
+ * Handle a key from a bracketed paste, in key order. Text and the end act only
+ * on their own paste.
+ */
 static void
 server_client_deliver_paste(struct client *c, struct key_event *event)
 {
 	if (event->paste < c->paste_valid)
+		return;
+	if ((event->key & KEYC_MASK_KEY) != KEYC_PASTE_START &&
+	    event->paste != c->paste_open)
 		return;
 	switch (event->key & KEYC_MASK_KEY) {
 	case KEYC_PASTE_START:
@@ -2020,7 +2030,9 @@ server_client_deliver_paste(struct client *c, struct key_event *event)
 
 /*
  * Handle a paste key now if its paste goes to a popup, menu or prompt, which
- * take keys immediately. Returns 0 if it must wait for its turn in the queue.
+ * take keys immediately. A paste starts only once the keys queued before it are
+ * handled or aborted, and its other keys go only while it is open. Returns 0
+ * if it must wait for its turn in the queue.
  */
 static int
 server_client_paste_now(struct client *c, struct key_event *event)
@@ -2032,10 +2044,15 @@ server_client_paste_now(struct client *c, struct key_event *event)
 	if (c->session == NULL || (c->flags & CLIENT_UNATTACHEDFLAGS))
 		return (0);
 
-	if ((event->key & KEYC_MASK_KEY) == KEYC_PASTE_START)
+	if ((event->key & KEYC_MASK_KEY) == KEYC_PASTE_START) {
+		if (c->paste_handled != event->paste_ahead)
+			return (0);
 		server_client_paste_target(c, &wp, &now);
-	else
+	} else {
+		if (event->paste != c->paste_open)
+			return (0);
 		now = c->paste_now;
+	}
 	if (!now)
 		return (0);
 	server_client_deliver_paste(c, event);
@@ -2157,8 +2174,12 @@ server_client_key_callback(struct cmdq_item *item, void *data)
 	else
 		c = cmdq_get_client(item);
 	s = c->session;
-	if (event->paste && c->paste_queued != 0)
+	if (event->paste != 0 &&
+	    event->paste >= c->paste_valid &&
+	    c->paste_queued != 0) {
 		c->paste_queued--;
+		c->paste_handled++;
+	}
 
 	/* Check the client is good to accept input. */
 	if (s == NULL || (c->flags & CLIENT_UNATTACHEDFLAGS))
@@ -2482,7 +2503,8 @@ server_client_handle_key0(struct client *c, struct key_event *event,
 	/*
 	 * Keys from a bracketed paste, marked by the tty, go where the paste
 	 * started and nothing else may act on them. Number them so a paste
-	 * that is aborted can ignore its queued keys. A queued paste key is
+	 * that is aborted can ignore its keys, and note how many keys were
+	 * queued before each so it can wait for them. A queued paste key is
 	 * handled when offered to a waiting prompt or when its turn comes.
 	 */
 	if (event->paste) {
@@ -2492,9 +2514,10 @@ server_client_handle_key0(struct client *c, struct key_event *event,
 		}
 		if ((event->key & KEYC_MASK_KEY) == KEYC_PASTE_START)
 			c->paste_next++;
-		if (c->paste_next == 0)
+		if (c->paste_next == 0 || c->paste_next < c->paste_valid)
 			return (0);
 		event->paste = c->paste_next;
+		event->paste_ahead = c->paste_handled + c->paste_queued;
 		server_client_update_activity(c);
 		if (c->paste_queued == 0 && server_client_paste_now(c, event))
 			return (0);

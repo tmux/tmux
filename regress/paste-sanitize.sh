@@ -332,6 +332,54 @@ read_all outer "$CLIENT"
 send_to outer2 '\003'
 assert_bytes pane 'a\033[200~bc\033[201~d'
 
+# A paste waits behind an earlier paste queued there, even if a prompt opens on
+# its client in between.
+start
+second_client
+$INNER bind-key -n F12 command-prompt -t "$CLIENT2" -p 'RemoteQ>' \
+    'set -g @x yes' || exit 1
+send '\033[24~'
+wait_for_text 'RemoteQ>' $OUTER capture-pane -p -t outer2 ||
+    fail 'no remote prompt'
+send '\033[200~ab\033[201~'
+read_all outer "$CLIENT"
+$INNER command-prompt -b -t "$CLIENT" -p 'Q>' 'set -g @x "%%"' || exit 1
+send '\033[200~cd\033[201~'
+read_all outer "$CLIENT"
+$INNER send-keys -K -c "$CLIENT" C-c || exit 1
+send_to outer2 '\003'
+assert_bytes pane '\033[200~ab\033[201~\033[200~cd\033[201~'
+
+# Pastes queued behind a command that opens a prompt go into it in order.
+start
+$INNER bind-key -n F12 wait-for gate '\;' \
+    command-prompt -p 'Q>' 'set -g @x "%%"' || exit 1
+send '\033[24~\033[200~ab\033[201~\033[200~cd\033[201~'
+read_all outer "$CLIENT"
+$INNER wait-for -S gate || exit 1
+screen_has 'Q> abcd'
+send '\r'
+wait_for_output abcd option || fail "prompt got $(option)"
+send 'z'
+assert_bytes pane 'z'
+
+# A queued paste ended by a lock does not hold up the next one.
+start
+$INNER set-option -g lock-command true || exit 1
+$INNER bind-key -n F12 wait-for gate '\;' \
+    command-prompt -p 'Q>' 'set -g @x "%%"' || exit 1
+send '\033[24~\033[200~ab\033[201~'
+read_all outer "$CLIENT"
+$INNER lock-client -t "$CLIENT" || exit 1
+$INNER wait-for -S gate || exit 1
+screen_has 'Q>'
+send '\033[200~cd\033[201~'
+screen_has 'Q> cd'
+send '\r'
+wait_for_output cd option || fail "prompt got $(option)"
+send 'z'
+assert_bytes pane 'z'
+
 # A paste is dropped if its client loses its session while the paste waits
 # behind another client's prompt.
 start

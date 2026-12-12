@@ -1850,6 +1850,7 @@ struct key_event {
 	size_t			 len;
 
 	uint64_t		 paste;
+	uint64_t		 paste_ahead;
 };
 
 /* Two cached RGB expansions per hash bucket. */
@@ -2538,6 +2539,7 @@ struct client {
 	key_code		 last_key;
 
 	u_int			 paste_queued;
+	uint64_t		 paste_handled;
 	uint64_t		 paste_next;
 	uint64_t		 paste_valid;
 	uint64_t		 paste_open;
