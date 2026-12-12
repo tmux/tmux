@@ -788,9 +788,11 @@ window_activate_pane(struct window *w, struct window_pane *wp, int notify,
 		 * not zoomed can only be reached by unzooming (any floats
 		 * stay); anything else can be raised above the zoom.
 		 */
-		if (window_pane_is_floating(wp))
+		if (window_pane_is_floating(wp)) {
 			window_raise_pane(wp);
-		else {
+			if (!window_pane_is_visible(wp))
+				return (0);
+		} else {
 			window_unzoom(w, 1);
 			unzoomed = 1;
 		}
@@ -1133,6 +1135,7 @@ window_unzoom_one(struct window_pane *wp)
 	wp->flags &= ~PANE_ZOOMED;
 	if (lc->flags & LAYOUT_CELL_ZOOMEDTILED) {
 		lc->flags &= ~LAYOUT_CELL_ZOOMEDTILED;
+		lc->zoom_order = 0;
 		layout_insert_tile(w, lc);
 		TAILQ_REMOVE(&w->z_index, wp, zentry);
 		TAILQ_INSERT_TAIL(&w->z_index, wp, zentry);
@@ -1168,30 +1171,48 @@ window_unzoom_finish(struct window *w, int notify)
 	redraw_invalidate_scene(w);
 }
 
-/* Float a pane fullscreen, remembering whether to return it to the tiles. */
-int
-window_zoom(struct window_pane *wp)
+/* Prepare the fullscreen cell before updating focus and stacking. */
+void
+window_zoom_place(struct window_pane *wp)
 {
 	struct window		*w = wp->window;
 	struct layout_cell	*lc = wp->layout_cell;
-	int			 was_zoomed;
+	struct window_pane	*other;
 
-	if ((wp->flags & PANE_ZOOMED) || lc == NULL)
-		return (-1);
-	was_zoomed = (window_zoomed_pane(w) != NULL);
-	if (window_pane_is_floating(wp))
-		memcpy(&lc->fg, &lc->g, sizeof lc->fg);
-	else {
+	if (!window_pane_is_floating(wp)) {
+		/* Restore departures in reverse order, independently of z-index. */
+		lc->zoom_order = 0;
+		TAILQ_FOREACH(other, &w->panes, entry) {
+			if (other->layout_cell->zoom_order > lc->zoom_order)
+				lc->zoom_order = other->layout_cell->zoom_order;
+		}
+		lc->zoom_order++;
 		layout_remove_tile(w, lc);
-		lc->flags |= LAYOUT_CELL_FLOATING;
-		lc->flags |= LAYOUT_CELL_ZOOMEDTILED;
-	}
+		lc->flags |= LAYOUT_CELL_FLOATING|LAYOUT_CELL_ZOOMEDTILED;
+	} else if (~lc->flags & LAYOUT_CELL_ZOOMEDTILED)
+		memcpy(&lc->fg, &lc->g, sizeof lc->fg);
 	wp->flags |= PANE_ZOOMED;
 	layout_set_size(lc, w->sx, w->sy, 0, 0);
+}
+
+/* Float a pane fullscreen and focus it if it is exposed. */
+int
+window_zoom(struct window_pane *wp)
+{
+	struct window	*w = wp->window;
+	int		 was_zoomed;
+
+	if ((wp->flags & PANE_ZOOMED) || wp->layout_cell == NULL)
+		return (-1);
+	was_zoomed = (window_zoomed_pane(w) != NULL);
+	window_zoom_place(wp);
 	window_raise_pane(wp);
 	layout_fix_offsets(w);
 	layout_fix_panes(w, NULL);
-	window_set_active_pane(w, wp, 1);
+	if (window_pane_is_visible(wp))
+		window_focus_pane(w, wp, 1);
+	else
+		window_fix_pane_focus(w);
 
 	if (!was_zoomed)
 		events_fire_window("window-zoomed", w);
@@ -1218,7 +1239,14 @@ int
 window_unzoom(struct window *w, int notify)
 {
 	struct window_pane	*wp, *next;
+	struct layout_cell	**tiles;
+	u_int			 i, n;
 	int			 changed = 0;
+
+	tiles = layout_zoomed_tiles(w, &n);
+	for (i = 0; i < n; i++)
+		window_unzoom_one(tiles[i]->wp);
+	free(tiles);
 
 	TAILQ_FOREACH_SAFE(wp, &w->z_index, zentry, next) {
 		if (wp->flags & PANE_ZOOMED) {
@@ -1226,7 +1254,7 @@ window_unzoom(struct window *w, int notify)
 			changed = 1;
 		}
 	}
-	if (!changed)
+	if (!changed && n == 0)
 		return (-1);
 	window_unzoom_finish(w, notify);
 	return (0);
@@ -1249,7 +1277,7 @@ window_zoomed_pane(struct window *w)
 void
 window_zoom_move(struct window_pane *from, struct window_pane *to)
 {
-	if (from == to)
+	if (from == to || (to->flags & PANE_ZOOMED))
 		return;
 	window_unzoom_pane(from, 1);
 	window_zoom(to);

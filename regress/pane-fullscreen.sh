@@ -244,4 +244,42 @@ check %3 '#{pane_active}:#{pane_zoomed_flag}' '1:1'
 run selectp -ZL
 check %2 '#{pane_active}:#{pane_zoomed_flag}' '1:1'
 
+# Reordering fullscreen panes must preserve the underlying tiled allocation.
+reset
+before=$(geometry)
+legacy=$($TMUX -C display -p '#{window_layout}' | sed '/^%/d')
+for p in "$A" "$B" "$C"; do
+	run resize-pane -Z -t "$p"
+done
+run move-pane -t "$C" -P back
+[ "$($TMUX -C display -p '#{window_layout}' | sed '/^%/d')" = "$legacy" ] ||
+    fail 'reordering fullscreen panes changed the legacy tiled layout'
+saved=$(run display -p '#{window_layout}')
+run select-layout "$saved"
+[ "$(run display -p '#{window_layout}')" = "$saved" ] ||
+    fail 'layout reload changed reordered fullscreen panes'
+run resize-pane -aZ
+[ "$(geometry)" = "$before" ] ||
+    fail 'reordering fullscreen panes changed the restored allocation'
+
+# Selecting a fullscreen pane with -Z raises it without clearing other zooms.
+for p in "$A" "$B" "$C"; do
+	run resize-pane -Z -t "$p"
+done
+run select-pane -Z -t "$A"
+check "$A" '#{pane_active}:#{pane_z}' '1:0'
+for p in "$A" "$B" "$C"; do
+	check "$p" '#{pane_zoomed_flag}' 1
+done
+run resize-pane -aZ
+
+# A new fullscreen pane behind an always-on-top fullscreen cannot take focus.
+X=$(run new-pane -AdPF '#{pane_id}') || exit 1
+run resize-pane -Z -t "$X"
+run resize-pane -Z -t "$A"
+check "$X" '#{pane_active}:#{pane_z}' '1:0'
+check "$A" '#{pane_active}:#{pane_zoomed_flag}' '0:1'
+run select-pane -Z -t "$A"
+check "$X" '#{pane_active}:#{pane_zoomed_flag}' '1:1'
+
 exit 0

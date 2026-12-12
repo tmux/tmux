@@ -754,6 +754,27 @@ for flags in '' A mixed; do
 	check_ok kill-window -t L:zoom
 done
 
+# Reload an uneven nested layout with both panes of one group fullscreen.
+check_ok new-window -d -t L: -n zoom-nested
+check_ok resize-window -t L:zoom-nested -x 121 -y 41
+check_ok split-window -dh -l 41 -t L:zoom-nested.0
+check_ok split-window -dv -l 11 -t L:zoom-nested.1
+legacy=$(v1_layout L:zoom-nested)
+check_ok resize-pane -Z -t L:zoom-nested.1
+check_ok resize-pane -Z -t L:zoom-nested.2
+saved=$(raw_layout L:zoom-nested)
+check_ok resize-pane -aZ -t L:zoom-nested
+check_ok select-layout -t L:zoom-nested even-horizontal
+check_ok select-layout -t L:zoom-nested "$saved"
+must_equal 'Nested fullscreen layout round trip' \
+    "$(raw_layout L:zoom-nested)" "$saved"
+must_equal 'Legacy nested layout after reloading fullscreen' \
+    "$(v1_layout L:zoom-nested)" "$legacy"
+check_ok resize-pane -aZ -t L:zoom-nested
+must_equal 'Nested tiled allocation after unzooming' \
+    "$(v1_layout L:zoom-nested)" "$legacy"
+check_ok kill-window -t L:zoom-nested
+
 # ---------------------------------------------------------------------------
 # Floating panes and the legacy (v1) format.
 #
