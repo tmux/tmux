@@ -32,14 +32,14 @@ run()
 geometry()
 {
 	run list-panes -f '#{!:#{pane_floating_flag}}' -F \
-	    '#{pane_id}:#{pane_left},#{pane_top},#{pane_width},#{pane_height}'
+	    '#{pane_id}:#{pane_left},#{pane_top},#{pane_unzoomed_width},#{pane_unzoomed_height}'
 }
 
 # Capture a rectangle for comparisons between fresh test windows.
 rectangle()
 {
 	run display -p -t "$1" \
-	    '#{pane_left},#{pane_top},#{pane_width},#{pane_height}'
+	    '#{pane_left},#{pane_top},#{pane_unzoomed_width},#{pane_unzoomed_height}'
 }
 
 # Compare a pane format with its expected value.
@@ -93,10 +93,10 @@ restore()
 
 for axis in h v; do
 	if [ "$axis" = h ]; then
-		dimension='#{pane_width}'
+		dimension='#{pane_unzoomed_width}'
 		size=x
 	else
-		dimension='#{pane_height}'
+		dimension='#{pane_unzoomed_height}'
 		size=y
 	fi
 

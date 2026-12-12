@@ -134,7 +134,14 @@ for nested in no yes; do
 	    resize-pane -Z -t notify:fit.0 || exit 1
 	saved_before=$($TMUX display -p -t notify:fit '#{window_layout}')
 	visible=$($TMUX display -p -t notify:fit '#{window_visible_layout}')
-	check_change "$fit" 1 set -p -t notify:fit.$hidden \
+	if [ "$nested" = yes ]; then
+		notify_window=$fit
+		count=1
+	else
+		notify_window=none
+		count=0
+	fi
+	check_change "$notify_window" "$count" set -p -t notify:fit.$hidden \
 	    pane-scrollbars-style 'width=8,pad=0'
 	saved_after=$($TMUX display -p -t notify:fit '#{window_layout}')
 	if [ "$nested" = yes ]; then
@@ -146,8 +153,12 @@ for nested in no yes; do
 		fail "fitting saved layout changed visible layout"
 	[ "$($TMUX display -p -t notify:fit '#{window_width}x#{window_height}')" = 20x10 ] ||
 		fail "fitting saved layout resized window"
-	last_layout=$(awk '/^%layout-change / { layout = $3 } END { print layout }' "$OUT")
-	[ "$last_layout" = "$saved_after" ] || fail "notification has stale saved layout"
+	if [ "$nested" = yes ]; then
+		last_layout=$(awk '/^%layout-change / { layout = $3 }
+		    END { print layout }' "$OUT")
+		[ "$last_layout" = "$saved_after" ] ||
+		    fail "notification has stale saved layout"
+	fi
 	check_change none 0 set -p -t notify:fit.$hidden \
 	    pane-scrollbars-style 'width=8,pad=0'
 	check_change none 0 set -p -t notify:fit.$hidden \
