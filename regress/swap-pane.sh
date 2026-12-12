@@ -284,4 +284,12 @@ run swap-pane -d -s "$top" -t "$other"
 [ "$(run display -p -t "$top" '#{pane_z}')" = 0 ] ||
     fail 'always-on-top lost across windows'
 
+# A cross-window swap can cover the active pane without moving it.
+run resize-pane -Z -t "$a"
+active=$(run new-pane -P -F '#{pane_id}' -t :0) || exit 1
+checkactive :0 "$active" 'active float above fullscreen'
+run swap-pane -dZ -s "$top" -t "$a"
+checkactive :0 "$top" 'active float covered after cross-window swap'
+check "$top" 1:1:0 'always-on-top took fullscreen position'
+
 exit 0
