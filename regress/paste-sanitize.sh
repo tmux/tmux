@@ -68,7 +68,38 @@ assert_bytes()
 
 send()
 {
-	$OUTER send-keys -H $(printf '%b' "$1" | od -An -v -tx1) || exit 1
+	send_to outer "$1"
+}
+
+send_to()
+{
+	$OUTER send-keys -t "$1" -H $(printf '%b' "$2" | od -An -v -tx1) ||
+	    exit 1
+}
+
+# second_client [SESSION]: attach a second client from outer session outer2.
+second_client()
+{
+	$OUTER new-session -d -s outer2 -x80 -y20 \
+	    "$INNER attach -t ${1:-inner}" || exit 1
+	wait_for_clients 2 $INNER || fail 'second client did not attach'
+	CLIENT2=$($OUTER display-message -p -t outer2 '#{pane_tty}')
+}
+
+# read_all OUTER-TARGET CLIENT: wait until CLIENT has read and handled or
+# queued everything sent to it. A theme report is acted on when it is read,
+# even while keys wait in the queue, so send the theme CLIENT does not have.
+read_all()
+{
+	if [ "$($INNER display-message -p -c "$2" '#{client_theme}')" = dark ]
+	then
+		set -- "$1" "$2" 2 light
+	else
+		set -- "$1" "$2" 1 dark
+	fi
+	send_to "$1" "\\033[?997;$3n"
+	wait_for_output "$4" $INNER display-message -p -c "$2" \
+	    '#{client_theme}' || fail "$2 did not read its input"
 }
 
 count()
@@ -97,7 +128,7 @@ start()
 {
 	stop_server $OUTER
 	stop_server $INNER
-	rm -f -- "$D"/pane "$D"/popup "$D"/other
+	rm -f -- "$D"/pane "$D"/pane2 "$D"/popup "$D"/other
 	$INNER new-session -d -s inner -x80 -y20 "$(record pane "$1")" ||
 	    exit 1
 	$INNER set-option -g status off || exit 1
@@ -219,6 +250,20 @@ send '\003'
 send 'z'
 assert_bytes pane 'z'
 
+# A prompt that moves on to its next input gets no more of the paste.
+start
+$INNER command-prompt -b -t "$CLIENT" -p 'A>,B>' 'set -g @x "%1|%2"' ||
+    exit 1
+screen_has 'A>'
+send '\033[200~ab'
+screen_has 'A> ab'
+$INNER send-keys -K -c "$CLIENT" Enter || exit 1
+send 'cd\033[201~'
+send 'x\r'
+wait_for_output 'ab|x' option || fail "second prompt got $(option)"
+send 'z'
+assert_bytes pane 'z'
+
 # A confirmation prompt, a key prompt, a menu and a dead pane waiting for a key
 # ignore pastes.
 start
@@ -273,6 +318,86 @@ start
 $INNER bind-key -n F12 run-shell 'sleep 0.5' || exit 1
 send '\033[24~a\033[200~bc\033[201~d'
 assert_bytes pane 'a\033[200~bc\033[201~d'
+
+# A paste keeps its place while another client's prompt holds the queue.
+start
+second_client
+$INNER bind-key -n F12 command-prompt -t "$CLIENT2" -p 'RemoteQ>' \
+    'set -g @x yes' || exit 1
+send '\033[24~'
+wait_for_text 'RemoteQ>' $OUTER capture-pane -p -t outer2 ||
+    fail 'no remote prompt'
+send 'a\033[200~bc\033[201~d'
+read_all outer "$CLIENT"
+send_to outer2 '\003'
+assert_bytes pane 'a\033[200~bc\033[201~d'
+
+# A paste is dropped if its client loses its session while the paste waits
+# behind another client's prompt.
+start
+$INNER new-session -d -s other "$(record other off)" || exit 1
+second_client other
+$INNER bind-key -n F12 wait-for gate '\;' kill-session -t inner '\;' \
+    command-prompt -t "$CLIENT2" -p 'RemoteQ>' 'set -g @x yes' || exit 1
+send '\033[24~\033[200~ab\033[201~'
+read_all outer "$CLIENT"
+$INNER wait-for -S gate || exit 1
+wait_for_text 'RemoteQ>' $OUTER capture-pane -p -t outer2 ||
+    fail 'no remote prompt'
+wait_for_output other $INNER list-sessions -F '#{session_name}' ||
+    fail 'server died'
+assert_bytes pane ''
+
+# A pane gets the end of a paste when its client detaches, locks or suspends.
+# What the terminal sends while the client is away is typed input when it
+# returns, and its paste end is dropped.
+start
+send '\033[200~ab'
+assert_bytes pane '\033[200~ab'
+$INNER detach-client -t "$CLIENT" || exit 1
+assert_bytes pane '\033[200~ab\033[201~'
+
+start
+$INNER set-option -g lock-command 'sleep 1' || exit 1
+send '\033[200~ab'
+assert_bytes pane '\033[200~ab'
+$INNER lock-client -t "$CLIENT" || exit 1
+assert_bytes pane '\033[200~ab\033[201~'
+send 'cd\033[201~'
+send 'z'
+assert_bytes pane '\033[200~ab\033[201~cdz'
+
+start
+pid=$($INNER display-message -p -c "$CLIENT" '#{client_pid}')
+send '\033[200~ab'
+assert_bytes pane '\033[200~ab'
+$INNER suspend-client -t "$CLIENT" || exit 1
+assert_bytes pane '\033[200~ab\033[201~'
+send 'cd\033[201~'
+kill -CONT "$pid" || exit 1
+send 'z'
+assert_bytes pane '\033[200~ab\033[201~cdz'
+
+# A pane gets nothing from a second client while the first is pasting, and
+# nothing once respawned.
+start
+second_client
+send '\033[200~ab'
+assert_bytes pane '\033[200~ab'
+send_to outer2 '\033[200~XY\033[201~'
+read_all outer2 "$CLIENT2"
+send 'c\033[201~'
+assert_bytes pane '\033[200~abc\033[201~'
+
+start
+send '\033[200~ab'
+assert_bytes pane '\033[200~ab'
+$INNER respawn-pane -k -t inner "$(record pane2)" || exit 1
+wait_until test -f "$D/pane2" || fail 'respawned pane did not start'
+wait_until bracketed_panes_are 1 || fail 'respawned pane not bracketed'
+send 'cd\033[201~'
+send 'z'
+assert_bytes pane2 'z'
 
 # Synchronized panes get the same text, with markers only where asked for.
 start

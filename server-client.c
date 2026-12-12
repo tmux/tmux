@@ -1739,8 +1739,9 @@ server_client_paste_prompt_changed(struct prompt *pr)
 }
 
 /*
- * Write to the panes receiving a paste, while each still runs the program it
- * had when the paste started. Markers go only where the start was sent.
+ * Write to the panes receiving a paste, while each keeps the process it was
+ * spawned with when the paste started, so a respawned pane gets nothing.
+ * Markers go only where the start was sent.
  */
 static void
 server_client_paste_write(struct client *c, const char *buf, size_t len,
@@ -2018,8 +2019,8 @@ server_client_deliver_paste(struct client *c, struct key_event *event)
 }
 
 /*
- * Handle a paste key immediately if nothing from a paste is queued and its
- * target takes keys immediately. Returns 0 if it must be queued.
+ * Handle a paste key now if its paste goes to a popup, menu or prompt, which
+ * take keys immediately. Returns 0 if it must wait for its turn in the queue.
  */
 static int
 server_client_paste_now(struct client *c, struct key_event *event)
@@ -2027,8 +2028,10 @@ server_client_paste_now(struct client *c, struct key_event *event)
 	struct window_pane	*wp;
 	int			 now;
 
-	if (c->paste_queued != 0)
+	/* Check the client is good to accept input. */
+	if (c->session == NULL || (c->flags & CLIENT_UNATTACHEDFLAGS))
 		return (0);
+
 	if ((event->key & KEYC_MASK_KEY) == KEYC_PASTE_START)
 		server_client_paste_target(c, &wp, &now);
 	else
@@ -2493,7 +2496,7 @@ server_client_handle_key0(struct client *c, struct key_event *event,
 			return (0);
 		event->paste = c->paste_next;
 		server_client_update_activity(c);
-		if (server_client_paste_now(c, event))
+		if (c->paste_queued == 0 && server_client_paste_now(c, event))
 			return (0);
 		c->paste_queued++;
 		goto queue;
@@ -2609,7 +2612,16 @@ server_client_key_prompt(struct cmdq_item *item, void *data)
 		c = cmdq_get_client(item);
 	if (c == NULL)
 		return (1);
-	ret = server_client_handle_key0(c, event, NULL, NULL, 1);
+
+	/*
+	 * A waiting prompt may belong to another client. Take a paste key now
+	 * only if its own paste takes keys immediately; a paste into a pane
+	 * keeps its place behind earlier keys.
+	 */
+	if (event->paste)
+		ret = !server_client_paste_now(c, event);
+	else
+		ret = server_client_handle_key0(c, event, NULL, NULL, 1);
 	if (ret == 0)
 		event->delivered = KEY_EVENT_CONSUMED;
 	else
