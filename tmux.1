@@ -1767,7 +1767,8 @@ or
 to change session, window and pane.
 In that case,
 .Fl Z
-preserves fullscreen positions and keeps focus on a visible pane.
+moves the zoom to the pane selected if it was covered by a zoomed pane,
+instead of the window being unzoomed.
 If
 .Fl l ,
 .Fl n
@@ -3554,7 +3555,8 @@ Only windows for which the filter is true are killed.
 .D1 Pq alias: Ic lastp
 Select the last (previously selected) pane.
 .Fl Z
-preserves fullscreen positions and keeps focus on a visible pane.
+moves the zoom to the pane selected if it was covered by a zoomed pane,
+instead of the window being unzoomed.
 .Fl e
 enables or
 .Fl d
@@ -4234,10 +4236,11 @@ Rotate the positions of the panes within a window, either upward (numerically
 lower) with
 .Fl U
 or downward (numerically higher).
-Zoomed panes are first restored to their normal positions and only tiled
-panes are rotated.
-.Fl Z
-preserves fullscreen positions during rotation, including zoomed floating panes.
+Only tiled positions are rotated.
+With
+.Fl Z ,
+fullscreen positions are preserved, including those of zoomed floating panes.
+Otherwise zoomed panes are restored to their normal positions before rotation.
 .Tg selectl
 .It Xo Ic select\-layout
 .Op Fl Enop
@@ -4282,7 +4285,8 @@ or
 is used, respectively the pane below, to the left, to the right, or above the
 target pane is used.
 .Fl Z
-preserves fullscreen positions and keeps focus on a visible pane.
+moves the zoom to the pane selected if it was covered by a zoomed pane,
+instead of the window being unzoomed.
 .Fl l
 is the same as using the
 .Ic last\-pane

@@ -101,7 +101,8 @@ wait_format "$p0" '#{window_zoomed_flag}' '1'
 wait_format "$p0" '#{pane_unzoomed_width}x#{pane_unzoomed_height}' \
     "$p0_size"
 wait_capture "P0:$p0_size"
-p1_expanded=$($TMUX display-message -p -t "$p1" '#{pane_unzoomed_width}x#{pane_unzoomed_height}')
+p1_expanded=$($TMUX display-message -p -t "$p1" \
+    '#{pane_unzoomed_width}x#{pane_unzoomed_height}')
 wait_capture "P1:$p1_expanded"
 $TMUX send-keys -t "$p0" q || fail "exit panes mode failed"
 wait_format "$p0" '#{pane_in_mode}' '0'
@@ -124,7 +125,8 @@ wait_format "$p0" '#{window_zoomed_flag}' '1'
 wait_format "$p0" '#{pane_unzoomed_width}x#{pane_unzoomed_height}' \
     "$p0_size"
 wait_capture "S0:$p0_size"
-p1_expanded=$($TMUX display-message -p -t "$p1" '#{pane_unzoomed_width}x#{pane_unzoomed_height}')
+p1_expanded=$($TMUX display-message -p -t "$p1" \
+    '#{pane_unzoomed_width}x#{pane_unzoomed_height}')
 wait_capture "S1:$p1_expanded"
 $TMUX send-keys -t "$p0" q || fail "exit scrollbar panes mode failed"
 wait_format "$p0" '#{pane_in_mode}' '0'
