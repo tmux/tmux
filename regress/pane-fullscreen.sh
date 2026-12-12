@@ -2,6 +2,8 @@
 
 # Fullscreen panes release tiled space and share the floating stacking order.
 
+. ./regress-common.inc
+
 PATH=/bin:/usr/bin
 TERM=screen
 
@@ -35,7 +37,7 @@ geometry()
 
 reset()
 {
-	$TMUX kill-server 2>/dev/null
+	stop_server $TMUX || exit 1
 	run new-session -d -x 80 -y 24 'sleep 100'
 	run set -g default-command 'sleep 100'
 	A=$(run display-message -p '#{pane_id}') || exit 1
@@ -189,7 +191,7 @@ X=$(run new-pane -dZPF '#{pane_id}' '') || exit 1
 check "$X" '#{pane_zoomed_flag}:#{pane_active}' '1:1'
 
 # Collapsed groups restore uneven widths after changes to their outer height.
-run kill-server
+stop_server $TMUX || exit 1
 run new-session -d -x 80 -y 24 'sleep 100'
 run set -g default-command 'sleep 100'
 run split-window -vd -t %0
@@ -231,7 +233,7 @@ for direction in -U -D; do
 done
 
 # Follow the same neighbours before and after zooming the lower left tile.
-run kill-server
+stop_server $TMUX || exit 1
 run new-session -d -x 80 -y 24
 run splitw -dh -l 23 -t %0
 run splitw -dv -l 7 -t %0
