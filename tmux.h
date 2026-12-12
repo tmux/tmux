@@ -1712,6 +1712,7 @@ struct layout_cell {
 	struct layout_geometry	 fg;	/* saved floating rectangle */
 	struct layout_saved	 saved;
 	u_int			 generation;	/* tiled allocation revision */
+	uint64_t		 zoom_order;	/* order of removal from the tiles */
 
 	struct window_pane	*wp;
 	struct layout_cells	 cells;
@@ -3964,6 +3965,7 @@ void		 window_lower_pane(struct window_pane *);
 void		 window_fix_pane_stack(struct window *);
 void		 window_fix_pane_focus(struct window *);
 struct window_pane *window_get_top_pane(struct window *, struct window_pane *);
+void		 window_zoom_place(struct window_pane *);
 int		 window_zoom(struct window_pane *);
 int		 window_unzoom_pane(struct window_pane *, int);
 int		 window_unzoom(struct window *, int);
@@ -4088,6 +4090,7 @@ struct visible_ranges *window_visible_ranges(struct window_pane *, int, int,
 /* layout.c */
 u_int		 layout_count_cells(struct layout_cell *, int);
 struct layout_cell *layout_create_cell(struct layout_cell *);
+struct layout_cell **layout_zoomed_tiles(struct window *, u_int *);
 struct layout_cell *layout_unzoomed_copy(struct window *);
 struct layout_cell *layout_find_pane_cell(struct layout_cell *,
 		     struct window_pane *);

@@ -285,9 +285,12 @@ layout_checksum(const char *layout)
 	return (csum);
 }
 
+/* Include saved tiled allocations in a full v2 layout. */
+#define LAYOUT_CUSTOM_SAVED_TILES 0x2
+
 /* Dump layout as a string. */
 char *
-layout_dump(__unused struct window *w, struct layout_cell *lcroot, int flags)
+layout_dump(struct window *w, struct layout_cell *lcroot, int flags)
 {
 	struct layout_string	 layout_string = { 0 };
 	char			*out;
@@ -295,6 +298,10 @@ layout_dump(__unused struct window *w, struct layout_cell *lcroot, int flags)
 	if (lcroot == NULL)
 		goto bad;
 	layout_string_init(&layout_string);
+	if (~flags & LAYOUT_CUSTOM_OLD_FORMAT &&
+	    lcroot == w->layout_root && window_zoomed_pane(w) != NULL) {
+		flags |= LAYOUT_CUSTOM_SAVED_TILES;
+	}
 	if (layout_append(lcroot, &layout_string, flags) != 0)
 		goto bad;
 	if (~flags & LAYOUT_CUSTOM_OLD_FORMAT)
@@ -379,7 +386,7 @@ layout_cell_zindex(struct layout_cell *lc)
 
 /* Append information for a single cell in a JSON (v2) format. */
 static int
-layout_append_v2(struct layout_cell *lc, struct layout_string *ls)
+layout_append_v2(struct layout_cell *lc, struct layout_string *ls, int flags)
 {
 	struct layout_cell	*lcchild;
 	struct window_pane	*wp;
@@ -417,11 +424,28 @@ layout_append_v2(struct layout_cell *lc, struct layout_string *ls)
 		g.sy = PANE_MINIMUM;
 	layout_string_write(ls, "{\"t\":\"%c\",\"w\":%u,\"h\":%u,\"x\":%d"
 	    ",\"y\":%d", c, g.sx, g.sy, g.xoff, g.yoff);
+	if (flags & LAYOUT_CUSTOM_SAVED_TILES) {
+		if (type != LAYOUT_WINDOWPANE && lc->generation != 0)
+			layout_string_write(ls, ",\"g\":%u", lc->generation);
+		if (lc->saved.g.sx != UINT_MAX &&
+		    (type != LAYOUT_WINDOWPANE ||
+		    (lc->flags & LAYOUT_CELL_ZOOMEDTILED))) {
+			layout_string_write(ls, ",\"s\":{\"w\":%u,\"h\":%u,"
+			    "\"x\":%d,\"y\":%d,\"g\":%u,\"p\":%u}",
+			    lc->saved.g.sx, lc->saved.g.sy, lc->saved.g.xoff,
+			    lc->saved.g.yoff, lc->saved.generation,
+			    lc->saved.previous);
+		}
+		if (lc->flags & LAYOUT_CELL_ZOOMEDTILED) {
+			layout_string_write(ls, ",\"o\":%llu",
+			    (unsigned long long)lc->zoom_order);
+		}
+	}
 	if (type != LAYOUT_WINDOWPANE) {
 		layout_string_write(ls, ",\"c\":[");
 		n = 0;
 		TAILQ_FOREACH(lcchild, &lc->cells, entry) {
-			if (layout_append_v2(lcchild, ls) != 0)
+			if (layout_append_v2(lcchild, ls, flags) != 0)
 				return (-1);
 			layout_string_write(ls, ",");
 			n++;
@@ -607,7 +631,7 @@ layout_append(struct layout_cell *lcroot, struct layout_string *ls, int flags)
 		result = layout_append_v1(lccompat, ls);
 		layout_custom_free_compat(lccompat);
 	} else
-		result = layout_append_v2(lcroot, ls);
+		result = layout_append_v2(lcroot, ls, flags);
 
 	return (result);
 }
@@ -770,10 +794,12 @@ layout_parse(struct window *w, const char *input, char **cause)
 	layout_fit(w, NULL);
 	if (layout_cell_is_tiled(lc) || layout_cell_has_tiled_child(lc))
 		window_resize(w, lc->g.sx, lc->g.sy, -1, -1);
-	layout_fix_offsets(w);
-	layout_fix_panes(w, NULL);
 	if (pctx.version > 1)
 		layout_parse_apply_ctx(w, &pctx);
+	else {
+		layout_fix_offsets(w);
+		layout_fix_panes(w, NULL);
+	}
 	recalculate_sizes();
 	layout_print_cell(lc, __func__, 0);
 
@@ -1026,6 +1052,41 @@ fail:
 	return (-1);
 }
 
+/* Read a tiled rectangle and the surrounding allocation revisions. */
+static int
+layout_parse_saved_tile(struct json_node *node, struct layout_cell *lc,
+    char **cause)
+{
+	struct json_node	*object;
+	const char		*keys[] = { "w", "h", "x", "y", "g", "p" };
+	int64_t			 values[nitems(keys)];
+	u_int			 i;
+
+	if (json_find_object(node, "s", &object, cause) != 0)
+		return (-1);
+	for (i = 0; i < nitems(keys); i++) {
+		if (json_find_number(object, keys[i], &values[i], cause) != 0)
+			return (-1);
+	}
+	if (values[0] < PANE_MINIMUM || values[0] > PANE_MAXIMUM ||
+	    values[1] < PANE_MINIMUM || values[1] > PANE_MAXIMUM ||
+	    values[2] < -WINDOW_MAXIMUM || values[2] > WINDOW_MAXIMUM ||
+	    values[3] < -WINDOW_MAXIMUM || values[3] > WINDOW_MAXIMUM ||
+	    values[4] < 0 || values[4] > UINT_MAX ||
+	    values[5] < 0 || values[5] > UINT_MAX) {
+		*cause = xstrdup("invalid saved tiled allocation");
+		return (-1);
+	}
+
+	lc->saved.g.sx = values[0];
+	lc->saved.g.sy = values[1];
+	lc->saved.g.xoff = values[2];
+	lc->saved.g.yoff = values[3];
+	lc->saved.generation = values[4];
+	lc->saved.previous = values[5];
+	return (0);
+}
+
 /* Parse nodes into layout cells. */
 static struct layout_cell *
 layout_parse_json_layout(struct json_node *node, struct layout_cell *lcparent,
@@ -1163,6 +1224,30 @@ layout_parse_json_layout(struct json_node *node, struct layout_cell *lcparent,
 		}
 	}
 
+	if (json_find(node, "g") != NULL) {
+		if (json_find_number(node, "g", &num, cause) != 0)
+			goto fail;
+		if (num < 0 || num > UINT_MAX) {
+			*cause = xstrdup("invalid tiled allocation revision");
+			goto fail;
+		}
+		lc->generation = num;
+	}
+	if (json_find(node, "s") != NULL &&
+	    layout_parse_saved_tile(node, lc, cause) != 0) {
+		goto fail;
+	}
+	if ((lc->flags & LAYOUT_CELL_ZOOMEDTILED) &&
+	    json_find(node, "o") != NULL) {
+		if (json_find_number(node, "o", &num, cause) != 0)
+			goto fail;
+		if (num < 1 || num == INT64_MAX) {
+			*cause = xstrdup("invalid tiled fullscreen order");
+			goto fail;
+		}
+		lc->zoom_order = num;
+	}
+
 	return (lc);
 
 fail:
@@ -1233,16 +1318,30 @@ layout_parse_apply_ctx(struct window *w, struct layout_parse_ctx *pctx)
 {
 	struct layout_parse_cell_ctx	 *cctx;
 	struct window_pane		 *wp, *wpnext;
-	int				  i;
+	int				  i, zoomed = 0;
+	uint64_t			  order = 0;
 
 	qsort(pctx->cctxs, pctx->size, sizeof pctx->cctxs[0],
 	    layout_parse_zindex_cmp);
 
-	/* Zoom panes. */
+	/* Old v2 layouts used the stacking order to restore tiled panes. */
 	for (i = 0; i < pctx->size; i++) {
 		cctx = &pctx->cctxs[i];
-		if (cctx->zoomed)
-			window_zoom(cctx->lc->wp);
+		if (cctx->lc->zoom_order > order)
+			order = cctx->lc->zoom_order;
+	}
+
+	/* Prepare every fullscreen cell before exposing the saved stack. */
+	for (i = 0; i < pctx->size; i++) {
+		cctx = &pctx->cctxs[i];
+		if (!cctx->zoomed)
+			continue;
+		if ((cctx->lc->flags & LAYOUT_CELL_ZOOMEDTILED) &&
+		    cctx->lc->zoom_order == 0) {
+			cctx->lc->zoom_order = ++order;
+		}
+		window_zoom_place(cctx->lc->wp);
+		zoomed = 1;
 	}
 
 	/* Apply z-indexes. */
@@ -1260,16 +1359,20 @@ layout_parse_apply_ctx(struct window *w, struct layout_parse_ctx *pctx)
 		if (window_pane_is_floating(wp))
 			TAILQ_INSERT_HEAD(&w->z_index, wp, zentry);
 	}
+	layout_fix_offsets(w);
+	layout_fix_panes(w, NULL);
 	redraw_invalidate_scene(w);
 
 	/* Set the active pane. */
 	for (i = 0; i < pctx->size; i++) {
 		cctx = &pctx->cctxs[i];
-		if (cctx->active == 1) {
-			window_focus_pane(w, cctx->lc->wp, 1);
+		wp = cctx->lc->wp;
+		if (cctx->active == 1 && window_pane_is_visible(wp)) {
+			window_focus_pane(w, wp, 1);
 			break;
 		}
 	}
+	window_fix_pane_focus(w);
 
 	/* Apply last panes. */
 	while (!TAILQ_EMPTY(&w->last_panes)) {
@@ -1286,6 +1389,11 @@ layout_parse_apply_ctx(struct window *w, struct layout_parse_ctx *pctx)
 		if (cctx->last < 0 || cctx->active == 1)
 			continue;
 		window_pane_stack_push(&w->last_panes, wp);
+	}
+
+	if (zoomed) {
+		events_fire_window("window-zoomed", w);
+		events_fire_window("window-layout-changed", w);
 	}
 }
 

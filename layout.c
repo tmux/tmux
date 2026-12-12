@@ -2548,26 +2548,66 @@ layout_find_pane_cell(struct layout_cell *lc, struct window_pane *wp)
 	return (NULL);
 }
 
+/* Sort tiled fullscreen cells with the latest removal first. */
+static int
+layout_zoom_order_cmp(const void *a, const void *b)
+{
+	struct layout_cell *const *la = a, *const *lb = b;
+
+	if ((*la)->zoom_order > (*lb)->zoom_order)
+		return (-1);
+	if ((*la)->zoom_order < (*lb)->zoom_order)
+		return (1);
+	return (0);
+}
+
+/* Collect the fullscreen cells that must return to the tiled layout. */
+struct layout_cell **
+layout_zoomed_tiles(struct window *w, u_int *n)
+{
+	struct window_pane	*wp;
+	struct layout_cell	*lc, **tiles = NULL;
+
+	*n = 0;
+	TAILQ_FOREACH(wp, &w->panes, entry) {
+		lc = wp->layout_cell;
+		if (lc == NULL || (~lc->flags & LAYOUT_CELL_ZOOMEDTILED))
+			continue;
+		if (tiles == NULL)
+			tiles = xcalloc(window_count_panes(w, 1), sizeof *tiles);
+		tiles[(*n)++] = lc;
+	}
+	if (*n > 1)
+		qsort(tiles, *n, sizeof *tiles, layout_zoom_order_cmp);
+	return (tiles);
+}
+
 /* Copy normal placements without resizing the processes behind the panes. */
 struct layout_cell *
 layout_unzoomed_copy(struct window *w)
 {
 	struct window		 preview;
 	struct window_pane	*wp;
-	struct layout_cell	*lc;
+	struct layout_cell	*lc, **tiles;
+	u_int			 i, n;
 
 	memcpy(&preview, w, sizeof preview);
 	preview.menu = NULL;
 	preview.layout_root = layout_copy_cells(w->layout_root, NULL);
-	TAILQ_FOREACH(wp, &w->z_index, zentry) {
-		if (~wp->flags & PANE_ZOOMED)
+	tiles = layout_zoomed_tiles(w, &n);
+	for (i = 0; i < n; i++) {
+		lc = layout_find_pane_cell(preview.layout_root, tiles[i]->wp);
+		layout_insert_tile(&preview, lc);
+		lc->flags &= ~LAYOUT_CELL_ZOOMEDTILED;
+	}
+	free(tiles);
+	TAILQ_FOREACH(wp, &w->panes, entry) {
+		if ((~wp->flags & PANE_ZOOMED) ||
+		    (wp->layout_cell->flags & LAYOUT_CELL_ZOOMEDTILED)) {
 			continue;
+		}
 		lc = layout_find_pane_cell(preview.layout_root, wp);
-		if (lc->flags & LAYOUT_CELL_ZOOMEDTILED) {
-			layout_insert_tile(&preview, lc);
-			lc->flags &= ~LAYOUT_CELL_ZOOMEDTILED;
-		} else
-			memcpy(&lc->g, &lc->fg, sizeof lc->g);
+		memcpy(&lc->g, &lc->fg, sizeof lc->g);
 	}
 	layout_fix_offsets(&preview);
 	return (preview.layout_root);

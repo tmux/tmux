@@ -151,7 +151,7 @@ cmd_switch_client_exec(struct cmd *self, struct cmdq_item *item)
 				visible = 1;
 			else
 				visible = window_pane_is_visible(wp);
-			if (!visible && Zflag)
+			if (!visible && Zflag && (~wp->flags & PANE_ZOOMED))
 				zwp = window_zoomed_pane(w);
 			window_redraw_active_switch(w, wp);
 			if (zwp != NULL) {
