@@ -247,6 +247,7 @@ void
 prompt_free(struct prompt *pr)
 {
 	if (pr != NULL) {
+		server_client_paste_prompt_changed(pr);
 		if (pr->freecb != NULL && pr->data != NULL)
 			pr->freecb(pr->data);
 		free(pr->message_format);
@@ -305,6 +306,7 @@ prompt_update(struct prompt *pr, const char *msg, const char *input)
 	struct format_tree	*ft;
 	char			*tmp;
 
+	server_client_paste_prompt_changed(pr);
 	ft = prompt_create_format(pr, 0);
 
 	free(pr->string);
@@ -335,6 +337,17 @@ int
 prompt_closed(struct prompt *pr)
 {
 	return (pr->closed);
+}
+
+/* Can pasted text be inserted into this prompt? */
+int
+prompt_accepts_text(struct prompt *pr)
+{
+	if (pr->flags & (PROMPT_SINGLE|PROMPT_NUMERIC|PROMPT_KEY))
+		return (0);
+	if (pr->keys == MODEKEY_VI && (pr->flags & PROMPT_COMMANDMODE))
+		return (0);
+	return (1);
 }
 
 /* Write a space with its foreground for cursors that use the cell colour. */
@@ -998,67 +1011,104 @@ prompt_translate_key(struct prompt *pr, key_code key, key_code *new_key,
 	return (0);
 }
 
+/* Decode text up to the first control character. */
+static struct utf8_data *
+prompt_decode_text(const char *bufdata, size_t bufsize, size_t *n,
+    size_t *used)
+{
+	struct utf8_data	*ud, *udp;
+	enum utf8_state		 more;
+	size_t			 i;
+
+	ud = udp = xreallocarray(NULL, bufsize + 1, sizeof *ud);
+	for (i = 0; i != bufsize; /* nothing */) {
+		more = utf8_open(udp, bufdata[i]);
+		if (more == UTF8_MORE) {
+			while (++i != bufsize && more == UTF8_MORE)
+				more = utf8_append(udp, bufdata[i]);
+			if (more == UTF8_DONE) {
+				udp++;
+				continue;
+			}
+			i -= udp->have;
+		}
+		if (bufdata[i] <= 31 || bufdata[i] >= 127)
+			break;
+		utf8_set(udp, bufdata[i]);
+		udp++;
+		i++;
+	}
+	udp->size = 0;
+	*n = udp - ud;
+	if (used != NULL)
+		*used = i;
+	return (ud);
+}
+
+/* Insert characters at the cursor. */
+static void
+prompt_insert(struct prompt *pr, const struct utf8_data *ud, size_t n)
+{
+	size_t	size = utf8_strlen(pr->buffer);
+
+	if (n == 0)
+		return;
+	pr->buffer = xreallocarray(pr->buffer, size + n + 1,
+	    sizeof *pr->buffer);
+	if (pr->index == size) {
+		memcpy(pr->buffer + pr->index, ud, n * sizeof *pr->buffer);
+		pr->index += n;
+		pr->buffer[pr->index].size = 0;
+	} else {
+		memmove(pr->buffer + pr->index + n, pr->buffer + pr->index,
+		    (size + 1 - pr->index) * sizeof *pr->buffer);
+		memcpy(pr->buffer + pr->index, ud, n * sizeof *pr->buffer);
+		pr->index += n;
+	}
+}
+
 /* Paste into prompt. */
 static int
 prompt_paste(struct prompt *pr)
 {
 	struct paste_buffer	*pb;
 	const char		*bufdata;
-	size_t			 size, n, bufsize;
-	u_int			 i;
-	struct utf8_data	*ud, *udp;
-	enum utf8_state		 more;
+	size_t			 n, bufsize;
+	struct utf8_data	*ud;
 
-	size = utf8_strlen(pr->buffer);
 	if (pr->copied != NULL) {
-		ud = pr->copied;
-		n = utf8_strlen(pr->copied);
-	} else {
-		if ((pb = paste_get_top(NULL)) == NULL)
-			return (0);
-		bufdata = paste_buffer_data(pb, &bufsize);
-		ud = udp = xreallocarray(NULL, bufsize + 1, sizeof *ud);
-		for (i = 0; i != bufsize; /* nothing */) {
-			more = utf8_open(udp, bufdata[i]);
-			if (more == UTF8_MORE) {
-				while (++i != bufsize && more == UTF8_MORE)
-					more = utf8_append(udp, bufdata[i]);
-				if (more == UTF8_DONE) {
-					udp++;
-					continue;
-				}
-				i -= udp->have;
-			}
-			if (bufdata[i] <= 31 || bufdata[i] >= 127)
-				break;
-			utf8_set(udp, bufdata[i]);
-			udp++;
-			i++;
-		}
-		udp->size = 0;
-		n = udp - ud;
+		prompt_insert(pr, pr->copied, utf8_strlen(pr->copied));
+		return (1);
 	}
-	if (n != 0) {
-		pr->buffer = xreallocarray(pr->buffer, size + n + 1,
-		    sizeof *pr->buffer);
-		if (pr->index == size) {
-			memcpy(pr->buffer + pr->index, ud,
-			    n * sizeof *pr->buffer);
-			pr->index += n;
-			pr->buffer[pr->index].size = 0;
-		} else {
-			memmove(pr->buffer + pr->index + n,
-			    pr->buffer + pr->index,
-			    (size + 1 - pr->index) *
-			    sizeof *pr->buffer);
-			memcpy(pr->buffer + pr->index, ud,
-			    n * sizeof *pr->buffer);
-			pr->index += n;
-		}
-	}
-	if (ud != pr->copied)
-		free(ud);
+	if ((pb = paste_get_top(NULL)) == NULL)
+		return (0);
+	bufdata = paste_buffer_data(pb, &bufsize);
+	ud = prompt_decode_text(bufdata, bufsize, &n, NULL);
+	prompt_insert(pr, ud, n);
+	free(ud);
 	return (1);
+}
+
+/*
+ * Insert text pasted from the terminal, stopping at the first control
+ * character like a paste buffer. Returns 0 if it stopped early.
+ */
+int
+prompt_insert_text(struct prompt *pr, const char *buf, size_t len,
+    int *redraw)
+{
+	struct utf8_data	*ud;
+	size_t			 n, used;
+
+	prompt_clear_complete(pr);
+	ud = prompt_decode_text(buf, len, &n, &used);
+	prompt_insert(pr, ud, n);
+	free(ud);
+	if (n != 0) {
+		*redraw = 1;
+		prompt_incremental_start(pr);
+	}
+	return (used == len);
 }
 
 /* Finish completion. */

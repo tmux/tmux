@@ -908,6 +908,20 @@ status_prompt_cursor(struct client *c, u_int *cx, u_int *cy)
 	*cx = c->status.prompt_cx;
 }
 
+/* Insert pasted text in prompt. Returns 0 if it stopped early. */
+int
+status_prompt_paste(struct client *c, const char *buf, size_t len)
+{
+	int	redraw = 0, more;
+
+	more = prompt_insert_text(c->prompt, buf, len, &redraw);
+	if (redraw && c->prompt != NULL)
+		c->flags |= CLIENT_REDRAWSTATUS;
+	if (c->prompt != NULL && prompt_closed(c->prompt))
+		status_prompt_clear(c);
+	return (more);
+}
+
 /* Handle keys in prompt. */
 enum prompt_key_result
 status_prompt_key(struct client *c, key_code key, struct mouse_event *m)

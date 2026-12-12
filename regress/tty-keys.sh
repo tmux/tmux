@@ -331,10 +331,6 @@ if [ "$($TMUX2 show -gv @focus-prefix)" != yes ]; then
 	exit_status=1
 fi
 
-# Paste keys
-assert_key 'Escape [200~' 'PasteStart'
-assert_key 'Escape [201~' 'PasteEnd'
-
 assert_key 'Escape [Z' 'BTab'
 
 assert_extended_key () {

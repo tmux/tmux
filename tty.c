@@ -535,6 +535,13 @@ tty_stop_tty(struct tty *tty)
 		return;
 	tty->flags &= ~TTY_STARTED;
 
+	if (tty->flags & TTY_BRACKETPASTE) {
+		tty->flags &= ~TTY_BRACKETPASTE;
+		evtimer_del(&tty->paste_timer);
+		evbuffer_drain(tty->in, EVBUFFER_LENGTH(tty->in));
+	}
+	server_client_abort_paste(c);
+
 	reset_pointer = (tty->pointer != NULL);
 	free(tty->pointer);
 	tty->pointer = NULL;
@@ -615,6 +622,8 @@ tty_close(struct tty *tty)
 {
 	if (event_initialized(&tty->key_timer))
 		evtimer_del(&tty->key_timer);
+	if (event_initialized(&tty->paste_timer))
+		evtimer_del(&tty->paste_timer);
 	tty_stop_tty(tty);
 	tty->flags &= ~TTY_HAVEPROGRAMSTATUS;
 

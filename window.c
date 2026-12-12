@@ -2083,6 +2083,35 @@ window_pane_update_prompt(struct window_pane *wp, const char *msg,
 }
 
 /*
+ * Insert pasted text in a pane prompt, setting the client as for a key.
+ * Returns 0 if it stopped early.
+ */
+int
+window_pane_prompt_paste(struct window_pane *wp, struct client *c,
+    const char *buf, size_t len)
+{
+	struct prompt			*prompt = wp->prompt;
+	struct window_pane_prompt	*wpp = wp->prompt_data;
+	u_int				 wp_id = wp->id;
+	int				 redraw = 0, more;
+
+	if (wpp != NULL)
+		wpp->c = c;
+	more = prompt_insert_text(prompt, buf, len, &redraw);
+
+	wp = window_pane_find_by_id(wp_id);
+	if (wp == NULL)
+		return (more);
+	if (wpp != NULL && wp->prompt_data == wpp)
+		wpp->c = NULL;
+	if (wp->prompt == prompt && prompt_closed(prompt))
+		window_pane_clear_prompt(wp);
+	if (redraw || wp->prompt != prompt)
+		wp->flags |= PANE_REDRAW;
+	return (more);
+}
+
+/*
  * Pass a key to a pane prompt. The client is set transiently for the duration
  * of the key in case the prompt or pane is destroyed by the callback.
  */
