@@ -1195,17 +1195,12 @@ window_zoom_place(struct window_pane *wp)
 	layout_set_size(lc, w->sx, w->sy, 0, 0);
 }
 
-/* Float a pane fullscreen and focus it if it is exposed. */
-int
-window_zoom(struct window_pane *wp)
+/* Complete a zoom after all pane placements have been updated. */
+static void
+window_zoom_finish(struct window_pane *wp, int was_zoomed)
 {
 	struct window	*w = wp->window;
-	int		 was_zoomed;
 
-	if ((wp->flags & PANE_ZOOMED) || wp->layout_cell == NULL)
-		return (-1);
-	was_zoomed = (window_zoomed_pane(w) != NULL);
-	window_zoom_place(wp);
 	window_raise_pane(wp);
 	layout_fix_offsets(w);
 	layout_fix_panes(w, NULL);
@@ -1218,6 +1213,20 @@ window_zoom(struct window_pane *wp)
 		events_fire_window("window-zoomed", w);
 	events_fire_window("window-layout-changed", w);
 	redraw_invalidate_scene(w);
+}
+
+/* Float a pane fullscreen and focus it if it is exposed. */
+int
+window_zoom(struct window_pane *wp)
+{
+	struct window	*w = wp->window;
+	int		 was_zoomed;
+
+	if ((wp->flags & PANE_ZOOMED) || wp->layout_cell == NULL)
+		return (-1);
+	was_zoomed = (window_zoomed_pane(w) != NULL);
+	window_zoom_place(wp);
+	window_zoom_finish(wp, was_zoomed);
 	return (0);
 }
 
@@ -1277,10 +1286,13 @@ window_zoomed_pane(struct window *w)
 void
 window_zoom_move(struct window_pane *from, struct window_pane *to)
 {
-	if (from == to || (to->flags & PANE_ZOOMED))
+	if (from == to || (to->flags & PANE_ZOOMED) || to->layout_cell == NULL)
 		return;
-	window_unzoom_pane(from, 1);
-	window_zoom(to);
+
+	/* Keep the window fullscreen while moving the zoom to the target. */
+	window_unzoom_one(from);
+	window_zoom_place(to);
+	window_zoom_finish(to, 1);
 }
 
 struct window_pane *
@@ -2502,15 +2514,19 @@ window_pane_layout_size_offset(struct window_pane *wp, struct layout_cell *root,
 {
 	struct window		*w = wp->window;
 	struct layout_cell	*lc;
+	struct layout_geometry	*g;
 	int			 status;
 
 	if (root == NULL) {
 		if (wp->flags & PANE_ZOOMED) {
 			lc = wp->layout_cell;
-			*xoff = lc->fg.xoff;
-			*yoff = lc->fg.yoff;
-			*sx = lc->fg.sx;
-			*sy = lc->fg.sy;
+			g = &lc->fg;
+			if (lc->flags & LAYOUT_CELL_ZOOMEDTILED)
+				g = &lc->saved.g;
+			*xoff = g->xoff;
+			*yoff = g->yoff;
+			*sx = g->sx;
+			*sy = g->sy;
 		} else
 			window_pane_full_size_offset(wp, xoff, yoff, sx, sy);
 		return (1);
@@ -2551,8 +2567,11 @@ window_pane_find_up(struct window_pane *wp)
 	if (wp == NULL)
 		return (NULL);
 	w = wp->window;
-	if (wp->layout_cell->flags & LAYOUT_CELL_ZOOMEDTILED)
+	if ((wp->layout_cell->flags & LAYOUT_CELL_ZOOMEDTILED) ||
+	    (layout_cell_is_tiled(wp->layout_cell) &&
+	    !window_pane_is_visible(wp))) {
 		root = layout_unzoomed_copy(w);
+	}
 	status = window_get_pane_status(w);
 	gap = 1;
 	if (window_border_type_is_separate(w))
@@ -2621,8 +2640,11 @@ window_pane_find_down(struct window_pane *wp)
 	if (wp == NULL)
 		return (NULL);
 	w = wp->window;
-	if (wp->layout_cell->flags & LAYOUT_CELL_ZOOMEDTILED)
+	if ((wp->layout_cell->flags & LAYOUT_CELL_ZOOMEDTILED) ||
+	    (layout_cell_is_tiled(wp->layout_cell) &&
+	    !window_pane_is_visible(wp))) {
 		root = layout_unzoomed_copy(w);
+	}
 	status = window_get_pane_status(w);
 	gap = 1;
 	if (window_border_type_is_separate(w))
@@ -2691,8 +2713,11 @@ window_pane_find_left(struct window_pane *wp)
 	if (wp == NULL)
 		return (NULL);
 	w = wp->window;
-	if (wp->layout_cell->flags & LAYOUT_CELL_ZOOMEDTILED)
+	if ((wp->layout_cell->flags & LAYOUT_CELL_ZOOMEDTILED) ||
+	    (layout_cell_is_tiled(wp->layout_cell) &&
+	    !window_pane_is_visible(wp))) {
 		root = layout_unzoomed_copy(w);
+	}
 	gap = 1;
 	if (window_border_type_is_separate(w))
 		gap = 2;
@@ -2752,8 +2777,11 @@ window_pane_find_right(struct window_pane *wp)
 	if (wp == NULL)
 		return (NULL);
 	w = wp->window;
-	if (wp->layout_cell->flags & LAYOUT_CELL_ZOOMEDTILED)
+	if ((wp->layout_cell->flags & LAYOUT_CELL_ZOOMEDTILED) ||
+	    (layout_cell_is_tiled(wp->layout_cell) &&
+	    !window_pane_is_visible(wp))) {
 		root = layout_unzoomed_copy(w);
+	}
 	gap = 1;
 	if (window_border_type_is_separate(w))
 		gap = 2;

@@ -246,6 +246,15 @@ check %3 '#{pane_active}:#{pane_zoomed_flag}' '1:1'
 run selectp -ZL
 check %2 '#{pane_active}:#{pane_zoomed_flag}' '1:1'
 
+# A covered tile also navigates by its underlying tiled neighbours.
+reset
+run select-pane -L -t "$C"
+check "$B" '#{pane_active}' 1
+run resize-pane -Z -t "$A"
+run select-pane -ZL -t "$C"
+check "$B" '#{pane_active}:#{pane_zoomed_flag}' '1:1'
+check "$A" '#{pane_zoomed_flag}' 0
+
 # Reordering fullscreen panes must preserve the underlying tiled allocation.
 reset
 before=$(geometry)

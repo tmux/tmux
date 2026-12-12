@@ -58,3 +58,27 @@ wait_until grep -q '^behind 100 30$' "$tmp/events"
 $TMUX movep -t "$float" -P back
 wait_until grep -q '^resize 110 34$' "$tmp/events"
 [ "$(grep -c '^resize' "$tmp/events")" = 2 ]
+
+# A third pane stays at its terminal size during a direct zoom transfer.
+$TMUX new-window -n transfer -d
+$TMUX resizew -t :transfer -x 100 -y 24
+$TMUX splitw -dh -l 33 -t :transfer.0
+$TMUX splitw -dh -l 10 -t :transfer.1 \
+    "exec python3 '$tmp/watch' '$tmp/transfer'"
+wait_until grep -q '^ready 10 24$' "$tmp/transfer"
+$TMUX resizep -Z -t :transfer.0
+$TMUX resizew -t :transfer -x 110
+$TMUX set -g @zoom-event none
+$TMUX set-hook -g window-zoomed 'set -g @zoom-event zoomed'
+$TMUX set-hook -g window-unzoomed 'set -g @zoom-event unzoomed'
+$TMUX selectp -Z -t :transfer.1
+[ "$($TMUX show -gv @zoom-event)" = none ]
+[ "$($TMUX display -p -t :transfer.2 '#{pane_width}')" = 10 ]
+$TMUX send -t :transfer.2 still-covered Enter
+wait_until grep -q '^still-covered 10 24$' "$tmp/transfer"
+if grep -q '^resize' "$tmp/transfer"; then
+	exit 1
+fi
+$TMUX resizep -aZ -t :transfer
+wait_until grep -q '^resize 15 24$' "$tmp/transfer"
+[ "$(grep -c '^resize' "$tmp/transfer")" = 1 ]

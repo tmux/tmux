@@ -145,4 +145,18 @@ for direction in -U -D; do
 	[ "$after" = "$before" ] || fail 'all-floating rotation changed state'
 done
 
+# Fullscreen positions rotate, but always-on-top follows the pane.
+stop_server $TMUX || exit 1
+run new-session -d -x 80 -y 24
+run split-window -dh
+run new-pane -Ad
+run resize-pane -Z -t %0
+run resize-pane -Z -t %1
+run swap-pane -dZ -s %2 -t %1
+for direction in -U -D; do
+	run rotate-window -Z "$direction"
+	check %2 '#{pane_active}:#{pane_zoomed_flag}:#{pane_z}' '1:1:0'
+	check %0 '#{pane_zoomed_flag}:#{pane_z}' '1:1'
+done
+
 exit 0
