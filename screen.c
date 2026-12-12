@@ -1,4 +1,4 @@
-/* $OpenBSD: screen.c,v 1.115 2026/12/02 12:09:48 nicm Exp $ */
+/* $OpenBSD: screen.c,v 1.116 2026/12/11 20:42:52 nicm Exp $ */
 
 /*
  * Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -262,11 +262,11 @@ screen_set_cursor_colour(struct screen *s, int colour)
 
 /* Set screen title. */
 int
-screen_set_title(struct screen *s, const char *title, int untrusted)
+screen_set_title(struct screen *s, const char *title, int flags)
 {
 	char	*new_title;
 
-	new_title = clean_name(title, untrusted);
+	new_title = clean_name(title, flags|CLEAN_NOSLASH);
 	if (new_title == NULL)
 		return (0);
 	free(s->title);
@@ -276,11 +276,11 @@ screen_set_title(struct screen *s, const char *title, int untrusted)
 
 /* Set screen path. */
 int
-screen_set_path(struct screen *s, const char *path, int untrusted)
+screen_set_path(struct screen *s, const char *path, int flags)
 {
 	char	*new_path;
 
-	new_path = clean_name(path, untrusted);
+	new_path = clean_name(path, flags|CLEAN_NOSLASH);
 	if (new_path == NULL)
 		return (0);
 	free(s->path);

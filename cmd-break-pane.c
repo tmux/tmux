@@ -1,4 +1,4 @@
-/* $OpenBSD: cmd-break-pane.c,v 1.78 2026/12/11 08:56:41 nicm Exp $ */
+/* $OpenBSD: cmd-break-pane.c,v 1.79 2026/12/11 20:42:52 nicm Exp $ */
 
 /*
  * Copyright (c) 2009 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -171,7 +171,7 @@ cmd_break_pane_exec(struct cmd *self, struct cmdq_item *item)
 	if (name == NULL)
 		w->name = default_window_name(w);
 	else {
-		w->name = clean_name(name, 0);
+		w->name = clean_name(name, CLEAN_NOSLASH);
 		options_set_number(w->options, "automatic-rename", 0);
 	}
 	window_set_fill_cells(w);

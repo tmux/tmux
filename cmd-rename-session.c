@@ -1,4 +1,4 @@
-/* $OpenBSD: cmd-rename-session.c,v 1.41 2026/12/02 15:08:43 nicm Exp $ */
+/* $OpenBSD: cmd-rename-session.c,v 1.42 2026/12/11 20:42:52 nicm Exp $ */
 
 /*
  * Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -63,7 +63,7 @@ cmd_rename_session_exec(struct cmd *self, struct cmdq_item *item)
 		free(tmp);
 		return (CMD_RETURN_ERROR);
 	}
-	newname = clean_name(tmp, 0);
+	newname = clean_name(tmp, CLEAN_NOSLASH);
 	free(tmp);
 	if (strcmp(newname, s->name) == 0) {
 		free(newname);
