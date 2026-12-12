@@ -3241,8 +3241,10 @@ tty_set_program_status(struct tty *tty, const struct window_pane *wp)
 			encoded = xmalloc(size);
 			b64_ntop(wp->program_message, len, encoded, size);
 		}
-		xasprintf(&frame, "\033]7501;state=%s%s%s%s%s\033\\",
+		xasprintf(&frame, "\033]7501;state=%s%s%s%s%s%s%s\033\\",
 		    wp->program_state,
+		    wp->program_kind == NULL ? "" : ":kind=",
+		    wp->program_kind == NULL ? "" : wp->program_kind,
 		    wp->program_name == NULL ? "" : ":app=",
 		    wp->program_name == NULL ? "" : wp->program_name,
 		    wp->program_message == NULL ? "" : ":msg=",

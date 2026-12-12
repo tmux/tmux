@@ -1489,6 +1489,7 @@ struct window_pane {
 	struct input_ctx *ictx;
 
 	char		*program_state;
+	char		*program_kind;
 	char		*program_name;
 	char		*program_message;
 
@@ -3992,7 +3993,7 @@ void		 window_pane_set_prompt(struct window_pane *, struct client *,
 		     enum prompt_type);
 void		 window_pane_clear_prompt(struct window_pane *);
 void		 window_pane_set_program_status(struct window_pane *, char *,
-		     char *, char *);
+		     char *, char *, char *);
 void		 window_pane_clear_program_status(struct window_pane *, int);
 int		 window_pane_has_prompt(struct window_pane *);
 void		 window_pane_update_prompt(struct window_pane *, const char *,

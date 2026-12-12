@@ -186,10 +186,38 @@ independence()
 	check_status separate:.0 'done||'
 }
 
+kind()
+{
+	KIND='#{pane_program_state}|#{pane_program_kind}'
+	for kind in permission question auth; do
+		start_pane kind 80 5 "\033]7501;state=blocked:kind=$kind:app=clnkr\007"
+		wait_for_output "blocked|$kind" $TMUX display-message -p -t kind: "$KIND" || exit 1
+	done
+	for body in 'state=blocked:kind=other' 'state=blocked:kind=' \
+	    'state=blocked:kind=question:kind=other' 'state=working:kind=question' \
+	    'state=done:kind=permission'; do
+		start_pane kind 80 5 "\033]7501;$body\007"
+		state=${body#state=}
+		state=${state%%:*}
+		wait_for_output "$state|" $TMUX display-message -p -t kind: "$KIND" || exit 1
+	done
+	start_pane kind 80 5 '\033]7501;state=blocked:kind=question:kind=auth\007'
+	wait_for_output 'blocked|auth' $TMUX display-message -p -t kind: "$KIND" || exit 1
+	start_pane kind 80 5 '\033]7501;state=blocked:kind=permission\007\033]7501;state=working\007'
+	wait_for_output 'working|' $TMUX display-message -p -t kind: "$KIND" || exit 1
+	start_pane kind 80 5 '\033]7501;state=blocked:kind=permission\007\033]7501;state=blocked\007'
+	wait_for_output 'blocked|' $TMUX display-message -p -t kind: "$KIND" || exit 1
+	start_pane kind 80 5 '\033]7501;state=blocked:kind=permission\007\033]7501;state=clear\007'
+	wait_for_output '|' $TMUX display-message -p -t kind: "$KIND" || exit 1
+	start_pane kind 80 5 '\033]7501;state=blocked:kind=question\007\033]133;A\007'
+	wait_for_output '|' $TMUX display-message -p -t kind: "$KIND" || exit 1
+	start_pane kind 80 5 '\033]7501;state=blocked:kind=question:id=child\007'
+	wait_for_output '|' $TMUX display-message -p -t kind: "$KIND" || exit 1
+}
 
 case ${1-all} in
-all) groups='query framing selection replacement validation formats lifecycle preservation independence' ;;
-query|framing|selection|replacement|validation|formats|lifecycle|preservation|independence) groups=$1 ;;
+all) groups='query framing selection replacement validation formats lifecycle preservation independence kind' ;;
+query|framing|selection|replacement|validation|formats|lifecycle|preservation|independence|kind) groups=$1 ;;
 *) echo "unknown group: $1" >&2; exit 1 ;;
 esac
 for group in $groups; do

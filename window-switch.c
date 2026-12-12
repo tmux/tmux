@@ -48,7 +48,8 @@ static enum prompt_result window_switch_prompt_callback(void *, const char *,
 		"#{?#{!=:#{pane_title},#{host_short}},#{pane_title},}" \
 		"#[default]" \
 		"#{?pane_program_state, #{?is_selected,,#[dim]}" \
-		"#{pane_program_name} #{pane_program_state}#[default],}" \
+		"#{pane_program_name} #{pane_program_state}" \
+		"#{?pane_program_kind, (#{pane_program_kind}),}#[default],}" \
 	"," \
 		"#{session_name} " \
 		"#{?is_selected,,#[dim]}" \
