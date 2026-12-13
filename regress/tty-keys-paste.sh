@@ -90,7 +90,30 @@ $INNER bind-key -n M-x send-keys -l M || exit 1
 send_raw "$(printf '\033[200~a\033')"
 sleep 6
 send_raw x
-expected=$expected'^[[200~a^[X'
+expected=$expected'^[[200~a^[^[[201~X'
 assert_output "$expected"
+
+# A partial end marker resets the idle timer.
+send_raw "$(printf '\033[200~a')"
+sleep 3
+send_raw "$(printf '\033[20')"
+sleep 3
+send_raw '1~a'
+expected=$expected'^[[200~a^[[201~A'
+assert_output "$expected"
+
+# Silence closes the paste before further input.
+send_raw "$(printf '\033[200~a')"
+expected=$expected'^[[200~a'
+assert_output "$expected"
+sleep 4
+expected=$expected'^[[201~'
+assert_output "$expected"
+
+# A late end bypasses user keys.
+$INNER set-option -s 'user-keys[0]' "$(printf '\033[201~')" || exit 1
+$INNER bind-key -n User0 send-keys -l U || exit 1
+send_raw "$(printf '\033[201~a')"
+assert_output "${expected}A"
 
 exit 0

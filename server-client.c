@@ -1709,7 +1709,10 @@ server_client_paste(struct window_pane *wp, struct key_event *event)
 	size_t	 i;
 
 	if (KEYC_IS_PASTE(event->key)) {
-		if (event->len != 0)
+		if (event->len == 0)
+			window_pane_paste(wp, event->key, BRACKET_PASTE_END,
+			    sizeof BRACKET_PASTE_END - 1);
+		else
 			window_pane_paste(wp, event->key, event->buf, event->len);
 		return;
 	}
@@ -2233,9 +2236,6 @@ server_client_handle_key0(struct client *c, struct key_event *event,
 		if (stage == KEY_WAITING && c->paste_deferred != 0)
 			return (1);
 		if (key != KEYC_PASTE_START) {
-			if (stage == KEY_WAITING &&
-			    c->paste_target == CLIENT_PASTE_PANE)
-				return (1);
 			server_client_paste_deliver(c, event);
 			return (0);
 		}

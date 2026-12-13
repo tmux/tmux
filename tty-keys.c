@@ -873,6 +873,19 @@ tty_keys_paste_timeout(__unused int fd, __unused short events, void *data)
 		tty_keys_paste_end(tty, NULL, 0);
 }
 
+/* Restart the idle timer whenever bytes arrive within a paste. */
+void
+tty_keys_paste_activity(struct tty *tty)
+{
+	struct timeval	tv = { .tv_sec = CLIENT_PASTE_TIME_LIMIT };
+
+	if (~tty->client->flags & CLIENT_BRACKETPASTE)
+		return;
+	if (!evtimer_initialized(&tty->paste_timer))
+		evtimer_set(&tty->paste_timer, tty_keys_paste_timeout, tty);
+	evtimer_add(&tty->paste_timer, &tv);
+}
+
 /* Drop any partial paste input when the client stops using the terminal. */
 void
 tty_keys_paste_cancel(struct tty *tty)
@@ -1071,10 +1084,7 @@ complete_key:
 	if (kp.key == KEYC_PASTE_START) {
 		c->flags &= ~CLIENT_ASSUMEPASTE;
 		c->flags |= CLIENT_BRACKETPASTE;
-		tv.tv_sec = CLIENT_PASTE_TIME_LIMIT;
-		tv.tv_usec = 0;
-		evtimer_set(&tty->paste_timer, tty_keys_paste_timeout, tty);
-		evtimer_add(&tty->paste_timer, &tv);
+		tty_keys_paste_activity(tty);
 		kp.key |= KEYC_PASTE;
 	} else if (kp.key == KEYC_PASTE_END)
 		kp.key = KEYC_UNKNOWN;

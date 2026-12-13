@@ -2305,7 +2305,7 @@ struct client_file {
 };
 RB_HEAD(client_files, client_file);
 
-/* Maximum time to be pasting. */
+/* Maximum duration of an assumed paste or idle time in a bracketed paste. */
 #define CLIENT_PASTE_TIME_LIMIT 5
 
 #define BRACKET_PASTE_START "\033[200~"
@@ -3265,6 +3265,7 @@ void		tty_keys_build(struct tty *);
 void		tty_keys_free(struct tty *);
 int		tty_keys_next(struct tty *);
 void		tty_keys_paste_cancel(struct tty *);
+void		tty_keys_paste_activity(struct tty *);
 int		tty_keys_colours(struct tty *, const char *, size_t, size_t *,
 		     int *, int *);
 

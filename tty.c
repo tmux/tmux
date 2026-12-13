@@ -211,6 +211,7 @@ tty_read_callback(__unused int fd, __unused short events, void *data)
 	}
 	log_debug("%s: read %d bytes (already %zu)", name, nread, size);
 
+	tty_keys_paste_activity(tty);
 	while (tty_keys_next(tty))
 		;
 }
