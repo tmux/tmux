@@ -467,6 +467,28 @@ cmdq_close_guard(struct cmdq_item *item, const char *guard)
 	item->guard = CMDQ_GUARD_NONE;
 }
 
+/*
+ * Forget which pasted keys, and keys queued behind them, a wait did not use,
+ * so they are offered again in order. A waiting prompt's refusals last until
+ * that wait ends.
+ */
+static void
+cmdq_reoffer(struct cmdq_list *queue, int ended)
+{
+	struct cmdq_item	*item;
+
+	TAILQ_FOREACH(item, &queue->list, entry) {
+		if (~item->flags & CMDQ_PASTE)
+			continue;
+		if (ended && (item->flags & CMDQ_KEYOFFERED)) {
+			if (item->data != NULL)
+				server_client_key_unoffer(item, item->data);
+			item->flags &= ~CMDQ_KEYOFFERED;
+		}
+		item->flags &= ~CMDQ_PASTEOFFERED;
+	}
+}
+
 /* Continue processing command queue. */
 void
 cmdq_continue(struct cmdq_item *item)
@@ -475,48 +497,60 @@ cmdq_continue(struct cmdq_item *item)
 
 	if (item->guard != CMDQ_GUARD_NONE)
 		cmdq_close_guard(item, "end");
-	if (item->queue->waiting == item)
+	if (item->queue->waiting == item) {
 		item->queue->waiting = NULL;
+		cmdq_reoffer(item->queue, 1);
+	}
 	if (root->wait == item)
 		root->wait = NULL;
 	item->flags &= ~CMDQ_WAITING;
 }
 
-/* Find the next key behind a prompt that has not been offered. */
+/* Find the next key that can be offered while the queue is waiting. */
 static struct cmdq_item *
 cmdq_prompt_key(struct cmdq_item *item)
 {
 	struct cmdq_item	*next;
-	int			 flags;
+	int			 flags, mask;
 
-	if (~item->flags & CMDQ_PROMPT)
-		return (NULL);
+	mask = (item->flags & CMDQ_PROMPT) ? CMDQ_KEY : CMDQ_PASTE;
 	next = TAILQ_NEXT(item, entry);
 	while (next != NULL) {
 		if (next->seq->root->wait == NULL) {
 			flags = next->flags;
 			if (flags & CMDQ_WAITING)
 				return (NULL);
-			if ((flags & CMDQ_KEY) && (~flags & CMDQ_KEYOFFERED))
+			if ((flags & mask) && (~flags & CMDQ_KEYOFFERED)) {
+				if (mask == CMDQ_PASTE &&
+				    (flags & CMDQ_PASTEOFFERED))
+					return (NULL);
 				return (next);
+			}
 		}
 		next = TAILQ_NEXT(next, entry);
 	}
 	return (NULL);
 }
 
-/* Offer a key to a prompt if it is waiting. */
+/* Offer a key while the queue is waiting. */
 static int
-cmdq_offer_key(struct cmdq_item *item)
+cmdq_offer_key(struct cmdq_item *item, int prompt)
 {
 	int	r;
 
 	if (item->data == NULL)
 		r = 1;
 	else
-		r = server_client_key_prompt(item, item->data);
-	cmdq_add_flags(item, CMDQ_KEYOFFERED);
+		r = server_client_key_prompt(item, item->data, prompt);
+	cmdq_add_flags(item, prompt ? CMDQ_KEYOFFERED : CMDQ_PASTEOFFERED);
 	return (r);
+}
+
+/* Let keys that waits other than a prompt refused be offered again. */
+void
+cmdq_offer_again(struct client *c)
+{
+	cmdq_reoffer(cmdq_get(c), 0);
 }
 
 /* Remove an item. */
@@ -865,13 +899,15 @@ cmdq_next(struct client *c)
 
 		/*
 		 * Waiting prompts can consume queued keys; unconsumed keys keep
-		 * their place. Other waits need an external event to continue.
+		 * their place. Other waits only offer pasted keys and the keys
+		 * queued behind them, and stop at the first one not consumed.
 		 */
 		if (item->flags & CMDQ_WAITING) {
 			next = cmdq_prompt_key(item);
 			if (next == NULL)
 				goto waiting;
-			if (cmdq_offer_key(next) != 0)
+			if (cmdq_offer_key(next,
+			    item->flags & CMDQ_PROMPT) != 0)
 				continue;
 			item = queue->item = next;
 		}

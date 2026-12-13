@@ -32,7 +32,10 @@ struct prompt_completion {
 	u_int	 width;
 };
 
+static uint64_t prompt_next_id;
+
 struct prompt {
+	uint64_t		  id;
 	struct client		 *c;
 	char			 *string;
 	struct utf8_data	 *buffer;
@@ -190,6 +193,7 @@ prompt_create(const struct prompt_create_data *pd)
 	char			*tmp;
 
 	pr = xcalloc(1, sizeof *pr);
+	pr->id = ++prompt_next_id;
 	pr->c = pd->c;
 
 	if (pd->fs != NULL)
@@ -305,6 +309,7 @@ prompt_update(struct prompt *pr, const char *msg, const char *input)
 	struct format_tree	*ft;
 	char			*tmp;
 
+	pr->id = ++prompt_next_id;
 	ft = prompt_create_format(pr, 0);
 
 	free(pr->string);
@@ -998,18 +1003,31 @@ prompt_translate_key(struct prompt *pr, key_code key, key_code *new_key,
 	return (0);
 }
 
+/* Insert characters at the prompt cursor. */
+static void
+prompt_insert(struct prompt *pr, const struct utf8_data *ud, size_t n)
+{
+	size_t	size = utf8_strlen(pr->buffer);
+
+	pr->buffer = xreallocarray(pr->buffer, size + n + 1,
+	    sizeof *pr->buffer);
+	memmove(pr->buffer + pr->index + n, pr->buffer + pr->index,
+	    (size + 1 - pr->index) * sizeof *pr->buffer);
+	memcpy(pr->buffer + pr->index, ud, n * sizeof *pr->buffer);
+	pr->index += n;
+}
+
 /* Paste into prompt. */
 static int
 prompt_paste(struct prompt *pr)
 {
 	struct paste_buffer	*pb;
 	const char		*bufdata;
-	size_t			 size, n, bufsize;
+	size_t			 n, bufsize;
 	u_int			 i;
 	struct utf8_data	*ud, *udp;
 	enum utf8_state		 more;
 
-	size = utf8_strlen(pr->buffer);
 	if (pr->copied != NULL) {
 		ud = pr->copied;
 		n = utf8_strlen(pr->copied);
@@ -1038,24 +1056,8 @@ prompt_paste(struct prompt *pr)
 		udp->size = 0;
 		n = udp - ud;
 	}
-	if (n != 0) {
-		pr->buffer = xreallocarray(pr->buffer, size + n + 1,
-		    sizeof *pr->buffer);
-		if (pr->index == size) {
-			memcpy(pr->buffer + pr->index, ud,
-			    n * sizeof *pr->buffer);
-			pr->index += n;
-			pr->buffer[pr->index].size = 0;
-		} else {
-			memmove(pr->buffer + pr->index + n,
-			    pr->buffer + pr->index,
-			    (size + 1 - pr->index) *
-			    sizeof *pr->buffer);
-			memcpy(pr->buffer + pr->index, ud,
-			    n * sizeof *pr->buffer);
-			pr->index += n;
-		}
-	}
+	if (n != 0)
+		prompt_insert(pr, ud, n);
 	if (ud != pr->copied)
 		free(ud);
 	return (1);
@@ -1283,7 +1285,8 @@ prompt_check_move(struct prompt *pr, key_code key)
 
 /* Handle keys in prompt. */
 enum prompt_key_result
-prompt_key(struct prompt *pr, key_code key, int *redraw)
+prompt_key(struct prompt *pr, key_code key, struct prompt_paste *paste,
+    int *redraw)
 {
 	char			*s, *cp, prefix = '=';
 	const char		*histstr, *ks;
@@ -1291,6 +1294,32 @@ prompt_key(struct prompt *pr, key_code key, int *redraw)
 	struct utf8_data	 tmp;
 	enum prompt_key_result	 result = PROMPT_KEY_HANDLED;
 	int			 word_is_separators;
+
+	if (paste != NULL) {
+		key &= ~KEYC_MASK_FLAGS;
+		if (key == KEYC_PASTE_START) {
+			memset(paste, 0, sizeof *paste);
+			if (!(pr->flags &
+			    (PROMPT_SINGLE|PROMPT_NUMERIC|PROMPT_KEY)))
+				paste->id = pr->id;
+			return (result);
+		}
+		if (paste->id != pr->id)
+			return (result);
+		if (key == KEYC_PASTE_END) {
+			if (paste->changed)
+				goto changed;
+			return (result);
+		}
+		if (paste->stopped)
+			return (result);
+		if ((key < 0x20 || key >= 0x7f) && !KEYC_IS_UNICODE(key)) {
+			paste->stopped = 1;
+			return (result);
+		}
+		prompt_clear_complete(pr);
+		goto append_key;
+	}
 
 	pr->closed = 0;
 
@@ -1576,20 +1605,11 @@ append_key:
 	} else
 		return (PROMPT_KEY_HANDLED);
 
-	pr->buffer = xreallocarray(pr->buffer, size + 2,
-	    sizeof *pr->buffer);
-
-	if (pr->index == size) {
-		utf8_copy(&pr->buffer[pr->index], &tmp);
-		pr->index++;
-		pr->buffer[pr->index].size = 0;
-	} else {
-		memmove(pr->buffer + pr->index + 1,
-		    pr->buffer + pr->index,
-		    (size + 1 - pr->index) *
-		    sizeof *pr->buffer);
-		utf8_copy(&pr->buffer[pr->index], &tmp);
-		pr->index++;
+	prompt_insert(pr, &tmp, 1);
+	if (paste != NULL) {
+		paste->changed = 1;
+		*redraw = 1;
+		return (result);
 	}
 
 	if (pr->flags & PROMPT_SINGLE) {

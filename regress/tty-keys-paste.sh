@@ -84,12 +84,13 @@ send_raw "$(printf '~a\033[201~a')"
 expected=$expected'E^[[200~a^[[201~A'
 assert_output "$expected"
 
-# If the terminal loses the end marker, bindings resume after five seconds.
-send_raw "$(printf '\033[200~a')"
-expected=$expected'^[[200~a'
-assert_output "$expected"
+# An incomplete end marker remains pasted text when the timer expires.
+$INNER bind-key -n x send-keys -l X || exit 1
+$INNER bind-key -n M-x send-keys -l M || exit 1
+send_raw "$(printf '\033[200~a\033')"
 sleep 6
-send_raw a
-assert_output "${expected}A"
+send_raw x
+expected=$expected'^[[200~a^[X'
+assert_output "$expected"
 
 exit 0

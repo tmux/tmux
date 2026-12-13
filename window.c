@@ -2121,7 +2121,8 @@ window_pane_prompt_key(struct window_pane *wp, struct client *c, key_code key,
 				result = PROMPT_KEY_NOT_HANDLED;
 		}
 	} else
-		result = prompt_key(prompt, key, &redraw);
+		result = prompt_key(prompt, key,
+		    (key & KEYC_PASTE) ? &c->paste_prompt : NULL, &redraw);
 
 	wp = window_pane_find_by_id(wp_id);
 	if (wp == NULL)
@@ -2144,7 +2145,8 @@ window_pane_prompt_key(struct window_pane *wp, struct client *c, key_code key,
 }
 
 static void
-window_pane_copy_paste(struct window_pane *wp, char *buf, size_t len)
+window_pane_copy_paste(struct window_pane *wp, key_code key, char *buf,
+    size_t len)
 {
 	struct window_pane	*loop;
 
@@ -2154,7 +2156,9 @@ window_pane_copy_paste(struct window_pane *wp, char *buf, size_t len)
 		    loop->fd != -1 &&
 		    (~loop->flags & PANE_INPUTOFF) &&
 		    window_pane_is_visible(loop) &&
-		    options_get_number(loop->options, "synchronize-panes")) {
+		    options_get_number(loop->options, "synchronize-panes") &&
+		    (!KEYC_IS_PASTE(key) ||
+		    (loop->screen->mode & MODE_BRACKETPASTE))) {
 			log_debug("%s: %.*s", __func__, (int)len, buf);
 			bufferevent_write(loop->event, buf, len);
 		}
@@ -2186,14 +2190,13 @@ window_pane_paste(struct window_pane *wp, key_code key, char *buf, size_t len)
 	if (wp->fd == -1 || wp->flags & PANE_INPUTOFF)
 		return;
 
-	if (KEYC_IS_PASTE(key) && (~wp->screen->mode & MODE_BRACKETPASTE))
-		return;
-
-	log_debug("%s: %.*s", __func__, (int)len, buf);
-	bufferevent_write(wp->event, buf, len);
+	if (!KEYC_IS_PASTE(key) || (wp->screen->mode & MODE_BRACKETPASTE)) {
+		log_debug("%s: %.*s", __func__, (int)len, buf);
+		bufferevent_write(wp->event, buf, len);
+	}
 
 	if (options_get_number(wp->options, "synchronize-panes"))
-		window_pane_copy_paste(wp, buf, len);
+		window_pane_copy_paste(wp, key, buf, len);
 }
 
 int

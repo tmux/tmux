@@ -29,6 +29,12 @@
 
 #include "tmux.h"
 
+enum key_stage {
+	KEY_INPUT,
+	KEY_WAITING,
+	KEY_QUEUED
+};
+
 static void	server_client_free(int, short, void *);
 static void	server_client_check_pane_resize(struct window_pane *);
 static void	server_client_check_pane_buffer(struct window_pane *);
@@ -46,8 +52,9 @@ static void	server_client_set_progress_bar(struct client *);
 static void	server_client_reset_state(struct client *);
 static void	server_client_update_latest(struct client *);
 static int	server_client_handle_dead_key(struct window_pane *, key_code);
+
 static int	server_client_handle_key0(struct client *, struct key_event *,
-		    struct cmdq_item *, struct cmdq_item **, int);
+		    struct cmdq_item *, struct cmdq_item **, enum key_stage);
 static enum cmd_retval	server_client_key_callback(struct cmdq_item *, void *);
 static void	server_client_dispatch(struct imsg *, void *);
 static int	server_client_dispatch_command(struct client *, struct imsg *);
@@ -1701,6 +1708,11 @@ server_client_paste(struct window_pane *wp, struct key_event *event)
 	char	*cp, *end, ch;
 	size_t	 i;
 
+	if (KEYC_IS_PASTE(event->key)) {
+		if (event->len != 0)
+			window_pane_paste(wp, event->key, event->buf, event->len);
+		return;
+	}
 	cp = end = xreallocarray(NULL, event->len + 1, 4);
 	for (i = 0; i < event->len; i++) {
 		ch = event->buf[i];
@@ -1711,6 +1723,55 @@ server_client_paste(struct window_pane *wp, struct key_event *event)
 	}
 	window_pane_paste(wp, event->key, cp, end - cp);
 	free(cp);
+}
+
+/* Deliver a key to the prompt or pane selected by the paste start. */
+static void
+server_client_paste_deliver(struct client *c, struct key_event *event)
+{
+	struct session		*s = c->session;
+	struct window_pane	*wp;
+
+	switch (c->paste_target) {
+	case CLIENT_PASTE_STATUS:
+		if (c->prompt != NULL)
+			status_prompt_key(c, event->key, NULL);
+		break;
+	case CLIENT_PASTE_PANE_PROMPT:
+		wp = window_pane_find_by_id(c->paste_prompt_pane);
+		if (wp != NULL)
+			window_pane_prompt_key(wp, c, event->key, NULL);
+		break;
+	case CLIENT_PASTE_POPUP:
+	case CLIENT_PASTE_PANE:
+		wp = s->curw->window->active;
+		if (wp != NULL && (~wp->flags & PANE_EXITED))
+			server_client_paste(wp, event);
+		break;
+	case CLIENT_PASTE_NONE:
+		break;
+	}
+	if ((event->key & ~KEYC_MASK_FLAGS) == KEYC_PASTE_END)
+		c->paste_target = CLIENT_PASTE_NONE;
+}
+
+/* Cancel the prefix and deliver the first key of a paste. */
+static int
+server_client_paste_start(struct client *c, struct key_event *event,
+    enum client_paste_target target, struct window_pane *wp)
+{
+	if (!server_client_is_default_key_table(c, c->keytable) ||
+	    (c->flags & CLIENT_REPEAT)) {
+		server_client_set_key_table(c, NULL);
+		c->flags &= ~CLIENT_REPEAT;
+		evtimer_del(&c->repeat_timer);
+		server_status_client(c);
+	}
+	c->paste_target = target;
+	if (target == CLIENT_PASTE_PANE_PROMPT)
+		c->paste_prompt_pane = wp->id;
+	server_client_paste_deliver(c, event);
+	return (0);
 }
 
 /* Is this fast enough to probably be a paste? */
@@ -1825,37 +1886,43 @@ server_client_key_callback(struct cmdq_item *item, void *data)
 	uint64_t			 flags, prefix_delay;
 	struct cmd_find_state		 fs;
 	key_code			 key0, prefix, prefix2;
+	int				 synthesized_end;
 
+	synthesized_end = (key == (KEYC_PASTE_END|KEYC_PASTE) &&
+	    event->len == 0);
 	if (ec != NULL)
 		c = ec;
 	else
 		c = cmdq_get_client(item);
 	s = c->session;
+	if (key & KEYC_PASTE) {
+		c->paste_pending--;
+		if (event->delivered == KEY_EVENT_NOT_CONSUMED)
+			c->paste_deferred--;
+	}
 
 	/* Check the client is good to accept input. */
 	if (s == NULL || (c->flags & CLIENT_UNATTACHEDFLAGS))
 		goto out;
 
 	/* Recheck input handlers opened by earlier queued commands. */
-	if (server_client_handle_key0(c, event, NULL, NULL, 1) == 0)
+	if (server_client_handle_key0(c, event, NULL, NULL, KEY_QUEUED) == 0 &&
+	    (~key & KEYC_PASTE))
 		goto out;
 
 	wl = s->curw;
 
-	/* Update the activity timer. */
-	memcpy(&c->last_activity_time, &c->activity_time,
-	    sizeof c->last_activity_time);
-	if (gettimeofday(&c->activity_time, NULL) != 0)
-		fatal("gettimeofday failed");
-	session_update_activity(s, &c->activity_time);
-
-	/* Write paste keys. */
-	if (key & KEYC_PASTE) {
-		wp = wl->window->active;
-		if (wp != NULL && (~c->flags & CLIENT_READONLY))
-			server_client_paste(wp, event);
-		goto out;
+	/* Only input from the terminal counts as activity for a paste end. */
+	if (!synthesized_end) {
+		memcpy(&c->last_activity_time, &c->activity_time,
+		    sizeof c->last_activity_time);
+		if (gettimeofday(&c->activity_time, NULL) != 0)
+			fatal("gettimeofday failed");
+		session_update_activity(s, &c->activity_time);
 	}
+
+	if (key & KEYC_PASTE)
+		goto out;
 
 	/* Check for mouse keys. */
 	m->valid = 0;
@@ -2076,7 +2143,7 @@ forward_key:
 	goto out;
 
 out:
-	if (s != NULL && key != KEYC_FOCUS_OUT)
+	if (s != NULL && key != KEYC_FOCUS_OUT && !synthesized_end)
 		server_client_update_latest(c);
 	if (ec != NULL)
 		server_client_unref(ec);
@@ -2086,16 +2153,13 @@ out:
 }
 
 /* Handle a key event for the active window menu, if any. */
-static int
+static void
 server_client_handle_menu_key(struct client *c, struct key_event *event)
 {
 	struct window		*w = c->session->curw->window;
 	struct key_event	 new_event;
 	struct mouse_event	*m;
 	u_int			 ox, oy, sx, sy;
-
-	if (w->menu == NULL)
-		return (0);
 
 	memcpy(&new_event, event, sizeof new_event);
 	if (KEYC_IS_MOUSE(event->key)) {
@@ -2129,23 +2193,23 @@ server_client_handle_menu_key(struct client *c, struct key_event *event)
 
 	if (menu_key(c, w->menu, &new_event) == 1)
 		menu_close(w);
-	return (1);
 }
 
-/* Handle a key; check skips queueing. Returns 0 if used, 1 otherwise. */
+/* Handle a key, returning 0 if used or 1 if deferred. */
 static int
 server_client_handle_key0(struct client *c, struct key_event *event,
-    struct cmdq_item *after, struct cmdq_item **next, int check)
+    struct cmdq_item *after, struct cmdq_item **next, enum key_stage stage)
 {
-	struct session		*s = c->session;
-	struct mouse_event	*m = &event->m;
-	struct cmdq_item	*item;
-	struct window_pane	*wp;
-	key_code		 key = (event->key & ~KEYC_MASK_FLAGS);
-	enum key_event_delivery	 d = event->delivered;
+	struct session			*s = c->session;
+	struct mouse_event		*m = &event->m;
+	struct cmdq_item		*item;
+	struct window_pane		*wp;
+	key_code			 key = event->key & ~KEYC_MASK_FLAGS;
+	enum key_event_delivery		 d = event->delivered;
+	int				 paste = !!(event->key & KEYC_PASTE);
 
 	/* A consumed key only needs to be freed by the callback. */
-	if (check && d == KEY_EVENT_CONSUMED)
+	if (d == KEY_EVENT_CONSUMED)
 		return (0);
 
 	/* Check the client is good to accept input. */
@@ -2161,13 +2225,29 @@ server_client_handle_key0(struct client *c, struct key_event *event,
 		return (0);
 	}
 
+	if (stage == KEY_INPUT && (paste || c->paste_pending != 0))
+		goto queue;
+	if (paste) {
+		if (c->flags & CLIENT_READONLY)
+			return (0);
+		if (stage == KEY_WAITING && c->paste_deferred != 0)
+			return (1);
+		if (key != KEYC_PASTE_START) {
+			if (stage == KEY_WAITING &&
+			    c->paste_target == CLIENT_PASTE_PANE)
+				return (1);
+			server_client_paste_deliver(c, event);
+			return (0);
+		}
+	}
+
 	/*
 	 * Dead panes waiting for a key, modal cancel keys, panes capturing all
 	 * keys and the command prompt are special cases. The queue might be
 	 * blocked so they need to be processed immediately rather than queued.
 	 */
 	if (~c->flags & CLIENT_READONLY) {
-		if (c->message_string != NULL &&
+		if (!paste && c->message_string != NULL &&
 		    (key != KEYC_MOUSE ||
 		    !server_client_is_mouse_move(&event->m))) {
 			if (c->message_ignore_keys)
@@ -2176,9 +2256,9 @@ server_client_handle_key0(struct client *c, struct key_event *event,
 		}
 
 		wp = s->curw->window->active;
-		if (server_client_handle_dead_key(wp, key))
+		if (!paste && server_client_handle_dead_key(wp, key))
 			return (0);
-		if ((~event->key & KEYC_PASTE) &&
+		if (!paste &&
 		    wp != NULL &&
 		    wp == wp->window->modal &&
 		    (wp->flags & PANE_CLOSEONCANCEL) &&
@@ -2190,13 +2270,10 @@ server_client_handle_key0(struct client *c, struct key_event *event,
 		    (wp->flags & PANE_CAPTUREALLKEYS) &&
 		    (~wp->flags & PANE_EXITED) &&
 		    TAILQ_EMPTY(&wp->modes) &&
-		    ((event->key & KEYC_PASTE) ||
-		    !KEYC_IS_MOUSE(key) ||
-		    wp->wait_item != NULL)) {
-			if (event->key & KEYC_PASTE) {
-				server_client_paste(wp, event);
-				return (0);
-			}
+		    (!KEYC_IS_MOUSE(key) || wp->wait_item != NULL)) {
+			if (paste)
+				return (server_client_paste_start(c, event,
+				    CLIENT_PASTE_POPUP, wp));
 			key = event->key;
 			if (KEYC_IS_MOUSE(key)) {
 				key = server_client_check_mouse(c, event);
@@ -2210,9 +2287,18 @@ server_client_handle_key0(struct client *c, struct key_event *event,
 			return (0);
 		}
 
-		if (server_client_handle_menu_key(c, event))
+		if (s->curw->window->menu != NULL) {
+			if (paste)
+				return (server_client_paste_start(c, event,
+				    CLIENT_PASTE_NONE, NULL));
+			server_client_handle_menu_key(c, event);
 			return (0);
-		if (d == KEY_EVENT_NOT_OFFERED && c->prompt != NULL) {
+		}
+		if ((paste || d == KEY_EVENT_NOT_OFFERED) &&
+		    c->prompt != NULL) {
+			if (paste)
+				return (server_client_paste_start(c, event,
+				    CLIENT_PASTE_STATUS, NULL));
 			switch (status_prompt_key(c, event->key, &event->m)) {
 			case PROMPT_KEY_HANDLED:
 			case PROMPT_KEY_CLOSE:
@@ -2231,10 +2317,13 @@ server_client_handle_key0(struct client *c, struct key_event *event,
 					break;
 			}
 		}
-		if (d == KEY_EVENT_NOT_OFFERED &&
+		if ((paste || d == KEY_EVENT_NOT_OFFERED) &&
 		    wp != NULL &&
 		    window_pane_has_prompt(wp) &&
 		    window_pane_is_visible(wp)) {
+			if (paste)
+				return (server_client_paste_start(c, event,
+				    CLIENT_PASTE_PANE_PROMPT, wp));
 			switch (window_pane_prompt_key(wp, c, event->key,
 			    &event->m)) {
 			case PROMPT_KEY_HANDLED:
@@ -2248,15 +2337,28 @@ server_client_handle_key0(struct client *c, struct key_event *event,
 			}
 		}
 	}
-	if (check)
+	if (paste && stage == KEY_QUEUED)
+		return (server_client_paste_start(c, event, CLIENT_PASTE_PANE,
+		    s->curw->window->active));
+	if (stage != KEY_INPUT)
 		return (1);
 
+queue:
 	/*
 	 * Queue after earlier commands. Mark injected keys too, so waiting
-	 * prompts can consume them.
+	 * prompts can consume them. Other waits offer pasted keys and keys
+	 * queued behind them, so an open popup or prompt can take them. A key
+	 * typed or a paste started offers again any those waits refused, in
+	 * case a popup or prompt has opened since.
 	 */
 	item = cmdq_get_callback(server_client_key_callback, event);
 	cmdq_add_flags(item, CMDQ_KEY);
+	if (paste || c->paste_pending != 0)
+		cmdq_add_flags(item, CMDQ_PASTE);
+	if (!paste || key == KEYC_PASTE_START)
+		cmdq_offer_again(c);
+	if (paste)
+		c->paste_pending++;
 	if (after != NULL) {
 		event->client = c;
 		c->references++;
@@ -2270,9 +2372,13 @@ server_client_handle_key0(struct client *c, struct key_event *event,
 	return (1);
 }
 
-/* Offer a queued key once. Returns 0 if used, 1 otherwise. */
+/*
+ * Offer a queued key. Returns 0 if used, 1 otherwise. A key a waiting prompt
+ * does not use is not offered to a prompt again while that wait lasts; a key
+ * other waits do not use is left as it was.
+ */
 int
-server_client_key_prompt(struct cmdq_item *item, void *data)
+server_client_key_prompt(struct cmdq_item *item, void *data, int prompt)
 {
 	struct key_event	*event = data;
 	struct client		*c = event->client;
@@ -2287,19 +2393,39 @@ server_client_key_prompt(struct cmdq_item *item, void *data)
 		c = cmdq_get_client(item);
 	if (c == NULL)
 		return (1);
-	ret = server_client_handle_key0(c, event, NULL, NULL, 1);
+	ret = server_client_handle_key0(c, event, NULL, NULL, KEY_WAITING);
 	if (ret == 0)
 		event->delivered = KEY_EVENT_CONSUMED;
-	else
+	else if (prompt) {
 		event->delivered = KEY_EVENT_NOT_CONSUMED;
+		/* Later pasted keys must wait behind this one. */
+		if (event->key & KEYC_PASTE)
+			c->paste_deferred++;
+	}
 	return (ret);
+}
+
+/* Forget that a waiting prompt did not use a queued key. */
+void
+server_client_key_unoffer(struct cmdq_item *item, void *data)
+{
+	struct key_event	*event = data;
+	struct client		*c = event->client;
+
+	if (event->delivered != KEY_EVENT_NOT_CONSUMED)
+		return;
+	event->delivered = KEY_EVENT_NOT_OFFERED;
+	if (c == NULL)
+		c = cmdq_get_client(item);
+	if (c != NULL && (event->key & KEYC_PASTE))
+		c->paste_deferred--;
 }
 
 /* Handle key and insert at end of queue. */
 int
 server_client_handle_key(struct client *c, struct key_event *event)
 {
-	return (server_client_handle_key0(c, event, NULL, NULL, 0));
+	return (server_client_handle_key0(c, event, NULL, NULL, KEY_INPUT));
 }
 
 /* Handle key and insert after another item. */
@@ -2307,7 +2433,7 @@ int
 server_client_handle_key_after(struct client *c, struct key_event *event,
     struct cmdq_item *after, struct cmdq_item **next)
 {
-	return (server_client_handle_key0(c, event, after, next, 0));
+	return (server_client_handle_key0(c, event, after, next, KEY_INPUT));
 }
 
 /* Client functions that need to happen every loop. */

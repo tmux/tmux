@@ -534,6 +534,8 @@ tty_stop_tty(struct tty *tty)
 	if (!(tty->flags & TTY_STARTED))
 		return;
 	tty->flags &= ~TTY_STARTED;
+	if (c->flags & CLIENT_BRACKETPASTE)
+		tty_keys_paste_cancel(tty);
 
 	reset_pointer = (tty->pointer != NULL);
 	free(tty->pointer);
