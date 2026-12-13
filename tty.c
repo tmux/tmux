@@ -535,6 +535,7 @@ tty_stop_tty(struct tty *tty)
 	if (!(tty->flags & TTY_STARTED))
 		return;
 	tty->flags &= ~TTY_STARTED;
+	server_client_paste_cancel(c);
 	if (c->flags & CLIENT_BRACKETPASTE)
 		tty_keys_paste_cancel(tty);
 

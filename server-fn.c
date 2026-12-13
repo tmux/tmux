@@ -522,6 +522,7 @@ server_destroy_session(struct session *s)
 		if (use_s == NULL && (c->flags & CLIENT_NO_DETACH_ON_DESTROY))
 			use_s = cs_new;
 
+		server_client_paste_cancel(c);
 		c->session = NULL;
 		c->last_session = NULL;
 		server_client_set_session(c, use_s);

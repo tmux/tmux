@@ -254,6 +254,7 @@ server_client_create(int fd)
 	c->click_wp = -1;
 
 	TAILQ_INIT(&c->input_requests);
+	TAILQ_INIT(&c->paste_panes);
 
 	TAILQ_INSERT_TAIL(&clients, c, entry);
 	log_debug("new client %p", c);
@@ -420,6 +421,8 @@ server_client_set_session(struct client *c, struct session *s)
 {
 	struct session	*old = c->session;
 
+	if (s == NULL && old != NULL)
+		server_client_paste_cancel(c);
 	if (s != NULL && c->session != NULL && c->session != s)
 		c->last_session = c->session;
 	else if (s == NULL)
@@ -469,6 +472,7 @@ server_client_lost(struct client *c)
 
 	cfg_client_lost(c);
 	c->flags |= CLIENT_DEAD;
+	server_client_paste_cancel(c);
 
 	status_prompt_clear(c);
 	status_message_clear(c);
@@ -607,6 +611,7 @@ server_client_detach(struct client *c, enum msgtype msgtype)
 	if (s == NULL || (c->flags & CLIENT_NODETACHFLAGS))
 		return;
 
+	server_client_paste_cancel(c);
 	c->flags |= CLIENT_EXIT;
 
 	c->exit_type = CLIENT_EXIT_DETACH;
@@ -1703,19 +1708,11 @@ server_client_update_theme_colours(struct client *c)
 
 /* Write paste data to the pane, escaping control characters. */
 static void
-server_client_paste(struct window_pane *wp, struct key_event *event)
+server_client_paste(struct client *c, struct key_event *event)
 {
 	char	*cp, *end, ch;
 	size_t	 i;
 
-	if (KEYC_IS_PASTE(event->key)) {
-		if (event->len == 0)
-			window_pane_paste(wp, event->key, BRACKET_PASTE_END,
-			    sizeof BRACKET_PASTE_END - 1);
-		else
-			window_pane_paste(wp, event->key, event->buf, event->len);
-		return;
-	}
 	cp = end = xreallocarray(NULL, event->len + 1, 4);
 	for (i = 0; i < event->len; i++) {
 		ch = event->buf[i];
@@ -1724,7 +1721,7 @@ server_client_paste(struct window_pane *wp, struct key_event *event)
 		else
 			end = vis(end, ch, VIS_SAFE|VIS_NOSLASH, 0);
 	}
-	window_pane_paste(wp, event->key, cp, end - cp);
+	window_pane_paste_write(c, cp, end - cp);
 	free(cp);
 }
 
@@ -1732,9 +1729,16 @@ server_client_paste(struct window_pane *wp, struct key_event *event)
 static void
 server_client_paste_deliver(struct client *c, struct key_event *event)
 {
-	struct session		*s = c->session;
 	struct window_pane	*wp;
+	int			 end;
 
+	if (c->flags & CLIENT_READONLY) {
+		window_pane_paste_end(c, 1);
+		c->paste_target = CLIENT_PASTE_NONE;
+		return;
+	}
+
+	end = (event->key & ~KEYC_MASK_FLAGS) == KEYC_PASTE_END;
 	switch (c->paste_target) {
 	case CLIENT_PASTE_STATUS:
 		if (c->prompt != NULL)
@@ -1745,16 +1749,16 @@ server_client_paste_deliver(struct client *c, struct key_event *event)
 		if (wp != NULL)
 			window_pane_prompt_key(wp, c, event->key, NULL);
 		break;
-	case CLIENT_PASTE_POPUP:
 	case CLIENT_PASTE_PANE:
-		wp = s->curw->window->active;
-		if (wp != NULL && (~wp->flags & PANE_EXITED))
-			server_client_paste(wp, event);
+		if (end)
+			window_pane_paste_end(c, 1);
+		else if (!TAILQ_EMPTY(&c->paste_panes))
+			server_client_paste(c, event);
 		break;
 	case CLIENT_PASTE_NONE:
 		break;
 	}
-	if ((event->key & ~KEYC_MASK_FLAGS) == KEYC_PASTE_END)
+	if (end)
 		c->paste_target = CLIENT_PASTE_NONE;
 }
 
@@ -1771,10 +1775,29 @@ server_client_paste_start(struct client *c, struct key_event *event,
 		server_status_client(c);
 	}
 	c->paste_target = target;
-	if (target == CLIENT_PASTE_PANE_PROMPT)
-		c->paste_prompt_pane = wp->id;
-	server_client_paste_deliver(c, event);
+	if (target == CLIENT_PASTE_PANE) {
+		if (window_pane_paste_start(wp, c)) {
+			c->paste_target = CLIENT_PASTE_NONE;
+			status_message_set(c, -1, 1, 0, 0,
+			    "Pane already receiving a paste");
+		}
+	} else {
+		if (target == CLIENT_PASTE_PANE_PROMPT)
+			c->paste_prompt_pane = wp->id;
+		server_client_paste_deliver(c, event);
+	}
 	return (0);
+}
+
+/* Close the delivered paste and invalidate any pasted keys still queued. */
+void
+server_client_paste_cancel(struct client *c)
+{
+	window_pane_paste_end(c, 1);
+	c->paste_target = CLIENT_PASTE_NONE;
+	c->paste_generation++;
+	c->paste_pending = 0;
+	c->paste_deferred = 0;
 }
 
 /* Is this fast enough to probably be a paste? */
@@ -1899,6 +1922,8 @@ server_client_key_callback(struct cmdq_item *item, void *data)
 		c = cmdq_get_client(item);
 	s = c->session;
 	if (key & KEYC_PASTE) {
+		if (event->paste_generation != c->paste_generation)
+			goto out;
 		c->paste_pending--;
 		if (event->delivered == KEY_EVENT_NOT_CONSUMED)
 			c->paste_deferred--;
@@ -1970,7 +1995,7 @@ server_client_key_callback(struct cmdq_item *item, void *data)
 		if (wp != NULL &&
 		    (~c->flags & CLIENT_READONLY) &&
 		    event->buf != NULL)
-			window_pane_paste(wp, key, event->buf, event->len);
+			window_pane_paste(wp, event->buf, event->len);
 		goto out;
 	}
 
@@ -2231,7 +2256,7 @@ server_client_handle_key0(struct client *c, struct key_event *event,
 	if (stage == KEY_INPUT && (paste || c->paste_pending != 0))
 		goto queue;
 	if (paste) {
-		if (c->flags & CLIENT_READONLY)
+		if (event->paste_generation != c->paste_generation)
 			return (0);
 		if (stage == KEY_WAITING && c->paste_deferred != 0)
 			return (1);
@@ -2239,6 +2264,8 @@ server_client_handle_key0(struct client *c, struct key_event *event,
 			server_client_paste_deliver(c, event);
 			return (0);
 		}
+		if (c->flags & CLIENT_READONLY)
+			return (0);
 	}
 
 	/*
@@ -2273,7 +2300,7 @@ server_client_handle_key0(struct client *c, struct key_event *event,
 		    (!KEYC_IS_MOUSE(key) || wp->wait_item != NULL)) {
 			if (paste)
 				return (server_client_paste_start(c, event,
-				    CLIENT_PASTE_POPUP, wp));
+				    CLIENT_PASTE_PANE, wp));
 			key = event->key;
 			if (KEYC_IS_MOUSE(key)) {
 				key = server_client_check_mouse(c, event);
@@ -2357,8 +2384,10 @@ queue:
 		cmdq_add_flags(item, CMDQ_PASTE);
 	if (!paste || key == KEYC_PASTE_START)
 		cmdq_offer_again(c);
-	if (paste)
+	if (paste) {
+		event->paste_generation = c->paste_generation;
 		c->paste_pending++;
+	}
 	if (after != NULL) {
 		event->client = c;
 		c->references++;
@@ -2417,7 +2446,9 @@ server_client_key_unoffer(struct cmdq_item *item, void *data)
 	event->delivered = KEY_EVENT_NOT_OFFERED;
 	if (c == NULL)
 		c = cmdq_get_client(item);
-	if (c != NULL && (event->key & KEYC_PASTE))
+	if (c != NULL &&
+	    (event->key & KEYC_PASTE) &&
+	    event->paste_generation == c->paste_generation)
 		c->paste_deferred--;
 }
 

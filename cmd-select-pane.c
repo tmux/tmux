@@ -82,6 +82,19 @@ cmd_select_pane_redraw(struct window *w)
 	}
 }
 
+static void
+cmd_select_pane_input(struct window_pane *wp, int enable)
+{
+	if (enable)
+		wp->flags &= ~PANE_INPUTOFF;
+	else {
+		wp->flags |= PANE_INPUTOFF;
+		window_pane_paste_close(wp);
+	}
+	server_redraw_window_borders(wp->window);
+	server_status_window(wp->window);
+}
+
 static enum cmd_retval
 cmd_select_pane_marked_pane(struct cmd *self, struct cmdq_item *item)
 {
@@ -179,15 +192,9 @@ cmd_select_pane_exec(struct cmd *self, struct cmdq_item *item)
 			cmdq_error(item, "no last pane");
 			return (CMD_RETURN_ERROR);
 		}
-		if (args_has(args, 'e')) {
-			lastwp->flags &= ~PANE_INPUTOFF;
-			server_redraw_window_borders(lastwp->window);
-			server_status_window(lastwp->window);
-		} else if (args_has(args, 'd')) {
-			lastwp->flags |= PANE_INPUTOFF;
-			server_redraw_window_borders(lastwp->window);
-			server_status_window(lastwp->window);
-		} else {
+		if (args_has(args, 'e') || args_has(args, 'd'))
+			cmd_select_pane_input(lastwp, args_has(args, 'e'));
+		else {
 			if (w->modal != NULL && lastwp != w->modal)
 				visible = 1;
 			else
@@ -243,16 +250,8 @@ cmd_select_pane_exec(struct cmd *self, struct cmdq_item *item)
 	if (wp == NULL)
 		return (CMD_RETURN_NORMAL);
 
-	if (args_has(args, 'e')) {
-		wp->flags &= ~PANE_INPUTOFF;
-		server_redraw_window_borders(wp->window);
-		server_status_window(wp->window);
-		return (CMD_RETURN_NORMAL);
-	}
-	if (args_has(args, 'd')) {
-		wp->flags |= PANE_INPUTOFF;
-		server_redraw_window_borders(wp->window);
-		server_status_window(wp->window);
+	if (args_has(args, 'e') || args_has(args, 'd')) {
+		cmd_select_pane_input(wp, args_has(args, 'e'));
 		return (CMD_RETURN_NORMAL);
 	}
 
