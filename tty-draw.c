@@ -1,4 +1,4 @@
-/* $OpenBSD: tty-draw.c,v 1.28 2026/12/09 08:32:16 nicm Exp $ */
+/* $OpenBSD: tty-draw.c,v 1.29 2026/12/14 14:42:22 nicm Exp $ */
 
 /*
  * Copyright (c) 2026 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -211,7 +211,7 @@ tty_draw_line(struct tty *tty, struct screen *s, u_int px, u_int py, u_int nx,
 	struct grid		*gd = s->grid;
 	const struct grid_cell	*gcp;
 	struct grid_cell	 gc, ngc, last;
-	struct grid_line	*gl;
+	struct grid_line	*gl, *pgl;
 	u_int			 i, j, last_i, cx, ex, width;
 	u_int			 cellsize, end, n;
 	int			 flags, empty, wrapped = 0;
@@ -292,9 +292,8 @@ tty_draw_line(struct tty *tty, struct screen *s, u_int px, u_int py, u_int nx,
 		if ((gcp->flags & GRID_FLAG_SELECTED) &&
 		    screen_select_cell(s, &ngc, gcp))
 			gcp = &ngc;
-		tty_attributes(tty, gcp, style_ctx);
 		log_debug("%s: clearing %u padding cells", __func__, cx);
-		tty_clear_line(tty, defaults, aty, atx, cx, gcp->bg, 0);
+		tty_clear_line(tty, gcp, style_ctx, aty, atx, cx, 0);
 		if (cx == ex)
 			goto out;
 		atx += cx;
@@ -309,7 +308,8 @@ tty_draw_line(struct tty *tty, struct screen *s, u_int px, u_int py, u_int nx,
 	    tty->cy != UINT_MAX &&
 	    tty->cy + 1 == aty &&
 	    nx == tty->sx) {
-		if (grid_get_line(gd, gd->hsize + py - 1)->flags & GRID_LINE_WRAPPED)
+		pgl = grid_get_line(gd, gd->hsize + py - 1);
+		if (pgl->flags & GRID_LINE_WRAPPED)
 			wrapped = 1;
 	}
 
@@ -385,9 +385,8 @@ tty_draw_line(struct tty *tty, struct screen *s, u_int px, u_int py, u_int nx,
 		if (next_state != current_state ||
 		    (empty != 0 && gcp->data.width > nx - i)) {
 			if (current_state == TTY_DRAW_LINE_EMPTY) {
-				tty_attributes(tty, &last, style_ctx);
-				tty_clear_line(tty, defaults, aty, atx + last_i,
-				    i - last_i, last.bg, wrapped);
+				tty_clear_line(tty, &last, style_ctx, aty,
+				    atx + last_i, i - last_i, wrapped);
 				wrapped = 0;
 			} else if (next_state != TTY_DRAW_LINE_SAME &&
 			    len != 0) {
