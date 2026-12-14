@@ -1,4 +1,4 @@
-/* $OpenBSD: format.c,v 1.443 2026/12/11 08:56:41 nicm Exp $ */
+/* $OpenBSD: format.c,v 1.445 2026/12/14 10:22:04 nicm Exp $ */
 
 /*
  * Copyright (c) 2011 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -437,11 +437,11 @@ format_job_get(struct format_expand_state *es, const char *cmd)
 		fj->expanded = xstrdup(expanded);
 		force = 1;
 	} else
-		force = (ft->flags & FORMAT_FORCE);
+		force = (fj->job == NULL && (ft->flags & FORMAT_FORCE));
 
 	t = time(NULL);
 	if (force && fj->job != NULL)
-	       job_free(fj->job);
+		job_free(fj->job);
 	if (force || (fj->job == NULL && fj->last != t)) {
 		fj->job = job_run(expanded, 0, NULL, NULL, NULL,
 		    server_client_get_cwd(ft->client, NULL), format_job_update,
@@ -2737,6 +2737,15 @@ format_cb_pane_pb_state(struct format_tree *ft)
 	return (NULL);
 }
 
+/* Callback for pane_program_kind. */
+static void *
+format_cb_pane_program_kind(struct format_tree *ft)
+{
+	if (ft->wp == NULL || ft->wp->program_kind == NULL)
+		return (NULL);
+	return (xstrdup(ft->wp->program_kind));
+}
+
 /* Callback for pane_program_message. */
 static void *
 format_cb_pane_program_message(struct format_tree *ft)
@@ -4116,6 +4125,9 @@ static const struct format_table_entry format_table[] = {
 	},
 	{ "pane_private_modes", FORMAT_TABLE_STRING,
 	  format_cb_pane_private_modes
+	},
+	{ "pane_program_kind", FORMAT_TABLE_STRING,
+	  format_cb_pane_program_kind
 	},
 	{ "pane_program_message", FORMAT_TABLE_STRING,
 	  format_cb_pane_program_message

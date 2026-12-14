@@ -1,4 +1,4 @@
-/* $OpenBSD: input.c,v 1.303 2026/12/14 09:00:04 nicm Exp $ */
+/* $OpenBSD: input.c,v 1.304 2026/12/14 09:37:31 nicm Exp $ */
 
 /*
  * Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -3014,7 +3014,7 @@ static void
 input_program_status(struct window_pane *wp, const char *p)
 {
 	char	*copy, *next, *key, *value, *end, *state = NULL, *name = NULL;
-	char	*message = NULL;
+	char	*kind = NULL, *message = NULL;
 	int	 changed = 0;
 
 	copy = next = xstrdup(p);
@@ -3039,6 +3039,11 @@ input_program_status(struct window_pane *wp, const char *p)
 		if (strcmp(key, "state") == 0) {
 			free(state);
 			state = xstrdup(value);
+		} else if (strcmp(key, "kind") == 0) {
+			free(kind);
+			kind = NULL;
+			if (*value != '\0' && strlen(value) <= 32)
+				kind = clean_name(value, CLEAN_UNTRUSTED);
 		} else if (strcmp(key, "app") == 0) {
 			if (strlen(value) > 32)
 				goto out;
@@ -3062,6 +3067,11 @@ input_program_status(struct window_pane *wp, const char *p)
 	    strcmp(state, "clear") != 0)
 		goto out;
 
+	if (strcmp(state, "blocked") != 0) {
+		free(kind);
+		kind = NULL;
+	}
+
 	if (strcmp(state, "clear") == 0) {
 		free(state);
 		state = NULL;
@@ -3077,6 +3087,12 @@ input_program_status(struct window_pane *wp, const char *p)
 		changed = 1;
 	else if (state != NULL && strcmp(state, wp->program_state) != 0)
 		changed = 1;
+	if (kind != NULL && wp->program_kind == NULL)
+		changed = 1;
+	else if (kind == NULL && wp->program_kind != NULL)
+		changed = 1;
+	else if (kind != NULL && strcmp(kind, wp->program_kind) != 0)
+		changed = 1;
 	if (name != NULL && wp->program_name == NULL)
 		changed = 1;
 	else if (name == NULL && wp->program_name != NULL)
@@ -3090,8 +3106,8 @@ input_program_status(struct window_pane *wp, const char *p)
 	else if (message != NULL && strcmp(message, wp->program_message) != 0)
 		changed = 1;
 	if (changed) {
-		window_pane_set_program_status(wp, state, name, message);
-		state = name = message = NULL;
+		window_pane_set_program_status(wp, state, kind, name, message);
+		state = kind = name = message = NULL;
 
 		server_status_window(wp->window);
 		server_redraw_window_borders(wp->window);
@@ -3099,6 +3115,7 @@ input_program_status(struct window_pane *wp, const char *p)
 
 out:
 	free(state);
+	free(kind);
 	free(name);
 	free(message);
 	free(copy);

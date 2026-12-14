@@ -1,4 +1,4 @@
-/* $OpenBSD: cmd-swap-pane.c,v 1.57 2026/10/09 13:12:14 nicm Exp $ */
+/* $OpenBSD: cmd-swap-pane.c,v 1.58 2026/12/14 09:09:21 nicm Exp $ */
 
 /*
  * Copyright (c) 2009 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -170,7 +170,7 @@ cmd_swap_pane_exec(struct cmd *self, struct cmdq_item *item)
 			tmp_wp = dst_wp;
 			window_set_active_pane(src_w, tmp_wp, 1);
 		}
-	} else {
+	} else if (src_w != dst_w) {
 		if (src_w->active == src_wp)
 			window_set_active_pane(src_w, dst_wp, 1);
 		if (dst_w->active == dst_wp)

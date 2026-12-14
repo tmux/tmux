@@ -1,4 +1,4 @@
-/* $OpenBSD: window.c,v 1.403 2026/12/11 20:42:52 nicm Exp $ */
+/* $OpenBSD: window.c,v 1.404 2026/12/14 09:37:31 nicm Exp $ */
 
 /*
  * Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -2017,13 +2017,15 @@ window_pane_set_prompt(struct window_pane *wp, struct client *c,
 
 /* Replace program status. */
 void
-window_pane_set_program_status(struct window_pane *wp, char *state, char *name,
-    char *message)
+window_pane_set_program_status(struct window_pane *wp, char *state, char *kind,
+    char *name, char *message)
 {
 	free(wp->program_state);
+	free(wp->program_kind);
 	free(wp->program_name);
 	free(wp->program_message);
 	wp->program_state = state;
+	wp->program_kind = kind;
 	wp->program_name = name;
 	wp->program_message = message;
 	if (~wp->flags & PANE_DESTROYED)
@@ -2040,7 +2042,7 @@ window_pane_clear_program_status(struct window_pane *wp, int all)
 		return;
 	if (!all && (strcmp(ps, "done") == 0 || strcmp(ps, "error") == 0))
 		return;
-	window_pane_set_program_status(wp, NULL, NULL, NULL);
+	window_pane_set_program_status(wp, NULL, NULL, NULL, NULL);
 }
 
 /* Close a pane prompt. */
