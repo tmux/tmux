@@ -21,7 +21,12 @@ def record(event):
 signal.signal(signal.SIGWINCH, lambda *_: record("resize"))
 record("ready")
 for line in sys.stdin:
-    record(line.strip())
+    command = line.strip()
+    if command == "mark":
+        # Place a marker beyond the edge of the unzoomed tile.
+        sys.stdout.write("\033[5;75H!")
+        sys.stdout.flush()
+    record(command)
 PY
 $TMUX new -d -x 80 -y 24
 $TMUX splitw -dh "exec python3 '$tmp/watch' '$tmp/events'"
@@ -82,3 +87,31 @@ fi
 $TMUX resizep -aZ -t :transfer
 wait_until grep -q '^resize 15 24$' "$tmp/transfer"
 [ "$(grep -c '^resize' "$tmp/transfer")" = 1 ]
+
+# Switching away from a zoomed pane and back must preserve both its terminal
+# size and output written while it was covered (GitHub issue 4187).
+$TMUX new-window -n switch
+$TMUX resizew -x 80 -y 24
+pane=$($TMUX splitw -dhPF '#{pane_id}' "exec python3 '$tmp/watch' '$tmp/switch'")
+wait_until grep -q '^ready 39 24$' "$tmp/switch"
+$TMUX resizep -Z -t "$pane"
+wait_until grep -q '^resize 80 24$' "$tmp/switch"
+$TMUX selectp -Z -t ':.{next}'
+[ "$($TMUX display -p '#{pane_index}:#{pane_zoomed_flag}')" = '0:1' ]
+$TMUX send -t "$pane" mark Enter
+wait_until grep -q '^mark 80 24$' "$tmp/switch"
+
+marker_column()
+{
+	$TMUX capturep -pt "$pane" | awk 'NR == 5 { print index($0, "!") }'
+}
+wait_for_output 75 marker_column
+$TMUX last-pane -Z
+[ "$($TMUX display -p '#{pane_id}:#{pane_zoomed_flag}')" = "$pane:1" ]
+[ "$(marker_column)" = 75 ]
+
+# A real unzoom must still notify the application. These two size changes
+# should be the only signals it received, including both pane switches.
+$TMUX resizep -Z -t "$pane"
+wait_until grep -q '^resize 39 24$' "$tmp/switch"
+[ "$(grep -c '^resize' "$tmp/switch")" = 2 ]
