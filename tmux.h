@@ -1,4 +1,4 @@
-/* $OpenBSD: tmux.h,v 1.1536 2026/12/14 17:10:56 nicm Exp $ */
+/* $OpenBSD: tmux.h,v 1.1537 2026/12/14 17:11:48 nicm Exp $ */
 
 /*
  * Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -4074,6 +4074,8 @@ struct layout_cell *layout_fit(struct window *, int *);
 void		 layout_apply_borders(struct window *, struct layout_cell *,
 		    struct layout_cell *, int *, int *, u_int *, u_int *);
 void		 layout_fix_offsets(struct window *);
+int		 layout_get_pane_geometry(struct window_pane *, int,
+		     struct layout_geometry *);
 int		 layout_fix_panes(struct window *, struct window_pane *);
 void		 layout_resize_adjust(struct window *, struct layout_cell *,
 		     enum layout_type, int);

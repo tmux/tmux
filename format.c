@@ -1,4 +1,4 @@
-/* $OpenBSD: format.c,v 1.445 2026/12/14 10:22:04 nicm Exp $ */
+/* $OpenBSD: format.c,v 1.446 2026/12/14 17:11:48 nicm Exp $ */
 
 /*
  * Copyright (c) 2011 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -2825,91 +2825,22 @@ format_cb_pane_tty(struct format_tree *ft)
 static void *
 format_cb_pane_unzoomed_height(struct format_tree *ft)
 {
-	struct window_pane	*wp = ft->wp;
-	struct window		*w;
-	struct layout_cell	*lc, *root;
-	int			 status, floating, xoff, yoff;
-	u_int			 sx, sy;
+	struct layout_geometry	g;
 
-	if (wp == NULL)
+	if (ft->wp == NULL || !layout_get_pane_geometry(ft->wp, 1, &g))
 		return (NULL);
-	w = wp->window;
-
-	lc = wp->saved_layout_cell;
-	if (lc == NULL)
-		lc = wp->layout_cell;
-	if (lc == NULL)
-		return (NULL);
-	sy = lc->g.sy;
-	floating = (lc->flags & LAYOUT_CELL_FLOATING);
-
-	root = w->saved_layout_root;
-	if (root == NULL)
-		root = w->layout_root;
-	if (lc == wp->saved_layout_cell && !floating)
-		status = window_get_pane_status(w);
-	else
-		status = window_pane_get_pane_status(wp);
-	if (window_border_type_is_separate(w)) {
-		xoff = lc->g.xoff;
-		yoff = lc->g.yoff;
-		sx = lc->g.sx;
-		layout_apply_borders(w, root, lc, &xoff, &yoff, &sx, &sy);
-	} else if (!floating &&
-	    root != NULL &&
-	    layout_add_horizontal_border(root, lc, status) &&
-	    sy > 1)
-		sy--;
-
-	return (format_printf("%u", sy));
+	return (format_printf("%u", g.sy));
 }
 
 /* Callback for pane_unzoomed_width. */
 static void *
 format_cb_pane_unzoomed_width(struct format_tree *ft)
 {
-	struct window_pane	*wp = ft->wp;
-	struct window		*w;
-	struct layout_cell	*lc, *root;
-	int			 saved, sb_w, sb_pad, xoff, yoff;
-	u_int			 sx, sy;
+	struct layout_geometry	g;
 
-	if (wp == NULL)
+	if (ft->wp == NULL || !layout_get_pane_geometry(ft->wp, 1, &g))
 		return (NULL);
-	w = wp->window;
-
-	lc = wp->saved_layout_cell;
-	saved = (lc != NULL);
-	if (lc == NULL)
-		lc = wp->layout_cell;
-	if (lc == NULL)
-		return (NULL);
-	sx = lc->g.sx;
-
-	root = w->saved_layout_root;
-	if (root == NULL)
-		root = w->layout_root;
-	xoff = lc->g.xoff;
-	yoff = lc->g.yoff;
-	sy = lc->g.sy;
-	layout_apply_borders(w, root, lc, &xoff, &yoff, &sx, &sy);
-
-	if ((saved && !SCREEN_IS_ALTERNATE(&wp->base) &&
-	    w->sb == PANE_SCROLLBARS_ALWAYS) ||
-	    (!saved && window_pane_scrollbar_reserve(wp))) {
-		sb_w = wp->scrollbar_style.width;
-		sb_pad = wp->scrollbar_style.pad;
-		if (sb_w < 1)
-			sb_w = 1;
-		if (sb_pad < 0)
-			sb_pad = 0;
-		if ((int)sx - sb_w - sb_pad < PANE_MINIMUM)
-			sx = PANE_MINIMUM;
-		else
-			sx -= sb_w + sb_pad;
-	}
-
-	return (format_printf("%u", sx));
+	return (format_printf("%u", g.sx));
 }
 
 /* Callback for pane_visible. */
