@@ -315,12 +315,15 @@ colour_toescape(struct client *c, int colour, int bg)
 		return (s);
 	}
 
-	if ((~flags & TERM_RGBCOLOURS) & (colour & COLOUR_FLAG_RGB)) {
+	if ((~flags & TERM_RGBCOLOURS) && (colour & COLOUR_FLAG_RGB)) {
 		colour_split_rgb(colour, &r, &g, &b);
 		colour = colour_find_rgb(r, g, b);
 	}
-	if ((~flags & TERM_256COLOURS) & (colour & COLOUR_FLAG_256))
+	if ((~flags & TERM_256COLOURS) && (colour & COLOUR_FLAG_256)) {
 		colour = colour_256to16(colour);
+		if (colour & 8)
+			colour = (colour & 7) + 90;
+	}
 
 	if (colour & COLOUR_FLAG_RGB) {
 		colour_split_rgb(colour, &r, &g, &b);
