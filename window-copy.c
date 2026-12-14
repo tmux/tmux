@@ -644,6 +644,31 @@ window_copy_common_init(struct window_mode_entry *wme)
 	return (data);
 }
 
+/* Reflow the snapshot only. Extra rows may widen the number column. */
+static void
+window_copy_fit_backing(struct window_mode_entry *wme, u_int *cx, u_int *cy)
+{
+	struct window_copy_mode_data	*data = wme->data;
+	struct screen			*s = data->backing;
+	u_int				 sx, wx, wy;
+
+	if (data->viewmode || window_copy_line_number_mode(wme) !=
+	    WINDOW_COPY_LINE_NUMBERS_RELATIVE)
+		return;
+	sx = screen_size_x(&data->screen) - window_copy_line_number_width(wme);
+	if (sx == screen_size_x(s))
+		return;
+	if (cx != NULL)
+		grid_wrap_position(s->grid, *cx, *cy, &wx, &wy);
+	do {
+		screen_resize_cursor(s, sx, screen_size_y(s), 1, 0, 0);
+		sx = screen_size_x(&data->screen) -
+		    window_copy_line_number_width(wme);
+	} while (sx < screen_size_x(s));
+	if (cx != NULL)
+		grid_unwrap_position(s->grid, cx, cy, wx, wy);
+}
+
 static struct screen *
 window_copy_init(struct window_mode_entry *wme,
     __unused struct cmdq_item *item, __unused struct cmd_find_state *fs,
@@ -658,6 +683,7 @@ window_copy_init(struct window_mode_entry *wme,
 	data = window_copy_common_init(wme);
 	data->backing = window_copy_clone_screen(base, &data->screen, &cx, &cy,
 	    wme->swp != wme->wp);
+	window_copy_fit_backing(wme, &cx, &cy);
 	window_copy_sync_snapshot(data, base->grid);
 
 	data->cx = cx;
@@ -1287,10 +1313,13 @@ window_copy_resize(struct window_mode_entry *wme, u_int sx, u_int sy)
 	u_int				 cx, cy, wx, wy, mwx, mwy;
 	int				 reflow;
 
-	if (screen_size_x(s) == sx && screen_size_y(s) == sy)
+	if (screen_size_x(s) != sx || screen_size_y(s) != sy)
+		screen_resize(s, sx, sy, 0);
+	if (!data->viewmode && window_copy_line_number_mode(wme) ==
+	    WINDOW_COPY_LINE_NUMBERS_RELATIVE)
+		sx -= window_copy_line_number_width(wme);
+	if (gd->sx == sx && gd->sy == sy)
 		return;
-
-	screen_resize(s, sx, sy, 0);
 	cx = data->cx;
 	if (data->oy > gd->hsize + data->cy)
 		data->oy = gd->hsize + data->cy;
@@ -1304,6 +1333,8 @@ window_copy_resize(struct window_mode_entry *wme, u_int sx, u_int sy)
 		grid_wrap_position(gd, data->mx, data->my, &mwx, &mwy);
 	}
 	screen_resize_cursor(data->backing, sx, sy, 1, 0, 0);
+	if (reflow)
+		window_copy_fit_backing(wme, NULL, NULL);
 	if (reflow) {
 		grid_unwrap_position(gd, &cx, &cy, wx, wy);
 		grid_unwrap_position(gd, &data->mx, &data->my, mwx, mwy);
@@ -3374,6 +3405,7 @@ window_copy_do_refresh(struct window_mode_entry *wme, int follow)
 		free(data->backing);
 		data->backing = window_copy_clone_screen(&wp->base,
 		    &data->screen, NULL, NULL, wme->swp != wme->wp);
+		window_copy_fit_backing(wme, NULL, NULL);
 	}
 
 	if (follow) {
@@ -5952,6 +5984,8 @@ window_copy_set_line_numbers1(struct window_mode_entry *wme, int enabled,
 	if (data->line_numbers == line_numbers && active == enabled)
 		return;
 	data->line_numbers = line_numbers;
+	window_copy_resize(wme, screen_size_x(&data->screen),
+	    screen_size_y(&data->screen));
 	window_copy_redraw_screen(wme);
 }
 
