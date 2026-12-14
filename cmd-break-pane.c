@@ -48,7 +48,6 @@ const struct cmd_entry cmd_break_pane_entry = {
 	.exec = cmd_break_pane_exec
 };
 
-/* Float a tiled pane, saving its place in the tiled layout. */
 static enum cmd_retval
 cmd_break_pane_float(struct cmdq_item *item, struct args *args,
     struct window *w, struct window_pane *wp)
@@ -68,7 +67,7 @@ cmd_break_pane_float(struct cmdq_item *item, struct args *args,
 		free(cause);
 		return (CMD_RETURN_ERROR);
 	}
-	layout_remove_tile(w, lc);
+	layout_remove_tiled_cell(w, lc);
 	lc->flags |= LAYOUT_CELL_FLOATING;
 	layout_set_size(lc, fg->sx, fg->sy, fg->xoff, fg->yoff);
 
@@ -99,6 +98,7 @@ cmd_break_pane_exec(struct cmd *self, struct cmdq_item *item)
 	struct window		*w = wl->window, *old_w = w;
 	char			*cause, *cp;
 	int			 idx = target->idx, before, old_idx = wl->idx;
+	struct layout_cell	*lc = wp->layout_cell;
 	struct layout_geometry	 floating;
 	int			 is_floating;
 	const char		*template, *name = args_get(args, 'n');
@@ -151,13 +151,12 @@ cmd_break_pane_exec(struct cmd *self, struct cmdq_item *item)
 	}
 
 	is_floating = window_pane_is_floating(wp) &&
-	    (~wp->layout_cell->flags & LAYOUT_CELL_ZOOMEDTILED);
+	    (~lc->flags & LAYOUT_CELL_ZOOMEDTILED);
 	if (is_floating) {
 		if (wp->flags & PANE_ZOOMED)
-			memcpy(&floating, &wp->layout_cell->fg,
-			    sizeof floating);
+			memcpy(&floating, &lc->fg, sizeof floating);
 		else
-			memcpy(&floating, &wp->layout_cell->g, sizeof floating);
+			memcpy(&floating, &lc->g, sizeof floating);
 	}
 
 	TAILQ_REMOVE(&w->panes, wp, entry);

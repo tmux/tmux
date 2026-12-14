@@ -132,7 +132,7 @@ for active in "$A" "$F1"; do
 		run rotate-window "$direction"
 		after=$(state) || exit 1
 		[ "$after" = "$before" ] ||
-		    fail 'one-tile rotation changed state'
+		    fail 'rotation with one tiled pane changed state'
 	done
 done
 

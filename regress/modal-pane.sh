@@ -188,7 +188,7 @@ float=$($TMUX new-pane -PF '#{pane_id}' -x 10 -y 4 -X 5 -Y 3 'cat') ||
 sleep 1
 must_equal "$(fmt modal:0 '#{pane_id}')" "$modal"
 must_equal "$(fmt "$float" '#{pane_active}')" 0
-# Splitting restored the tile; reestablish fullscreen under the modal.
+# Splitting restored the tiled pane. Reestablish fullscreen under the modal.
 check_ok resize-pane -Z -t "$p0"
 must_equal "$(fmt modal:0 '#{window_zoomed_flag}')" 1
 

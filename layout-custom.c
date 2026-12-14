@@ -286,7 +286,7 @@ layout_checksum(const char *layout)
 }
 
 /* Include saved tiled allocations in a full v2 layout. */
-#define LAYOUT_CUSTOM_SAVED_TILES 0x2
+#define LAYOUT_CUSTOM_SAVED_ALLOCATIONS 0x2
 
 /* Dump layout as a string. */
 char *
@@ -299,8 +299,9 @@ layout_dump(struct window *w, struct layout_cell *lcroot, int flags)
 		goto bad;
 	layout_string_init(&layout_string);
 	if (~flags & LAYOUT_CUSTOM_OLD_FORMAT &&
-	    lcroot == w->layout_root && window_zoomed_pane(w) != NULL) {
-		flags |= LAYOUT_CUSTOM_SAVED_TILES;
+	    lcroot == w->layout_root &&
+	    window_zoomed_pane(w) != NULL) {
+		flags |= LAYOUT_CUSTOM_SAVED_ALLOCATIONS;
 	}
 	if (layout_append(lcroot, &layout_string, flags) != 0)
 		goto bad;
@@ -320,7 +321,7 @@ bad:
 	return (xstrdup("0000,"));
 }
 
-/* Dump the window with its underlying tiles for a legacy client. */
+/* Dump the window with its underlying tiled panes for a legacy client. */
 char *
 layout_dump_window(struct window *w, int flags)
 {
@@ -349,10 +350,8 @@ layout_dump_visible(struct window *w, int flags)
 	struct layout_cell	*root, *lc;
 	char			*out;
 
-	if (zwp == NULL) {
-		out = layout_dump(w, w->layout_root, flags);
-		return (out);
-	}
+	if (zwp == NULL)
+		return (layout_dump(w, w->layout_root, flags));
 
 	root = layout_create_cell(NULL);
 	layout_set_size(root, w->sx, w->sy, 0, 0);
@@ -390,10 +389,10 @@ layout_append_v2(struct layout_cell *lc, struct layout_string *ls, int flags)
 {
 	struct layout_cell	*lcchild;
 	struct window_pane	*wp;
-	struct layout_geometry	 g;
+	struct layout_geometry	*g;
 	enum layout_type	 type;
 	char			 c;
-	u_int			 i, n, z;
+	u_int			 i, n, z, sx, sy;
 
 	if (lc == NULL)
 		return (-1);
@@ -410,23 +409,22 @@ layout_append_v2(struct layout_cell *lc, struct layout_string *ls, int flags)
 
 	/* Save the normal rectangle for unzooming after loading. */
 	wp = lc->wp;
-	if (wp != NULL && wp->layout_cell == lc &&
-	    (wp->flags & PANE_ZOOMED)) {
+	g = &lc->g;
+	if (wp != NULL && wp->layout_cell == lc && (wp->flags & PANE_ZOOMED)) {
 		if (~lc->flags & LAYOUT_CELL_ZOOMEDTILED)
-			memcpy(&g, &lc->fg, sizeof g);
+			g = &lc->fg;
 		else if (lc->parent != NULL)
-			memcpy(&g, &lc->saved.g, sizeof g);
-		else
-			memcpy(&g, &lc->g, sizeof g);
-	} else
-		memcpy(&g, &lc->g, sizeof g);
-	if (g.sx == 0)
-		g.sx = PANE_MINIMUM;
-	if (g.sy == 0)
-		g.sy = PANE_MINIMUM;
+			g = &lc->saved.g;
+	}
+	sx = g->sx;
+	sy = g->sy;
+	if (sx == 0)
+		sx = PANE_MINIMUM;
+	if (sy == 0)
+		sy = PANE_MINIMUM;
 	layout_string_write(ls, "{\"t\":\"%c\",\"w\":%u,\"h\":%u,\"x\":%d"
-	    ",\"y\":%d", c, g.sx, g.sy, g.xoff, g.yoff);
-	if (flags & LAYOUT_CUSTOM_SAVED_TILES) {
+	    ",\"y\":%d", c, sx, sy, g->xoff, g->yoff);
+	if (flags & LAYOUT_CUSTOM_SAVED_ALLOCATIONS) {
 		if (type != LAYOUT_WINDOWPANE && lc->generation != 0)
 			layout_string_write(ls, ",\"g\":%u", lc->generation);
 		if (lc->saved.g.sx != UINT_MAX &&
@@ -457,7 +455,6 @@ layout_append_v2(struct layout_cell *lc, struct layout_string *ls, int flags)
 		ls->dat[--ls->size] = '\0'; /* removing trailing comma */
 		layout_string_write(ls, "]");
 	} else {
-		wp = lc->wp;
 		if (wp == NULL)
 			return (-1);
 		if (wp == wp->window->active)
@@ -598,16 +595,14 @@ layout_append(struct layout_cell *lcroot, struct layout_string *ls, int flags)
 	struct layout_cell	*lccompat;
 	int			 result;
 
-	if (flags & LAYOUT_CUSTOM_OLD_FORMAT) {
-		if (!layout_cell_is_tiled(lcroot) &&
-		    !layout_cell_has_tiled_child(lcroot))
-			return (-1);
-		lccompat = layout_custom_create_compat(lcroot);
-		result = layout_append_v1(lccompat, ls);
-		layout_free_cell(lccompat, 0);
-	} else
-		result = layout_append_v2(lcroot, ls, flags);
-
+	if (~flags & LAYOUT_CUSTOM_OLD_FORMAT)
+		return (layout_append_v2(lcroot, ls, flags));
+	if (!layout_cell_is_tiled(lcroot) &&
+	    !layout_cell_has_tiled_child(lcroot))
+		return (-1);
+	lccompat = layout_custom_create_compat(lcroot);
+	result = layout_append_v1(lccompat, ls);
+	layout_free_cell(lccompat, 0);
 	return (result);
 }
 
@@ -655,7 +650,8 @@ layout_check(struct layout_cell *lc)
 
 /* A saved layout can have tiled positions that are all fullscreen. */
 static int
-layout_parse_has_tiles(struct layout_parse_ctx *pctx, struct layout_cell *lc)
+layout_parse_has_tiled_panes(struct layout_parse_ctx *pctx,
+    struct layout_cell *lc)
 {
 	int	i;
 
@@ -797,7 +793,7 @@ layout_parse(struct window *w, const char *input, char **cause)
 
 	/* Update pane attributes. */
 	layout_fit(w, NULL);
-	if (layout_parse_has_tiles(&pctx, lc))
+	if (layout_parse_has_tiled_panes(&pctx, lc))
 		window_resize(w, lc->g.sx, lc->g.sy, -1, -1);
 	if (pctx.version > 1)
 		layout_parse_apply_ctx(w, &pctx);
@@ -1059,28 +1055,37 @@ fail:
 
 /* Read a tiled rectangle and the surrounding allocation revisions. */
 static int
-layout_parse_saved_tile(struct json_node *node, struct layout_cell *lc,
+layout_parse_saved_allocation(struct json_node *node, struct layout_cell *lc,
     char **cause)
 {
 	struct json_node	*object;
-	const char		*keys[] = { "w", "h", "x", "y", "g", "p" };
-	int64_t			 values[nitems(keys)];
+	static const struct {
+		const char	*key;
+		int64_t		 min;
+		int64_t		 max;
+	} fields[] = {
+		{ "w", PANE_MINIMUM, PANE_MAXIMUM },
+		{ "h", PANE_MINIMUM, PANE_MAXIMUM },
+		{ "x", -WINDOW_MAXIMUM, WINDOW_MAXIMUM },
+		{ "y", -WINDOW_MAXIMUM, WINDOW_MAXIMUM },
+		{ "g", 0, UINT_MAX },
+		{ "p", 0, UINT_MAX }
+	};
+	int64_t			 values[nitems(fields)];
 	u_int			 i;
 
 	if (json_find_object(node, "s", &object, cause) != 0)
 		return (-1);
-	for (i = 0; i < nitems(keys); i++) {
-		if (json_find_number(object, keys[i], &values[i], cause) != 0)
+	for (i = 0; i < nitems(fields); i++) {
+		if (json_find_number(object, fields[i].key, &values[i],
+		    cause) != 0)
 			return (-1);
 	}
-	if (values[0] < PANE_MINIMUM || values[0] > PANE_MAXIMUM ||
-	    values[1] < PANE_MINIMUM || values[1] > PANE_MAXIMUM ||
-	    values[2] < -WINDOW_MAXIMUM || values[2] > WINDOW_MAXIMUM ||
-	    values[3] < -WINDOW_MAXIMUM || values[3] > WINDOW_MAXIMUM ||
-	    values[4] < 0 || values[4] > UINT_MAX ||
-	    values[5] < 0 || values[5] > UINT_MAX) {
-		*cause = xstrdup("invalid saved tiled allocation");
-		return (-1);
+	for (i = 0; i < nitems(fields); i++) {
+		if (values[i] < fields[i].min || values[i] > fields[i].max) {
+			*cause = xstrdup("invalid saved tiled allocation");
+			return (-1);
+		}
 	}
 
 	lc->saved.g.sx = values[0];
@@ -1239,7 +1244,7 @@ layout_parse_json_layout(struct json_node *node, struct layout_cell *lcparent,
 		lc->generation = num;
 	}
 	if (json_find(node, "s") != NULL &&
-	    layout_parse_saved_tile(node, lc, cause) != 0) {
+	    layout_parse_saved_allocation(node, lc, cause) != 0) {
 		goto fail;
 	}
 	if ((lc->flags & LAYOUT_CELL_ZOOMEDTILED) &&
@@ -1375,12 +1380,9 @@ layout_parse_apply_ctx(struct window *w, struct layout_parse_ctx *pctx)
 	}
 
 	/* Apply z-indexes. */
-	wp = TAILQ_FIRST(&w->z_index);
-	while (wp != NULL) {
-		wpnext = TAILQ_NEXT(wp, zentry);
+	TAILQ_FOREACH_SAFE(wp, &w->z_index, zentry, wpnext) {
 		if (window_pane_is_floating(wp))
 			TAILQ_REMOVE(&w->z_index, wp, zentry);
-		wp = wpnext;
 	}
 
 	for (i = 0; i < pctx->size; i++) {

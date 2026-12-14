@@ -470,7 +470,7 @@ must_equal 'v1 dump' "$(v1_layout L:two)" "$(v1 "$v1body")"
 legacy=$(v1_layout L:two)
 check_ok resize-pane -Z -t L:two.0
 check_ok resize-pane -Z -t L:two.1
-must_equal 'Legacy layout with both tiles zoomed' "$(v1_layout L:two)" "$legacy"
+must_equal 'Legacy layout with both panes zoomed' "$(v1_layout L:two)" "$legacy"
 check_ok resize-pane -aZ -t L:two
 
 
@@ -775,7 +775,7 @@ must_equal 'Nested tiled allocation after unzooming' \
     "$(v1_layout L:zoom-nested)" "$legacy"
 check_ok kill-window -t L:zoom-nested
 
-# Detached windows restore layout dimensions even with all tiles fullscreen.
+# Detached windows restore layout dimensions with all tiled panes fullscreen.
 check_ok new-window -d -t L: -n zoom-size
 target=L:zoom-size
 for count in one two; do
@@ -831,7 +831,7 @@ check_ok select-layout -t "$target" "$saved"
 must_equal 'No zoom transition after fullscreen reload' \
     "$($TMUX show -gv @zoom-event)" none
 check_ok select-layout -t "$target" "$legacy"
-must_equal 'Legacy layout restores the underlying tile' \
+must_equal 'Legacy layout restores the underlying tiled pane' \
     "$(v1_layout "$target")" "$legacy"
 must_equal 'Unzooming fires the hook' "$($TMUX show -gv @zoom-event)" unzoomed
 check_ok select-layout -o -t "$target"

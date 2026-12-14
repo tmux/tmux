@@ -115,7 +115,7 @@ check_change "$main" 2 resize-pane -t notify:main.0 -R 1
 check_change "$main" 1 split-window -dh -t notify:main.0 'cat'
 
 # Resizing covered content leaves the fullscreen view unchanged. A single
-# remaining tile keeps its allocation; adjacent tiles may redistribute.
+# remaining tiled pane keeps its allocation. Adjacent panes may redistribute.
 for nested in no yes; do
 	$TMUX new-window -d -t notify: -n fit 'cat' || exit 1
 	fit=$($TMUX display -p -t notify:fit '#{window_id}') || exit 1
@@ -145,9 +145,11 @@ for nested in no yes; do
 	    pane-scrollbars-style 'width=8,pad=0'
 	saved_after=$($TMUX display -p -t notify:fit '#{window_layout}')
 	if [ "$nested" = yes ]; then
-		[ "$saved_after" != "$saved_before" ] || fail "covered tiles did not refit"
+		[ "$saved_after" != "$saved_before" ] ||
+		    fail "covered tiled panes did not refit"
 	else
-		[ "$saved_after" = "$saved_before" ] || fail "lone covered tile moved"
+		[ "$saved_after" = "$saved_before" ] ||
+		    fail "lone covered tiled pane moved"
 	fi
 	[ "$($TMUX display -p -t notify:fit '#{window_visible_layout}')" = "$visible" ] ||
 		fail "fitting saved layout changed visible layout"

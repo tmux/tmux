@@ -75,7 +75,6 @@ enum cmd_join_pane_stack_class {
 	CMD_JOIN_PANE_NORMAL
 };
 
-/* Get the stacking class of a pane. */
 static enum cmd_join_pane_stack_class
 cmd_join_pane_stack_class(struct window_pane *wp)
 {
@@ -86,42 +85,27 @@ cmd_join_pane_stack_class(struct window_pane *wp)
 	return (CMD_JOIN_PANE_NORMAL);
 }
 
-/* Get the floating pane just in front in the same stacking class. */
 static struct window_pane *
-cmd_join_pane_forward(struct window_pane *wp)
+cmd_join_pane_adjacent(struct window_pane *wp, int forward)
 {
-	struct window_pane		*owp;
-	enum cmd_join_pane_stack_class	 class = cmd_join_pane_stack_class(wp);
+	struct window_pane	*other;
 
-	owp = TAILQ_PREV(wp, window_panes_zindex, zentry);
-	if (owp != NULL && (!window_pane_is_floating(owp) ||
-	    cmd_join_pane_stack_class(owp) != class)) {
-		owp = NULL;
-	}
-	return (owp);
+	if (forward)
+		other = TAILQ_PREV(wp, window_panes_zindex, zentry);
+	else
+		other = TAILQ_NEXT(wp, zentry);
+	if (other == NULL || !window_pane_is_floating(other))
+		return (NULL);
+	if (cmd_join_pane_stack_class(other) != cmd_join_pane_stack_class(wp))
+		return (NULL);
+	return (other);
 }
 
-/* Get the floating pane just behind in the same stacking class. */
-static struct window_pane *
-cmd_join_pane_backward(struct window_pane *wp)
-{
-	struct window_pane		*owp;
-	enum cmd_join_pane_stack_class	 class = cmd_join_pane_stack_class(wp);
-
-	owp = TAILQ_NEXT(wp, zentry);
-	if (owp != NULL && (!window_pane_is_floating(owp) ||
-	    cmd_join_pane_stack_class(owp) != class)) {
-		owp = NULL;
-	}
-	return (owp);
-}
-
-/* Reorder a float, or move an unzoomed float to a named position. */
 static enum cmd_retval
-cmd_join_pane_place(struct cmdq_item *item, struct winlink *wl,
-    struct window_pane *wp, const char *position)
+cmd_join_pane_place(struct cmdq_item *item, struct window_pane *wp,
+    const char *position)
 {
-	struct window		*w = wl->window;
+	struct window		*w = wp->window;
 	struct layout_cell	*lc = wp->layout_cell;
 	struct window_pane	*owp, *previous;
 	int			 wx, wy, px, py, border;
@@ -134,26 +118,26 @@ cmd_join_pane_place(struct cmdq_item *item, struct winlink *wl,
 	} else if (strcmp(position, "back") == 0) {
 		window_lower_pane(wp);
 	} else if (strcmp(position, "forward") == 0) {
-		owp = cmd_join_pane_forward(wp);
+		owp = cmd_join_pane_adjacent(wp, 1);
 		if (owp != NULL) {
 			TAILQ_REMOVE(&w->z_index, wp, zentry);
 			TAILQ_INSERT_BEFORE(owp, wp, zentry);
 		}
 	} else if (strcmp(position, "backward") == 0) {
-		owp = cmd_join_pane_backward(wp);
+		owp = cmd_join_pane_adjacent(wp, 0);
 		if (owp != NULL) {
 			TAILQ_REMOVE(&w->z_index, wp, zentry);
 			TAILQ_INSERT_AFTER(&w->z_index, owp, wp, zentry);
 		}
 	} else if (strcmp(position, "forward-loop") == 0) {
-		owp = cmd_join_pane_forward(wp);
+		owp = cmd_join_pane_adjacent(wp, 1);
 		if (owp != NULL) {
 			TAILQ_REMOVE(&w->z_index, wp, zentry);
 			TAILQ_INSERT_BEFORE(owp, wp, zentry);
 		} else
 			window_lower_pane(wp);
 	} else if (strcmp(position, "backward-loop") == 0) {
-		owp = cmd_join_pane_backward(wp);
+		owp = cmd_join_pane_adjacent(wp, 0);
 		if (owp != NULL) {
 			TAILQ_REMOVE(&w->z_index, wp, zentry);
 			TAILQ_INSERT_AFTER(&w->z_index, owp, wp, zentry);
@@ -228,7 +212,8 @@ cmd_join_pane_place(struct cmdq_item *item, struct winlink *wl,
 	}
 
 	/* Raising or lowering an already positioned pane needs no redraw. */
-	if (xoff == lc->g.xoff && yoff == lc->g.yoff &&
+	if (xoff == lc->g.xoff &&
+	    yoff == lc->g.yoff &&
 	    previous == TAILQ_PREV(wp, window_panes_zindex, zentry)) {
 		return (CMD_RETURN_NORMAL);
 	}
@@ -245,12 +230,11 @@ cmd_join_pane_place(struct cmdq_item *item, struct winlink *wl,
 	return (CMD_RETURN_NORMAL);
 }
 
-/* Move an unzoomed float by coordinates or directional offsets. */
 static enum cmd_retval
 cmd_join_pane_move(struct cmdq_item *item, struct args *args,
-    struct winlink *wl, struct window_pane *wp)
+    struct window_pane *wp)
 {
-	struct window		*w = wl->window;
+	struct window		*w = wp->window;
 	struct layout_cell	*lc = wp->layout_cell;
 	const char		*errstr, *argval;
 	const char		 flags[] = { 'U', 'D', 'L', 'R' };
@@ -402,12 +386,11 @@ cmd_join_pane_mouse_move(struct client *c, struct mouse_event *m)
 	}
 }
 
-/* Move a floating pane to a pane_z index within its stacking class. */
 static enum cmd_retval
-cmd_join_pane_zindex(struct cmdq_item *item, struct winlink *wl,
-    struct window_pane *wp, const char *s)
+cmd_join_pane_zindex(struct cmdq_item *item, struct window_pane *wp,
+    const char *s)
 {
-	struct window			*w = wl->window;
+	struct window			*w = wp->window;
 	struct window_pane		*owp, *previous;
 	const char			*errstr;
 	u_int				 n, z;
@@ -448,7 +431,6 @@ cmd_join_pane_zindex(struct cmdq_item *item, struct winlink *wl,
 	return (CMD_RETURN_NORMAL);
 }
 
-/* Return a floating pane to its retained place in the tiled layout. */
 static enum cmd_retval
 cmd_join_pane_tile(struct cmdq_item *item, struct args *args, struct window *w,
     struct window_pane *wp)
@@ -462,7 +444,7 @@ cmd_join_pane_tile(struct cmdq_item *item, struct args *args, struct window *w,
 
 	memcpy(&lc->fg, &lc->g, sizeof lc->fg);
 
-	layout_insert_tile(w, lc);
+	layout_insert_tiled_cell(w, lc);
 
 	if (~wp->flags & PANE_ZOOMED) {
 		TAILQ_REMOVE(&w->z_index, wp, zentry);
@@ -605,7 +587,6 @@ cmd_join_pane_exec(struct cmd *self, struct cmdq_item *item)
 	struct layout_edit	 edit = { 0 };
 	struct window		 preview, *layout;
 	int			 was_zoomed;
-	enum cmd_retval		 retval;
 
 	dst_s = target->s;
 	dst_wl = target->wl;
@@ -630,19 +611,12 @@ cmd_join_pane_exec(struct cmd *self, struct cmdq_item *item)
 				return (CMD_RETURN_ERROR);
 			}
 			s = args_get(args, 'P');
-			if (s != NULL) {
-				retval = cmd_join_pane_place(item, dst_wl,
-				    dst_wp, s);
-				return (retval);
-			}
+			if (s != NULL)
+				return (cmd_join_pane_place(item, dst_wp, s));
 			s = args_get(args, 'z');
-			if (s != NULL) {
-				retval = cmd_join_pane_zindex(item, dst_wl,
-				    dst_wp, s);
-				return (retval);
-			}
-			retval = cmd_join_pane_move(item, args, dst_wl, dst_wp);
-			return (retval);
+			if (s != NULL)
+				return (cmd_join_pane_zindex(item, dst_wp, s));
+			return (cmd_join_pane_move(item, args, dst_wp));
 		}
 	}
 
@@ -719,7 +693,7 @@ cmd_join_pane_exec(struct cmd *self, struct cmdq_item *item)
 	colour_palette_from_option(&src_wp->palette, src_wp->options);
 
 	if (!args_has(args, 'd') && !window_pane_is_visible(src_wp)) {
-		/* Selecting a covered tile reports its own unzoom. */
+		/* Selecting a covered tiled pane reports its own unzoom. */
 		window_set_active_pane(dst_w, src_wp, 1);
 		was_zoomed = 0;
 	} else if (!args_has(args, 'd'))

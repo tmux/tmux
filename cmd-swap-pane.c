@@ -59,7 +59,6 @@ cmd_swap_pane_prev_tiled_pane(struct window_pane *wp)
 	return (wp);
 }
 
-/* Select a swap destination and preserve the fullscreen stack. */
 static void
 cmd_swap_pane_select(struct window *w, struct window_pane *wp, int keep_zoom)
 {

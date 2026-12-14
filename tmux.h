@@ -1607,7 +1607,7 @@ struct window {
 #define WINDOW_BELL 0x1
 #define WINDOW_ACTIVITY 0x2
 #define WINDOW_SILENCE 0x4
-/* 0x8 unused */
+/* 0x8 and 0x10 unused */
 #define WINDOW_RESIZE 0x20
 #define WINDOW_UPDATEPOINTER 0x40
 #define WINDOW_ALERTFLAGS (WINDOW_BELL|WINDOW_ACTIVITY|WINDOW_SILENCE)
@@ -1690,11 +1690,11 @@ struct layout_geometry {
 	int	yoff;
 };
 
-/* Saved tiled allocation; g.sx is UINT_MAX if no rectangle was saved. */
+/* Saved tiled allocation. */
 struct layout_saved {
-	struct layout_geometry	 g;		/* previous tiled rectangle */
-	u_int			 generation;	/* parent after removal */
-	u_int			 previous;	/* parent before removal */
+	struct layout_geometry	 g;
+	u_int			 generation;
+	u_int			 previous;
 };
 
 /* Layout cells queue. */
@@ -1706,15 +1706,15 @@ struct layout_cell {
 
 	int			 flags;
 #define LAYOUT_CELL_FLOATING 0x1
-#define LAYOUT_CELL_ZOOMEDTILED 0x2 /* return to tiles when unzoomed */
+#define LAYOUT_CELL_ZOOMEDTILED 0x2
 
 	struct layout_cell	*parent;
 
 	struct layout_geometry	 g;
-	struct layout_geometry	 fg;	/* saved floating rectangle */
+	struct layout_geometry	 fg;
 	struct layout_saved	 saved;
-	u_int			 generation;	/* tiled allocation revision */
-	uint64_t		 zoom_order;	/* tiled removal order */
+	u_int			 generation;
+	uint64_t		 zoom_order;
 
 	struct window_pane	*wp;
 	struct layout_cells	 cells;
@@ -2696,13 +2696,15 @@ struct options_name_map {
 #define CMD_SRCDST_CLIENT_USAGE "[-s src-client] [-t dst-client]"
 #define CMD_BUFFER_USAGE "[-b buffer-name]"
 
-/* A proposed layout for splitting or joining panes in a zoomed window. */
+/* A layout for splitting or joining panes in a zoomed window. */
 struct layout_edit {
-	struct layout_cell	*root;		/* candidate cells */
-	struct layout_cell	*previous;	/* tree saved for rollback */
-	struct window_pane	*unzoom[2];	/* panes to unzoom */
-	u_int			 sx, sy;	/* candidate window size */
-	u_int			 old_sx, old_sy;	/* prior window size */
+	struct layout_cell	*root;
+	struct layout_cell	*previous;
+	struct window_pane	*unzoom[2];
+	u_int			 sx;
+	u_int			 sy;
+	u_int			 old_sx;
+	u_int			 old_sy;
 };
 
 /* Spawn common context. */
@@ -4102,7 +4104,7 @@ struct visible_ranges *window_visible_ranges(struct window_pane *, int, int,
 /* layout.c */
 u_int		 layout_count_cells(struct layout_cell *, int);
 struct layout_cell *layout_create_cell(struct layout_cell *);
-struct layout_cell **layout_zoomed_tiles(struct window *, u_int *);
+struct layout_cell **layout_zoomed_tiled_cells(struct window *, u_int *);
 struct layout_cell *layout_unzoomed_copy(struct window *);
 struct layout_cell *layout_find_pane_cell(struct layout_cell *,
 		     struct window_pane *);
@@ -4171,9 +4173,12 @@ int		 layout_floating_args_parse(struct cmdq_item *, struct args *,
 int		 layout_split_floating_cell(struct layout_cell *,
 		     struct window *, struct layout_geometry *, enum pane_lines,
 		     int, char **);
-void		 layout_remove_tile(struct window *, struct layout_cell *);
-void		 layout_insert_tile(struct window *, struct layout_cell *);
-void		 layout_unzoom_tile(struct window *, struct layout_cell *);
+void		 layout_remove_tiled_cell(struct window *,
+		     struct layout_cell *);
+void		 layout_insert_tiled_cell(struct window *,
+		     struct layout_cell *);
+void		 layout_unzoom_tiled_pane(struct window *,
+		     struct layout_cell *);
 
 /* layout-custom.c */
 #define LAYOUT_CUSTOM_OLD_FORMAT 0x1

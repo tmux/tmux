@@ -186,7 +186,8 @@ cmd_select_pane_exec(struct cmd *self, struct cmdq_item *item)
 				visible = 1;
 			else
 				visible = window_pane_is_visible(lastwp);
-			if (!visible && Zflag &&
+			if (!visible &&
+			    Zflag &&
 			    (~lastwp->flags & PANE_ZOOMED)) {
 				zwp = window_zoomed_pane(w);
 			}

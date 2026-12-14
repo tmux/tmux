@@ -252,11 +252,8 @@ layout_make_node(struct layout_cell *lc, enum layout_type type)
 int
 layout_cell_is_tiled(struct layout_cell *lc)
 {
-	int	tiled;
-
-	tiled = lc->type == LAYOUT_WINDOWPANE &&
-	    (~lc->flags & LAYOUT_CELL_FLOATING);
-	return (tiled);
+	return (lc->type == LAYOUT_WINDOWPANE &&
+	    (~lc->flags & LAYOUT_CELL_FLOATING));
 }
 
 int
@@ -692,6 +689,7 @@ layout_add_horizontal_border(struct layout_cell *root, struct layout_cell *lc,
 	return (0);
 }
 
+/* Leave room for the borders around pane content. */
 static void
 layout_inset_borders(u_int bx, u_int by, int *xoff, int *yoff, u_int *sx,
     u_int *sy)
@@ -727,7 +725,8 @@ layout_pane_geometry(struct window *w, struct window_pane *wp,
     u_int *sx, u_int *sy)
 {
 	struct layout_geometry	*g = &lc->g;
-	int			 status, sb_w, sb_pad, border, reserve, tiled;
+	int			 status, sb_w, sb_pad, reserve, tiled;
+	int			 border = 0;
 
 	tiled = !(lc->flags & LAYOUT_CELL_FLOATING);
 	if (layout && zoomed) {
@@ -752,17 +751,18 @@ layout_pane_geometry(struct window *w, struct window_pane *wp,
 			/* The live cell is fullscreen; use its saved edges. */
 			layout_inset_borders(1 + (g->xoff + g->sx == w->sx),
 			    1 + (g->yoff + g->sy == w->sy), xoff, yoff, sx, sy);
-		} else
+		} else {
 			layout_apply_borders(w, w->layout_root, lc, xoff, yoff,
 			    sx, sy);
-		border = 0;
+		}
 	} else if (layout && (lc->flags & LAYOUT_CELL_ZOOMEDTILED)) {
-		border = (status == PANE_STATUS_TOP && g->yoff == 0) ||
-		    (status == PANE_STATUS_BOTTOM &&
-		    g->yoff + g->sy == w->sy);
-	} else {
-		border = tiled &&
-		    layout_add_horizontal_border(w->layout_root, lc, status);
+		if (status == PANE_STATUS_TOP)
+			border = (g->yoff == 0);
+		else if (status == PANE_STATUS_BOTTOM)
+			border = (g->yoff + g->sy == w->sy);
+	} else if (tiled) {
+		border = layout_add_horizontal_border(w->layout_root, lc,
+		    status);
 	}
 	if (border) {
 		if (status == PANE_STATUS_TOP)
@@ -789,17 +789,16 @@ layout_pane_geometry(struct window *w, struct window_pane *wp,
 			sb_pad = 0;
 		if (w->sb_pos == PANE_SCROLLBARS_LEFT) {
 			if ((int)*sx - sb_w - sb_pad < PANE_MINIMUM) {
-				*xoff = *xoff + (int)*sx - PANE_MINIMUM;
+				*xoff += (int)*sx - PANE_MINIMUM;
 				*sx = PANE_MINIMUM;
 			} else {
-				*sx = *sx - sb_w - sb_pad;
-				*xoff = *xoff + sb_w + sb_pad;
+				*sx -= sb_w + sb_pad;
+				*xoff += sb_w + sb_pad;
 			}
-		} else /* sb_pos == PANE_SCROLLBARS_RIGHT */
-			if ((int)*sx - sb_w - sb_pad < PANE_MINIMUM)
-				*sx = PANE_MINIMUM;
-			else
-				*sx = *sx - sb_w - sb_pad;
+		} else if ((int)*sx - sb_w - sb_pad < PANE_MINIMUM)
+			*sx = PANE_MINIMUM;
+		else
+			*sx -= sb_w + sb_pad;
 	}
 }
 
@@ -1077,7 +1076,7 @@ layout_destroy_cell(struct window *w, struct layout_cell *lc,
 			change = lc->g.sy + 1;
 		layout_resize_adjust(w, lcother, lcparent->type, change);
 	} else
-		layout_remove_tile(w, lcparent);
+		layout_remove_tiled_cell(w, lcparent);
 
 	/* Remove this from the parent's list. */
 	TAILQ_REMOVE(&lcparent->cells, lc, entry);
@@ -1136,7 +1135,8 @@ layout_clamp_floating_panes(struct window *w, u_int sx, u_int sy)
 
 	TAILQ_FOREACH(wp, &w->z_index, zentry) {
 		lc = wp->layout_cell;
-		if (lc == NULL || (~lc->flags & LAYOUT_CELL_FLOATING) ||
+		if (lc == NULL ||
+		    (~lc->flags & LAYOUT_CELL_FLOATING) ||
 		    (wp->flags & PANE_ZOOMED)) {
 			continue;
 		}
@@ -2379,7 +2379,7 @@ layout_split_floating_cell(struct layout_cell *lc, struct window *w,
 
 /* Save a tiled allocation and give its space to the nearest neighbour. */
 void
-layout_remove_tile(struct window *w, struct layout_cell *lc)
+layout_remove_tiled_cell(struct window *w, struct layout_cell *lc)
 {
 	struct layout_cell	*neighbour, *parent = lc->parent;
 	enum layout_type	 type;
@@ -2394,7 +2394,7 @@ layout_remove_tile(struct window *w, struct layout_cell *lc)
 	neighbour = layout_cell_get_neighbour(lc);
 	if (neighbour == NULL) {
 		if (parent != NULL)
-			layout_remove_tile(w, parent);
+			layout_remove_tiled_cell(w, parent);
 	} else {
 		type = parent->type;
 		if (type == LAYOUT_TOPBOTTOM)
@@ -2433,24 +2433,19 @@ layout_grow_cell(struct window *w, struct layout_cell *lc,
 				continue;
 			}
 		}
-		if (type == LAYOUT_LEFTRIGHT)
-			before = lc->g.sx;
-		else
-			before = lc->g.sy;
+		before = layout_get_cell_size(lc, type);
 		layout_grow_cell(w, parent, type, needed);
-		if (type == LAYOUT_LEFTRIGHT)
-			after = lc->g.sx;
-		else
-			after = lc->g.sy;
+		after = layout_get_cell_size(lc, type);
 		needed -= after - before;
 	}
 }
 
 /* Restore a tiled allocation, or split its neighbour if it has changed. */
 static void
-layout_restore_tile(struct window *w, struct layout_cell *lc)
+layout_restore_tiled_cell(struct window *w, struct layout_cell *lc)
 {
 	struct layout_cell	*neighbour, *parent = lc->parent, *tiled;
+	struct layout_geometry	*saved = &lc->saved.g;
 	enum layout_type	 type;
 	u_int			 size, available, other, old;
 	u_int			 generation = lc->generation;
@@ -2462,11 +2457,11 @@ layout_restore_tile(struct window *w, struct layout_cell *lc)
 		return;
 	}
 	type = parent->type;
-	unchanged = lc->saved.g.sx != UINT_MAX &&
+	unchanged = saved->sx != UINT_MAX &&
 	    lc->saved.generation == parent->generation;
 	neighbour = layout_cell_get_neighbour(lc);
 	if (neighbour == NULL) {
-		layout_restore_tile(w, parent);
+		layout_restore_tiled_cell(w, parent);
 		layout_set_size(lc, parent->g.sx, parent->g.sy, 0, 0);
 	} else {
 		tiled = layout_cell_get_first_tiled(neighbour);
@@ -2474,17 +2469,19 @@ layout_restore_tile(struct window *w, struct layout_cell *lc)
 		    !layout_split_check_space(w, tiled->wp, neighbour, type))
 			layout_grow_cell(w, neighbour, type, 1);
 		if (type == LAYOUT_LEFTRIGHT)
-			size = lc->saved.g.sx;
+			size = saved->sx;
 		else
-			size = lc->saved.g.sy;
+			size = saved->sy;
 		available = layout_resize_check(w, neighbour, type);
 		if (window_border_type_is_separate(w)) {
 			/* Fit both panes with their borders and scrollbars. */
 			old = layout_get_cell_size(neighbour, type);
 			if (!unchanged)
 				size = old / 2;
+			if (size < available)
+				available = size + 1;
 			layout_resize_adjust(w, neighbour, type,
-			    -(int)(size < available ? size + 1 : available));
+			    -(int)available);
 		} else if (unchanged && size < available) {
 			layout_resize_adjust(w, neighbour, type,
 			    -(int)(size + 1));
@@ -2501,27 +2498,23 @@ layout_restore_tile(struct window *w, struct layout_cell *lc)
 	}
 	lc->flags &= ~LAYOUT_CELL_FLOATING;
 
-	/* An unchanged group keeps its child allocations when expanded. */
-	if (unchanged &&
-	    ((lc->type == LAYOUT_LEFTRIGHT && lc->g.sx == lc->saved.g.sx) ||
-	    (lc->type == LAYOUT_TOPBOTTOM && lc->g.sy == lc->saved.g.sy))) {
-		lc->generation = generation;
-	}
-
-	/* Unwinding unchanged removals also restores the earlier revisions. */
-	if (unchanged)
+	/* Restore earlier revisions when undoing an unchanged allocation. */
+	if (unchanged) {
+		if ((lc->type == LAYOUT_LEFTRIGHT && lc->g.sx == saved->sx) ||
+		    (lc->type == LAYOUT_TOPBOTTOM && lc->g.sy == saved->sy))
+			lc->generation = generation;
 		parent->generation = lc->saved.previous;
-	else
+	} else
 		parent->generation++;
 }
 
-/* Refit the layout after restoring the tile and its ancestors. */
+/* Refit the layout after restoring the tiled cell and its ancestors. */
 void
-layout_insert_tile(struct window *w, struct layout_cell *lc)
+layout_insert_tiled_cell(struct window *w, struct layout_cell *lc)
 {
 	struct layout_cell	*root;
 
-	layout_restore_tile(w, lc);
+	layout_restore_tiled_cell(w, lc);
 	if (window_border_type_is_separate(w)) {
 		root = layout_fit(w, NULL);
 		if (root->g.sx > w->sx || root->g.sy > w->sy)
@@ -2584,55 +2577,57 @@ layout_zoom_order_cmp(const void *a, const void *b)
 
 /* Collect the fullscreen cells that must return to the tiled layout. */
 struct layout_cell **
-layout_zoomed_tiles(struct window *w, u_int *n)
+layout_zoomed_tiled_cells(struct window *w, u_int *n)
 {
 	struct window_pane	*wp;
-	struct layout_cell	*lc, **tiles = NULL;
+	struct layout_cell	*lc, **cells = NULL;
 
 	*n = 0;
 	TAILQ_FOREACH(wp, &w->panes, entry) {
 		lc = wp->layout_cell;
 		if (lc == NULL || (~lc->flags & LAYOUT_CELL_ZOOMEDTILED))
 			continue;
-		if (tiles == NULL)
-			tiles = xcalloc(window_count_panes(w, 1), sizeof *tiles);
-		tiles[(*n)++] = lc;
+		if (cells == NULL) {
+			cells = xcalloc(window_count_panes(w, 1),
+			    sizeof *cells);
+		}
+		cells[(*n)++] = lc;
 	}
 	if (*n > 1)
-		qsort(tiles, *n, sizeof *tiles, layout_zoom_order_cmp);
-	return (tiles);
+		qsort(cells, *n, sizeof *cells, layout_zoom_order_cmp);
+	return (cells);
 }
 
 /*
- * Restore a tile, temporarily unwinding newer removals so they can be
- * reapplied against the layout with this tile back in place.
+ * Restore panes zoomed after the target, then restore the target itself.
+ * Remove the later panes again in their original zoom order.
  */
 void
-layout_unzoom_tile(struct window *w, struct layout_cell *target)
+layout_unzoom_tiled_pane(struct window *w, struct layout_cell *target)
 {
-	struct layout_cell	**tiles, *lc;
+	struct layout_cell	**cells, *lc;
 	uint64_t		  order = target->zoom_order;
 	u_int			  i, n;
 
-	tiles = layout_zoomed_tiles(target->wp->window, &n);
-	for (i = 0; i < n && tiles[i]->zoom_order > order; i++) {
-		lc = layout_find_pane_cell(w->layout_root, tiles[i]->wp);
+	cells = layout_zoomed_tiled_cells(target->wp->window, &n);
+	for (i = 0; i < n && cells[i]->zoom_order > order; i++) {
+		lc = layout_find_pane_cell(w->layout_root, cells[i]->wp);
 		if (lc->flags & LAYOUT_CELL_ZOOMEDTILED)
-			layout_insert_tile(w, lc);
+			layout_insert_tiled_cell(w, lc);
 	}
 	target->flags &= ~LAYOUT_CELL_ZOOMEDTILED;
 	target->zoom_order = 0;
-	layout_insert_tile(w, target);
+	layout_insert_tiled_cell(w, target);
 	while (i != 0) {
-		lc = layout_find_pane_cell(w->layout_root, tiles[--i]->wp);
+		lc = layout_find_pane_cell(w->layout_root, cells[--i]->wp);
 		if (~lc->flags & LAYOUT_CELL_ZOOMEDTILED)
 			continue;
 		layout_fix_offsets(w);
-		layout_remove_tile(w, lc);
+		layout_remove_tiled_cell(w, lc);
 		lc->flags |= LAYOUT_CELL_FLOATING;
 		layout_set_size(lc, w->sx, w->sy, 0, 0);
 	}
-	free(tiles);
+	free(cells);
 }
 
 /* Copy normal placements without resizing the processes behind the panes. */
@@ -2641,19 +2636,19 @@ layout_unzoomed_copy(struct window *w)
 {
 	struct window		 preview;
 	struct window_pane	*wp;
-	struct layout_cell	*lc, **tiles;
+	struct layout_cell	*lc, **cells;
 	u_int			 i, n;
 
 	memcpy(&preview, w, sizeof preview);
 	preview.menu = NULL;
 	preview.layout_root = layout_copy_cells(w->layout_root, NULL);
-	tiles = layout_zoomed_tiles(w, &n);
+	cells = layout_zoomed_tiled_cells(w, &n);
 	for (i = 0; i < n; i++) {
-		lc = layout_find_pane_cell(preview.layout_root, tiles[i]->wp);
-		layout_insert_tile(&preview, lc);
+		lc = layout_find_pane_cell(preview.layout_root, cells[i]->wp);
+		layout_insert_tiled_cell(&preview, lc);
 		lc->flags &= ~LAYOUT_CELL_ZOOMEDTILED;
 	}
-	free(tiles);
+	free(cells);
 	TAILQ_FOREACH(wp, &w->panes, entry) {
 		if ((~wp->flags & PANE_ZOOMED) ||
 		    (wp->layout_cell->flags & LAYOUT_CELL_ZOOMEDTILED)) {
@@ -2680,7 +2675,8 @@ layout_edit_begin(struct layout_edit *edit, struct window *preview,
 	preview->layout_root = layout_copy_cells(w->layout_root, NULL);
 	if (first != NULL && first->window == w && (first->flags & PANE_ZOOMED))
 		edit->unzoom[0] = first;
-	if (second != NULL && second->window == w &&
+	if (second != NULL &&
+	    second->window == w &&
 	    (second->flags & PANE_ZOOMED)) {
 		edit->unzoom[1] = second;
 	}
@@ -2697,7 +2693,7 @@ layout_edit_begin(struct layout_edit *edit, struct window *preview,
 			continue;
 		lc = layout_find_pane_cell(preview->layout_root, wp);
 		if (lc->flags & LAYOUT_CELL_ZOOMEDTILED)
-			layout_unzoom_tile(preview, lc);
+			layout_unzoom_tiled_pane(preview, lc);
 		else
 			memcpy(&lc->g, &lc->fg, sizeof lc->g);
 	}

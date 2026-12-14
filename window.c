@@ -749,20 +749,14 @@ window_pane_update_focus(struct window_pane *wp)
 int
 window_set_active_pane(struct window *w, struct window_pane *wp, int notify)
 {
-	int	changed;
-
-	changed = window_activate_pane(w, wp, notify, 1);
-	return (changed);
+	return (window_activate_pane(w, wp, notify, 1));
 }
 
 /* Make a pane active without raising it, as when the mouse moves onto it. */
 int
 window_focus_pane(struct window *w, struct window_pane *wp, int notify)
 {
-	int	changed;
-
-	changed = window_activate_pane(w, wp, notify, 0);
-	return (changed);
+	return (window_activate_pane(w, wp, notify, 0));
 }
 
 /* Activate a pane, raising ordinary floats only for explicit selection. */
@@ -1148,11 +1142,11 @@ window_unzoom_one(struct window_pane *wp, int ordered)
 	if (!(lc->flags & LAYOUT_CELL_ZOOMEDTILED))
 		memcpy(&lc->g, &lc->fg, sizeof lc->g);
 	else if (!ordered)
-		layout_unzoom_tile(w, lc);
+		layout_unzoom_tiled_pane(w, lc);
 	else {
 		lc->flags &= ~LAYOUT_CELL_ZOOMEDTILED;
 		lc->zoom_order = 0;
-		layout_insert_tile(w, lc);
+		layout_insert_tiled_cell(w, lc);
 	}
 	window_unzoom_placement(wp);
 }
@@ -1221,7 +1215,7 @@ window_zoom_place(struct window_pane *wp)
 				lc->zoom_order = other->layout_cell->zoom_order;
 		}
 		lc->zoom_order++;
-		layout_remove_tile(w, lc);
+		layout_remove_tiled_cell(w, lc);
 		lc->flags |= LAYOUT_CELL_FLOATING|LAYOUT_CELL_ZOOMEDTILED;
 	} else if (~lc->flags & LAYOUT_CELL_ZOOMEDTILED)
 		memcpy(&lc->fg, &lc->g, sizeof lc->fg);
@@ -1275,14 +1269,14 @@ int
 window_unzoom(struct window *w, int notify)
 {
 	struct window_pane	*wp, *next;
-	struct layout_cell	**tiles;
+	struct layout_cell	**cells;
 	u_int			 i, n;
 	int			 changed = 0;
 
-	tiles = layout_zoomed_tiles(w, &n);
+	cells = layout_zoomed_tiled_cells(w, &n);
 	for (i = 0; i < n; i++)
-		window_unzoom_one(tiles[i]->wp, 1);
-	free(tiles);
+		window_unzoom_one(cells[i]->wp, 1);
+	free(cells);
 
 	TAILQ_FOREACH_SAFE(wp, &w->z_index, zentry, next) {
 		if (wp->flags & PANE_ZOOMED) {
@@ -1292,6 +1286,7 @@ window_unzoom(struct window *w, int notify)
 	}
 	if (!changed && n == 0)
 		return (-1);
+
 	/* A caller replacing the layout reconciles its final geometry. */
 	if (notify)
 		window_unzoom_finish(w, 1);
@@ -1933,7 +1928,8 @@ window_pane_resize_mode(struct window_pane *wp)
 	if (wme == NULL || wme->mode->resize == NULL)
 		return;
 	s = wme->screen;
-	if (s != NULL && screen_size_x(s) == wp->sx &&
+	if (s != NULL &&
+	    screen_size_x(s) == wp->sx &&
 	    screen_size_y(s) == wp->sy) {
 		return;
 	}
@@ -3370,13 +3366,11 @@ window_pane_get_pane_status(struct window_pane *wp)
 	if (wp->flags & PANE_ZOOMED) {
 		status = options_get_number(wp->options, "pane-border-status");
 		if (status != PANE_STATUS_OFF)
-			status = PANE_STATUS_TOP;
+			return (PANE_STATUS_TOP);
 		return (status);
 	}
-	if (!window_pane_is_floating(wp)) {
-		status = window_get_pane_status(wp->window);
-		return (status);
-	}
+	if (!window_pane_is_floating(wp))
+		return (window_get_pane_status(wp->window));
 	if (window_pane_get_pane_lines(wp) == PANE_LINES_NONE)
 		return (PANE_STATUS_OFF);
 
@@ -3405,12 +3399,9 @@ window_pane_is_floating(struct window_pane *wp)
 int
 window_pane_is_unzoomed_float(struct window_pane *wp)
 {
-	int	floating;
-
 	if (wp->flags & PANE_ZOOMED)
 		return (0);
-	floating = window_pane_is_floating(wp);
-	return (floating);
+	return (window_pane_is_floating(wp));
 }
 
 /* Report damage for a floating pane, including its border and scrollbar. */

@@ -1,7 +1,7 @@
 #!/bin/sh
 
-# Tile removal follows normal closing rules. Restoration reuses an unchanged
-# allocation or splits only the neighbour if that allocation is no longer valid.
+# Removing a tiled pane follows normal closing rules. Restoring it reuses the
+# saved allocation if still valid, or splits only the neighbour.
 
 . ./regress-common.inc
 
@@ -73,7 +73,7 @@ neighbours()
 	fi
 }
 
-# Remove the middle pane from the tiles using the selected operation.
+# Remove the middle pane from the tiled layout using the selected operation.
 leave()
 {
 	case $operation in
@@ -125,9 +125,9 @@ for axis in h v; do
 		before=$(geometry)
 		leave
 		[ "$(rectangle "$A")" = "$closed_first" ] ||
-		    fail 'first tile differs from closing'
+		    fail 'first tiled pane differs from closing'
 		[ "$(rectangle "$C")" = "$closed_last" ] ||
-		    fail 'last tile differs from closing'
+		    fail 'last tiled pane differs from closing'
 		released=$(geometry)
 		restore
 		[ "$(geometry)" = "$before" ] ||
@@ -141,7 +141,7 @@ for axis in h v; do
 		    fail 'removal differs from closing'
 
 		# Changes while absent invalidate the saved allocation. Only the
-		# neighbour is split; the other tile keeps its adjusted size.
+		# neighbour is split. The other pane keeps its adjusted size.
 		reset
 		neighbours
 		leave
@@ -151,7 +151,7 @@ for axis in h v; do
 		check "$B" "$dimension" 15
 		check "$neighbour" "$dimension" 14
 		[ "$(rectangle "$other")" = "$untouched" ] ||
-		    fail 'unrelated tile changed'
+		    fail 'unrelated tiled pane changed'
 
 		# Closing the preferred neighbour makes restoration use the
 		# other.
@@ -168,7 +168,7 @@ for axis in h v; do
 	done
 
 	# A pane created floating can be tiled and floated without changing
-	# the other tiles after the round trip.
+	# the other tiled panes after the round trip.
 	operation=new-float
 	reset
 	before=$(geometry)

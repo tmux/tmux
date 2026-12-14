@@ -88,7 +88,7 @@ three_panes()
 	floating_panes=
 }
 
-# Put an excluded sibling after every tile, including after the last one.
+# Put an excluded sibling after each tiled pane, including the last.
 add_neighbours()
 {
 	for tiled in "$A" "$B" "$C"; do
@@ -259,7 +259,7 @@ for axis in h v; do
 			check "$D" "$allocation" "$shared $other_cross"
 		done
 
-		# Removing the last tile in a subtree releases the parent's space.
+		# Removing the last tiled pane releases the subtree's space.
 		test_case=recursive-release
 		three_panes
 		D=$(split "$B" "$cross" 17) || exit 1
@@ -267,16 +267,17 @@ for axis in h v; do
 		release "$B" "$A" "$C" "$D"
 
 		# With no tiled sibling, the floating panes keep the window alive.
-		test_case=last-tile
+		test_case=last-tiled-pane
 		three_panes
 		run break-pane -Wd -s "$A"
 		run break-pane -Wd -s "$C"
 		before=$(rectangles "$A" "$C") || exit 1
 		remove "$B"
 		after=$(geometry) || exit 1
-		[ -z "$after" ] || fail 'last tile remained in tiled layout'
+		[ -z "$after" ] || fail 'last pane remained in the tiled layout'
 		after=$(rectangles "$A" "$C") || exit 1
-		[ "$after" = "$before" ] || fail 'last tile changed floating panes'
+		[ "$after" = "$before" ] ||
+		    fail 'removing the last tiled pane moved floating panes'
 	done
 
 	# Destroying an already-floating cell must release no tiled space.
@@ -326,7 +327,7 @@ for axis in h v; do
 		check "$D" "$allocation" "$shared $other_cross"
 	done
 
-	# Retiling the first tile in a subtree must also retile its parent.
+	# Restoring the first tiled pane in a subtree also restores its parent.
 	test_case=recursive-insert
 	three_panes
 	D=$(split "$B" "$cross" 17) || exit 1
@@ -337,7 +338,7 @@ for axis in h v; do
 
 	# There may be no tiled neighbour anywhere, or no parent at all.
 	for tree in root nested; do
-		test_case="only-tile-$tree"
+		test_case="only-tiled-pane-$tree"
 		reset
 		full=$(run display -p -t "$A" "$allocation") || exit 1
 		target=$A

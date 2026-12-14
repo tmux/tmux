@@ -90,7 +90,7 @@ done
 [ "$width" -eq 60 ] || fail 'restored panes do not fill the resized window'
 run resize-window -x 80 -y 24
 
-# Restoring after changes splits the neighbour and preserves the other tiles.
+# After a resize, restoring a tiled pane splits only its neighbour.
 run resize-pane -Z -t "$C"
 run resize-pane -x 40 -t "$B"
 width=$(run display-message -p -t "$A" '#{pane_unzoomed_width}')
@@ -146,7 +146,7 @@ done
 run split-window -d -t "$B"
 check "$B" '#{pane_floating_flag}:#{pane_zoomed_flag}' '0:0'
 
-# Entire nested groups can leave the tiles and return without losing panes.
+# Nested groups can leave the tiled layout and return without losing panes.
 reset
 run kill-pane -t "$C"
 C=$(run split-window -vdPF '#{pane_id}' -t "$A" -l 8) || exit 1
@@ -173,7 +173,7 @@ check "$X" '#{pane_left},#{pane_top},#{pane_width},#{pane_height}' "$normal"
 run resize-pane -Z -t "$A"
 check "$A" '#{pane_floating_flag}:#{pane_zoomed_flag}' '0:0'
 
-# Restoring tiles below the physical minimum uses the existing viewport policy.
+# Restoring tiled panes below the physical minimum uses the viewport policy.
 reset
 run break-pane -Wd -s "$B"
 run break-pane -Wd -s "$C"
@@ -232,7 +232,7 @@ for direction in -U -D; do
 	run resize-pane -Z -t "$X"
 done
 
-# Follow the same neighbours before and after zooming the lower left tile.
+# Follow the same neighbours before and after zooming the lower left pane.
 stop_server $TMUX || exit 1
 run new-session -d -x 80 -y 24
 run splitw -dh -l 23 -t %0
@@ -246,7 +246,7 @@ check %3 '#{pane_active}:#{pane_zoomed_flag}' '1:1'
 run selectp -ZL
 check %2 '#{pane_active}:#{pane_zoomed_flag}' '1:1'
 
-# A covered tile also navigates by its underlying tiled neighbours.
+# A covered tiled pane also navigates by its underlying neighbours.
 reset
 run select-pane -L -t "$C"
 check "$B" '#{pane_active}' 1
@@ -290,7 +290,7 @@ for order in ABC ACB BAC BCA CAB CBA; do
 	    fail "unzoom order $order changed the restored allocation"
 done
 
-# An imported removal order must leave room for another fullscreen tile.
+# An imported removal order must leave room for another fullscreen tiled pane.
 run resize-pane -Z -t "$A"
 saved=$(run display -p '#{window_layout}' |
     sed 's/"o":[0-9][0-9]*/"o":9223372036854775806/') || exit 1
@@ -310,7 +310,7 @@ check "$A" '#{@resize-events}' xx
 run set-hook -gu pane-resized
 [ "$(geometry)" = "$before" ] || fail 'legacy layout changed tiled allocation'
 
-# Built-in redistribution also publishes only the final sizes.
+# Applying a preset layout also reports only the final pane sizes.
 run resize-pane -Z -t "$A"
 run set -gu @resize-events
 run set-hook -g pane-resized 'set -ag @resize-events x'
@@ -376,14 +376,14 @@ check "$A" '#{pane_zoomed_flag}' 0
 check "$B" '#{pane_zoomed_flag}' 1
 check "$D" '#{pane_zoomed_flag}:#{pane_floating_flag}' '0:0'
 
-# A valid split can also fail when the restored tile is too narrow.
+# A valid split can also fail when the restored tiled pane is too narrow.
 stop_server $TMUX || exit 1
 run new-session -d -x 5 -y 10 'sleep 100'
 run split-window -dh -t %0 'sleep 100'
 run resize-pane -Z -t %0
 before=$(run display -p '#{window_layout}')
 if $TMUX split-window -dh -t %0 2>/dev/null; then
-	fail 'split of a narrow fullscreen tile succeeded'
+	fail 'split of a narrow fullscreen tiled pane succeeded'
 fi
 [ "$(run display -p '#{window_layout}')" = "$before" ] ||
     fail 'split with no space changed the fullscreen layout'

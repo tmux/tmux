@@ -189,10 +189,11 @@ window_panes_get_geometry(struct layout_cell *lc, struct layout_cell *root,
 	wp = lc->wp;
 	w = wp->window;
 
-	/* An unzoomed single tile already draws inside its own border. */
+	/* A single unzoomed tiled pane draws inside its own border. */
 	if (window_zoomed_pane(w) == NULL &&
 	    window_border_type_is_separate(w) &&
-	    layout_cell_is_tiled(lc) && window_count_panes(w, 0) == 1) {
+	    layout_cell_is_tiled(lc) &&
+	    window_count_panes(w, 0) == 1) {
 		*xp = 0;
 		*yp = 0;
 		*sxp = dsx;

@@ -606,9 +606,10 @@ complete:
 
 	if (sc->flags & SPAWN_RESPAWN)
 		return (new_wp);
+
 	/*
 	 * A prepared split can replace its target's fullscreen placement.
-	 * Install the replacement before anything can expose the tiles.
+	 * Install the replacement before anything can expose the tiled panes.
 	 */
 	if (sc->edit != NULL && (sc->flags & SPAWN_ZOOM)) {
 		zoom = new_wp;

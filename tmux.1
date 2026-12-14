@@ -1767,8 +1767,7 @@ or
 to change session, window and pane.
 In that case,
 .Fl Z
-moves the zoom to the pane selected if it was covered by a zoomed pane,
-instead of the window being unzoomed.
+moves the zoom to the selected pane if another zoomed pane covers it.
 If
 .Fl l ,
 .Fl n
@@ -2898,6 +2897,8 @@ If the
 option is given,
 .Ar src\-pane
 is lifted out of the tiled layout and made floating.
+Its tiled position is saved.
+Even the last tiled pane in a window can be floated.
 The
 .Fl x
 and
@@ -3500,12 +3501,9 @@ is either unspecified or equal to
 .Ar src\-pane ,
 .Ar src\-pane
 is returned to its previous position in the layout.
-Its previous allocation is restored if the tiled layout has not changed and
-there is enough space.
-Otherwise, a neighbouring tiled allocation is split, leaving the other tiles
-unchanged as far as space permits.
-The neighbour is chosen using the same preference as when a tiled pane is
-closed.
+If the tiled layout is unchanged and there is room, the pane regains its
+previous size.
+Otherwise it shares space with a neighbouring tiled pane.
 .Tg killp
 .It Xo Ic kill\-pane
 .Op Fl a
@@ -3555,8 +3553,7 @@ Only windows for which the filter is true are killed.
 .D1 Pq alias: Ic lastp
 Select the last (previously selected) pane.
 .Fl Z
-moves the zoom to the pane selected if it was covered by a zoomed pane,
-instead of the window being unzoomed.
+moves the zoom to the selected pane if another zoomed pane covers it.
 .Fl e
 enables or
 .Fl d
@@ -3931,9 +3928,8 @@ sets the pane border lines for floating panes; see
 may be used when bound to a mouse drag key; the new floating pane is resized to
 follow the mouse drag.
 .Fl A
-creates a floating pane which is always on top: it stays in front of other
-floating and zoomed panes, apart from a modal pane, even when they are
-selected or zoomed.
+keeps the pane above ordinary floating and zoomed panes.
+Modal panes stay above it.
 .Fl O
 creates a modal pane.
 A modal pane is always the active pane and prevents interaction with any other
@@ -4109,24 +4105,16 @@ and
 target their respective borders, and negative values may be given.
 With
 .Fl Z ,
-the target pane is toggled between zoomed (occupying the whole of the window
-above the layout and above any panes behind it in the stacking order) and
-unzoomed (its normal position).
-Zooming a tiled pane floats it and gives its tiled space to the other panes.
-Applications in panes covered by a zoomed pane retain their terminal size until
-the panes become visible again.
-Unzooming restores its tiled position or its previous floating rectangle.
-If the tiled layout has not changed and there is enough space, the pane regains
-its previous allocation.
-Otherwise, a neighbouring tiled allocation is split, leaving the other tiles
-unchanged as far as space permits.
-Floating a tiled pane gives its space to the same neighbour as closing it would;
-this does not automatically redistribute tiles evenly.
-Floating panes retain their places in the tiled layout without taking any
-tiled space; a window may contain only floating panes.
-Any number of panes may be zoomed, with ordinary floating panes above or
-between them in the stacking order.
-Zoomed panes cannot be moved or resized.
+the target pane toggles between its normal position and filling the window.
+Any number of panes may be zoomed, with floating panes above or between them.
+Zooming a tiled pane gives its space to the same neighbour as closing it.
+Applications in panes covered by a zoomed pane keep their terminal size until
+they become visible again.
+Unzooming a floating pane restores its previous size and position.
+A tiled pane regains its previous size if the layout is unchanged and there is
+room.
+Otherwise it shares space with a neighbouring tiled pane.
+Zoomed panes can change stacking order but cannot be moved or resized.
 .Fl a
 with
 .Fl Z
@@ -4289,8 +4277,7 @@ or
 is used, respectively the pane below, to the left, to the right, or above the
 target pane is used.
 .Fl Z
-moves the zoom to the pane selected if it was covered by a zoomed pane,
-instead of the window being unzoomed.
+moves the zoom to the selected pane if another zoomed pane covers it.
 .Fl l
 is the same as using the
 .Ic last\-pane
@@ -4477,8 +4464,7 @@ $ make 2>&1|tmux new\-pane \-dI &
 .Xc
 .D1 Pq alias: Ic swapp
 Swap two panes.
-The tiled or floating position, floating geometry, stacking order and zoom
-state belong to each position and are taken over by the pane swapped into it.
+Each pane takes the other pane's position, size, stacking order and zoom state.
 If
 .Fl U
 is used and no source pane is specified with

@@ -866,7 +866,6 @@ format_cb_window_layout(struct format_tree *ft)
 {
 	struct client		*c = ft->client;
 	struct window		*w = ft->w;
-	char			*layout;
 	int			 flags = 0;
 
 	if (w == NULL)
@@ -876,8 +875,7 @@ format_cb_window_layout(struct format_tree *ft)
 	    (c->flags & CLIENT_CONTROL) &&
 	    (~c->flags & CLIENT_CONTROL_NEWLAYOUTS))
 		flags |= LAYOUT_CUSTOM_OLD_FORMAT;
-	layout = layout_dump_window(w, flags);
-	return (layout);
+	return (layout_dump_window(w, flags));
 }
 
 /* Callback for window_visible_layout. */
@@ -886,7 +884,6 @@ format_cb_window_visible_layout(struct format_tree *ft)
 {
 	struct client	*c = ft->client;
 	struct window	*w = ft->w;
-	char		*layout;
 	int		 flags = 0;
 
 	if (w == NULL)
@@ -896,8 +893,7 @@ format_cb_window_visible_layout(struct format_tree *ft)
 	    (c->flags & CLIENT_CONTROL) &&
 	    (~c->flags & CLIENT_CONTROL_NEWLAYOUTS))
 		flags |= LAYOUT_CUSTOM_OLD_FORMAT;
-	layout = layout_dump_visible(w, flags);
-	return (layout);
+	return (layout_dump_visible(w, flags));
 }
 
 /* Callback for pane_start_command. */
@@ -2836,15 +2832,13 @@ static void *
 format_cb_pane_unzoomed_height(struct format_tree *ft)
 {
 	struct window_pane	*wp = ft->wp;
-	char			*value;
 	int			 xoff, yoff;
 	u_int			 sx, sy;
 
 	if (wp == NULL || wp->layout_cell == NULL)
 		return (NULL);
 	layout_get_pane_geometry(wp, 1, &xoff, &yoff, &sx, &sy);
-	value = format_printf("%u", sy);
-	return (value);
+	return (format_printf("%u", sy));
 }
 
 /* Callback for pane_unzoomed_width. */
@@ -2852,15 +2846,13 @@ static void *
 format_cb_pane_unzoomed_width(struct format_tree *ft)
 {
 	struct window_pane	*wp = ft->wp;
-	char			*value;
 	int			 xoff, yoff;
 	u_int			 sx, sy;
 
 	if (wp == NULL || wp->layout_cell == NULL)
 		return (NULL);
 	layout_get_pane_geometry(wp, 1, &xoff, &yoff, &sx, &sy);
-	value = format_printf("%u", sx);
-	return (value);
+	return (format_printf("%u", sx));
 }
 
 /* Callback for pane_visible. */

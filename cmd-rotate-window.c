@@ -92,7 +92,7 @@ cmd_rotate_window_exec(struct cmd *self, struct cmdq_item *item)
 			previous->layout_cell->wp = first;
 	}
 
-	/* Save the cells in pane order before changing their back pointers. */
+	/* Keep the old pane order while assigning each pane its new cell. */
 	i = 0;
 	TAILQ_FOREACH(wp, &w->panes, entry)
 		slots[i++].cell = wp->layout_cell;
@@ -114,7 +114,6 @@ cmd_rotate_window_exec(struct cmd *self, struct cmdq_item *item)
 	}
 	free(slots);
 
-	/* Apply pane stacking rules before choosing focus or resizing. */
 	window_fix_pane_stack(w);
 	window_reconcile_panes(w, active->wp);
 	cmd_find_from_winlink_pane(current, wl, w->active, 0);

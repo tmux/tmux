@@ -391,8 +391,8 @@ for axis in h v; do
 	done
 done
 
-# A single separate tile already has room for its preview inside the
-# existing border, and leaving the mode must restore that same geometry.
+# A single tiled pane has room for its preview inside its separate border.
+# Leaving the mode must restore the same geometry.
 for type in separate separate-active; do
 	$TMUX new-window -t m: -n single 'printf "TOP\nONLY\n"; exec cat' \; \
 	    resize-window -x 80 -y 24 \; \

@@ -23,7 +23,7 @@ record("ready")
 for line in sys.stdin:
     command = line.strip()
     if command == "mark":
-        # Place a marker beyond the edge of the unzoomed tile.
+        # Place a marker beyond the edge of the unzoomed tiled pane.
         sys.stdout.write("\033[5;75H!")
         sys.stdout.flush()
     record(command)
@@ -32,7 +32,7 @@ $TMUX new -d -x 80 -y 24
 $TMUX splitw -dh "exec python3 '$tmp/watch' '$tmp/events'"
 wait_until grep -q '^ready 39 24$' "$tmp/events"
 
-# A zoom/unzoom round trip requires no terminal resize in the other tile.
+# A zoom/unzoom round trip requires no terminal resize in the other tiled pane.
 $TMUX resizep -Z -t %0
 $TMUX send -t %1 covered Enter
 wait_until grep -q '^covered 39 24$' "$tmp/events"

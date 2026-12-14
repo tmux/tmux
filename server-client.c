@@ -917,13 +917,18 @@ server_client_check_mouse_in_pane(struct window_pane *wp, int px, int py,
 	struct style_range	*sr;
 	int			 pane_status, sb_w, sb_pad, separate;
 	int			 pane_status_line, sl_top, sl_bottom;
-	int			 bdr_left;
+	int			 bdr_left, has_border;
 	int			 sb_start, sb_end, sb_overlay;
 
 	pane_status = window_pane_get_pane_status(wp);
 	sb_overlay = window_pane_scrollbar_overlay(wp);
-	separate = window_border_type_is_separate(w) &&
-	    (~wp->flags & PANE_ZOOMED);
+	separate = window_border_type_is_separate(w);
+	if (wp->flags & PANE_ZOOMED)
+		separate = 0;
+	has_border = separate;
+	if (window_pane_is_unzoomed_float(wp) &&
+	    window_pane_get_pane_lines(wp) != PANE_LINES_NONE)
+		has_border = 1;
 
 	if (window_pane_scrollbar_visible(wp)) {
 		sb_w = wp->scrollbar_style.width;
@@ -999,8 +1004,7 @@ server_client_check_mouse_in_pane(struct window_pane *wp, int px, int py,
 				return (KEYC_MOUSE_LOCATION_SCROLLBAR_SLIDER);
 			} else /* py > sl_bottom */
 				return (KEYC_MOUSE_LOCATION_SCROLLBAR_DOWN);
-		} else if ((separate || (window_pane_is_unzoomed_float(wp) &&
-		    window_pane_get_pane_lines(wp) != PANE_LINES_NONE)) &&
+		} else if (has_border &&
 		    (px == bdr_left ||
 		    py == wp->yoff - 1 ||
 		    py == wp->yoff + (int)wp->sy)) {
