@@ -1,4 +1,4 @@
-/* $OpenBSD: input.c,v 1.301 2026/12/11 20:42:52 nicm Exp $ */
+/* $OpenBSD: input.c,v 1.302 2026/12/14 07:46:39 nicm Exp $ */
 
 /*
  * Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -3776,72 +3776,47 @@ input_osc_52_reply(struct input_ctx *ictx, char clip)
 	input_add_request(ictx, INPUT_REQUEST_CLIPBOARD, 0);
 }
 
-/*
- * Parse and decode OSC 52 clipboard data. Returns 0 on failure or if handled
- * as a query. On success, returns 1 and sets *out, *outlen, and *flags (caller
- * must free *out).
- */
-static int
-input_osc_52_parse(struct input_ctx *ictx, const char *p, u_char **out,
-    int *outlen, char *clip)
-{
-	const char	*end;
-	size_t		 len;
-	const char	*allow = "cpqs01234567";
-	u_int		 i, j = 0;
-
-	if (options_get_number(global_options, "set-clipboard") != 2)
-		return (0);
-
-	if ((end = strchr(p, ';')) == NULL)
-		return (0);
-	end++;
-	if (*end == '\0')
-		return (0);
-	log_debug("%s: %s", __func__, end);
-
-	for (i = 0; p + i != end; i++) {
-		if (strchr(allow, p[i]) != NULL && strchr(clip, p[i]) == NULL)
-			clip[j++] = p[i];
-	}
-	log_debug("%s: %.*s %s", __func__, (int)(end - p - 1), p, clip);
-
-	if (strcmp(end, "?") == 0) {
-		input_osc_52_reply(ictx, *clip);
-		return (0);
-	}
-
-	len = ((strlen(end) + 3) / 4) * 3;
-	if (len == 0)
-		return (0);
-
-	*out = xmalloc(len);
-	if ((*outlen = b64_pton(end, *out, len)) == -1) {
-		free(*out);
-		*out = NULL;
-		return (0);
-	}
-
-	return (1);
-}
-
-/* Handle the OSC 52 sequence for setting the clipboard. */
+/* Handle the OSC 52 sequence for setting or querying the clipboard. */
 static void
 input_osc_52(struct input_ctx *ictx, const char *p)
 {
 	struct window_pane	*wp = ictx->wp;
 	struct screen_write_ctx	 ctx;
+	const char		*end, *data;
+	const char		 allow[] = "cpqs01234567";
+	char			 clip[sizeof allow] = { 0 };
 	u_char			*out;
+	size_t			 i, clip_len = 0, len;
 	int			 outlen;
-	char			 clip[sizeof "cpqs01234567"] = "";
 
-	if (!input_osc_52_parse(ictx, p, &out, &outlen, clip))
+	if (wp == NULL)
+		return;
+	if (options_get_number(global_options, "set-clipboard") != 2)
 		return;
 
-	if (wp == NULL) {
-		free(out);
+	if ((end = strchr(p, ';')) == NULL)
 		return;
-	} else {
+	data = end + 1;
+	if (*data == '\0')
+		return;
+	log_debug("%s: %s", __func__, data);
+
+	for (i = 0; p + i != end; i++) {
+		if (strchr(allow, p[i]) != NULL && strchr(clip, p[i]) == NULL)
+			clip[clip_len++] = p[i];
+	}
+	log_debug("%s: %.*s %s", __func__, (int)(end - p), p, clip);
+
+	if (strcmp(data, "?") == 0)
+		input_osc_52_reply(ictx, clip[0]);
+	else {
+		len = ((strlen(data) + 3) / 4) * 3;
+		out = xmalloc(len);
+		if ((outlen = b64_pton(data, out, len)) == -1) {
+			free(out);
+			return;
+		}
+
 		screen_write_start_pane(&ctx, wp, NULL);
 		screen_write_setselection(&ctx, clip, out, outlen);
 		screen_write_stop(&ctx);
