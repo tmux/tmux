@@ -167,7 +167,8 @@ verbose_file="$OUT/verbose"
 $TMUX wait-for -E -v @wf \; wait-for -S wf-verbose >"$verbose_file" &
 verbose_pid=$!
 
-sleep 0.5
+wait_for_output "client-$verbose_pid" $TMUX wait-for -E -l @wf ||
+	fail "verbose waiter did not register"
 $TMUX set -g @wf_value 4 || fail "set @wf_value 4 failed"
 wait_channel wf-verbose
 wait "$verbose_pid" || fail "verbose wait-for -E command failed"
@@ -183,7 +184,8 @@ $TMUX new -d -s wf2 || fail "new-session wf2 failed"
 $TMUX wait-for -E window-renamed \; wait-for -S wf-renamed &
 renamed_pid=$!
 
-sleep 0.5
+wait_for_output "client-$renamed_pid" $TMUX wait-for -E -l window-renamed ||
+	fail "window-renamed waiter did not register"
 $TMUX rename-window -t wf2:0 renamed || fail "rename-window failed"
 wait_channel wf-renamed
 wait "$renamed_pid" || fail "wait-for -E window-renamed failed"
