@@ -110,7 +110,6 @@ struct window_tree_itemdata {
 	int			pane;
 };
 
-/* Keep input for this chooser while a creation command is pending. */
 struct window_tree_input {
 	struct client		*client;
 	key_code		 key;
@@ -1388,7 +1387,7 @@ window_tree_create(struct window_tree_modedata *data, struct client *c,
 	struct cmd_find_state		 fs, *fsp = NULL;
 	struct cmd_parse_result		*pr;
 	struct cmdq_state		*state;
-	struct cmdq_item			*after;
+	struct cmdq_item		*after;
 	enum window_tree_type		 type;
 	const char			*event;
 	char				*command;
