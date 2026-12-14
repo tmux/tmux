@@ -1395,7 +1395,7 @@ kitty_send_reply(struct input_ctx *ictx, struct kitty_state *ks, const char *m)
 	}
 	if (ks->placement_id != 0)
 		xsnprintf(p, sizeof p, ",p=%u", ks->placement_id);
-	input_reply(ictx, 0, "\033_G%s%s%s;%s\033\\", i, I, p, m);
+	input_reply(ictx, "\033_G%s%s%s;%s\033\\", i, I, p, m);
 }
 
 /* Create a Kitty placement with shared source pixels and stored geometry. */
