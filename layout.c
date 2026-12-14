@@ -1,4 +1,4 @@
-/* $OpenBSD: layout.c,v 1.110 2026/12/01 05:55:55 nicm Exp $ */
+/* $OpenBSD: layout.c,v 1.111 2026/12/14 09:10:54 nicm Exp $ */
 
 /*
  * Copyright (c) 2009 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -106,10 +106,8 @@ layout_free_cell(struct layout_cell *lc, int only_nodes)
 		}
 		break;
 	case LAYOUT_WINDOWPANE:
-		if (lc->wp != NULL && lc->wp->layout_cell != NULL) {
-			lc->wp->layout_cell->parent = NULL;
+		if (lc->wp != NULL && lc->wp->layout_cell == lc)
 			lc->wp->layout_cell = NULL;
-		}
 		break;
 	}
 

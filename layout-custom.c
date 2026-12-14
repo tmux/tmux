@@ -1,4 +1,4 @@
-/* $OpenBSD: layout-custom.c,v 1.47 2026/12/11 08:56:41 nicm Exp $ */
+/* $OpenBSD: layout-custom.c,v 1.48 2026/12/14 09:10:54 nicm Exp $ */
 
 /*
  * Copyright (c) 2010 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -509,34 +509,6 @@ layout_custom_create_compat(struct layout_cell *lcroot)
 	return (lccompat);
 }
 
-/* Unlinks all panes from the given layout. */
-static void
-layout_custom_unlink_panes(struct layout_cell *lc)
-{
-	struct layout_cell	*lcchild;
-
-	switch (lc->type) {
-	case LAYOUT_WINDOWPANE:
-		lc->wp = NULL;
-		break;
-	case LAYOUT_LEFTRIGHT:
-	case LAYOUT_TOPBOTTOM:
-		TAILQ_FOREACH(lcchild, &lc->cells, entry)
-			layout_custom_unlink_panes(lcchild);
-		break;
-	}
-}
-
-/* Frees the compatibility layout. */
-static void
-layout_custom_free_compat(struct layout_cell *lcroot)
-{
-	if (lcroot == NULL)
-		return;
-	layout_custom_unlink_panes(lcroot);
-	layout_free_cell(lcroot, 0);
-}
-
 /* Dispatch to append the appropriate version. */
 static int
 layout_append(struct layout_cell *lcroot, struct layout_string *ls, int flags)
@@ -550,7 +522,7 @@ layout_append(struct layout_cell *lcroot, struct layout_string *ls, int flags)
 			return (-1);
 		lccompat = layout_custom_create_compat(lcroot);
 		result = layout_append_v1(lccompat, ls);
-		layout_custom_free_compat(lccompat);
+		layout_free_cell(lccompat, 0);
 	} else
 		result = layout_append_v2(lcroot, ls);
 
