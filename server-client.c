@@ -1,4 +1,4 @@
-/* $OpenBSD: server-client.c,v 1.553 2026/12/11 08:56:41 nicm Exp $ */
+/* $OpenBSD: server-client.c,v 1.554 2026/12/14 08:16:49 nicm Exp $ */
 
 /*
  * Copyright (c) 2009 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -1699,24 +1699,23 @@ server_client_update_theme_colours(struct client *c)
 	}
 }
 
-/* Is this a bracket paste key? */
-static int
-server_client_is_bracket_paste(struct client *c, key_code key)
+/* Write paste data to the pane, escaping control characters. */
+static void
+server_client_paste(struct window_pane *wp, struct key_event *event)
 {
-	if ((key & KEYC_MASK_KEY) == KEYC_PASTE_START) {
-		c->flags |= CLIENT_BRACKETPASTING;
-		c->paste_time = current_time;
-		log_debug("%s: bracket paste on", c->name);
-		return (0);
-	}
+	char	*cp, *end, ch;
+	size_t	 i;
 
-	if ((key & KEYC_MASK_KEY) == KEYC_PASTE_END) {
-		c->flags &= ~CLIENT_BRACKETPASTING;
-		log_debug("%s: bracket paste off", c->name);
-		return (0);
+	cp = end = xreallocarray(NULL, event->len + 1, 4);
+	for (i = 0; i < event->len; i++) {
+		ch = event->buf[i];
+		if (ch & 0x80)
+			*end++ = ch;
+		else
+			end = vis(end, ch, VIS_SAFE|VIS_NOSLASH, 0);
 	}
-
-	return !!(c->flags & CLIENT_BRACKETPASTING);
+	window_pane_paste(wp, event->key, cp, end - cp);
+	free(cp);
 }
 
 /* Is this fast enough to probably be a paste? */
@@ -1727,7 +1726,7 @@ server_client_is_assume_paste(struct client *c)
 	struct timeval	 tv;
 	long long	 t;
 
-	if (c->flags & CLIENT_BRACKETPASTING)
+	if (c->flags & CLIENT_BRACKETPASTE)
 		return (0);
 	if ((t = options_get_number(s->options, "assume-paste-time")) == 0)
 		return (0);
@@ -1736,15 +1735,15 @@ server_client_is_assume_paste(struct client *c)
 
 	timersub(&c->activity_time, &c->last_activity_time, &tv);
 	if (tv.tv_sec == 0 && tv.tv_usec < t * 1000) {
-		if (c->flags & CLIENT_ASSUMEPASTING)
+		if (c->flags & CLIENT_ASSUMEPASTE)
 			return (1);
-		c->flags |= CLIENT_ASSUMEPASTING;
+		c->flags |= CLIENT_ASSUMEPASTE;
 		c->paste_time = current_time;
 		log_debug("%s: assume paste on", c->name);
 		return (0);
 	}
-	if (c->flags & CLIENT_ASSUMEPASTING) {
-		c->flags &= ~CLIENT_ASSUMEPASTING;
+	if (c->flags & CLIENT_ASSUMEPASTE) {
+		c->flags &= ~CLIENT_ASSUMEPASTE;
 		log_debug("%s: assume paste off", c->name);
 	}
 	return (0);
@@ -1855,6 +1854,14 @@ server_client_key_callback(struct cmdq_item *item, void *data)
 		fatal("gettimeofday failed");
 	session_update_activity(s, &c->activity_time);
 
+	/* Write paste keys. */
+	if (key & KEYC_PASTE) {
+		wp = wl->window->active;
+		if (wp != NULL && (~c->flags & CLIENT_READONLY))
+			server_client_paste(wp, event);
+		goto out;
+	}
+
 	/* Check for mouse keys. */
 	m->valid = 0;
 	if (key == KEYC_MOUSE || key == KEYC_DOUBLECLICK) {
@@ -1888,17 +1895,19 @@ server_client_key_callback(struct cmdq_item *item, void *data)
 	if (KEYC_IS_MOUSE(key) && !options_get_number(s->options, "mouse"))
 		goto forward_key;
 
-	/* Forward if bracket pasting. */
-	if (server_client_is_bracket_paste (c, key))
-		goto paste_key;
-
 	/* Treat everything as a regular key when pasting is detected. */
 	if (!KEYC_IS_MOUSE(key) &&
+	    (key & KEYC_MASK_KEY) != KEYC_PASTE_START &&
 	    key != KEYC_FOCUS_IN &&
 	    key != KEYC_FOCUS_OUT &&
 	    (~key & KEYC_SENT) &&
-	    server_client_is_assume_paste(c))
-		goto paste_key;
+	    server_client_is_assume_paste(c)) {
+		if (wp != NULL &&
+		    (~c->flags & CLIENT_READONLY) &&
+		    event->buf != NULL)
+			window_pane_paste(wp, key, event->buf, event->len);
+		goto out;
+	}
 
 	/* Forward keys directly if this pane is capturing all keys. */
 	if (wp != NULL &&
@@ -2071,14 +2080,6 @@ forward_key:
 		window_pane_key(wp, c, s, wl, key, m);
 	goto out;
 
-paste_key:
-	if (c->flags & CLIENT_READONLY)
-		goto out;
-	if (event->buf != NULL)
-		window_pane_paste(wp, key, event->buf, event->len);
-	key = KEYC_NONE;
-	goto out;
-
 out:
 	if (s != NULL && key != KEYC_FOCUS_OUT)
 		server_client_update_latest(c);
@@ -2145,7 +2146,7 @@ server_client_handle_key0(struct client *c, struct key_event *event,
 	struct mouse_event	*m = &event->m;
 	struct cmdq_item	*item;
 	struct window_pane	*wp;
-	key_code		 key;
+	key_code		 key = (event->key & ~KEYC_MASK_FLAGS);
 	enum key_event_delivery	 d = event->delivered;
 
 	/* A consumed key only needs to be freed by the callback. */
@@ -2156,11 +2157,11 @@ server_client_handle_key0(struct client *c, struct key_event *event,
 	if (s == NULL || (c->flags & CLIENT_UNATTACHEDFLAGS))
 		return (0);
 
-	if (event->key == KEYC_REPORT_LIGHT_THEME) {
+	if (key == KEYC_REPORT_LIGHT_THEME) {
 		server_client_report_theme(c, THEME_LIGHT);
 		return (0);
 	}
-	if (event->key == KEYC_REPORT_DARK_THEME) {
+	if (key == KEYC_REPORT_DARK_THEME) {
 		server_client_report_theme(c, THEME_DARK);
 		return (0);
 	}
@@ -2172,7 +2173,7 @@ server_client_handle_key0(struct client *c, struct key_event *event,
 	 */
 	if (~c->flags & CLIENT_READONLY) {
 		if (c->message_string != NULL &&
-		    (event->key != KEYC_MOUSE ||
+		    (key != KEYC_MOUSE ||
 		    !server_client_is_mouse_move(&event->m))) {
 			if (c->message_ignore_keys)
 				return (0);
@@ -2180,12 +2181,13 @@ server_client_handle_key0(struct client *c, struct key_event *event,
 		}
 
 		wp = s->curw->window->active;
-		if (server_client_handle_dead_key(wp, event->key))
+		if (server_client_handle_dead_key(wp, key))
 			return (0);
-		if (wp != NULL &&
+		if ((~event->key & KEYC_PASTE) &&
+		    wp != NULL &&
 		    wp == wp->window->modal &&
 		    (wp->flags & PANE_CLOSEONCANCEL) &&
-		    (event->key == '\033' || event->key == ('c'|KEYC_CTRL))) {
+		    (key == '\033' || key == ('c'|KEYC_CTRL))) {
 			server_kill_pane(wp);
 			return (0);
 		}
@@ -2193,7 +2195,13 @@ server_client_handle_key0(struct client *c, struct key_event *event,
 		    (wp->flags & PANE_CAPTUREALLKEYS) &&
 		    (~wp->flags & PANE_EXITED) &&
 		    TAILQ_EMPTY(&wp->modes) &&
-		    (!KEYC_IS_MOUSE(event->key) || wp->wait_item != NULL)) {
+		    ((event->key & KEYC_PASTE) ||
+		    !KEYC_IS_MOUSE(key) ||
+		    wp->wait_item != NULL)) {
+			if (event->key & KEYC_PASTE) {
+				server_client_paste(wp, event);
+				return (0);
+			}
 			key = event->key;
 			if (KEYC_IS_MOUSE(key)) {
 				key = server_client_check_mouse(c, event);
@@ -2239,7 +2247,7 @@ server_client_handle_key0(struct client *c, struct key_event *event,
 			case PROMPT_KEY_MOVE:
 				return (0);
 			case PROMPT_KEY_NOT_HANDLED:
-				if (KEYC_IS_MOUSE(event->key))
+				if (KEYC_IS_MOUSE(key))
 					return (0);
 				break;
 			}
@@ -3514,13 +3522,6 @@ server_client_dispatch_identify(struct client *c, struct imsg *imsg)
 	}
 	if (c->flags & (CLIENT_CONTROL|CLIENT_TERMINAL))
 		events_fire_client("client-created", c);
-
-	/* If pasting has taken too long, turn it off. */
-	if (c->flags & (CLIENT_BRACKETPASTING|CLIENT_ASSUMEPASTING) &&
-	    current_time - c->paste_time > CLIENT_PASTE_TIME_LIMIT) {
-		log_debug("%s: paste time limit exceeded", c->name);
-		c->flags &= ~(CLIENT_BRACKETPASTING|CLIENT_ASSUMEPASTING);
-	}
 
 	/*
 	 * If this is the first client, load configuration files. Any later
