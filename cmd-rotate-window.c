@@ -43,13 +43,11 @@ const struct cmd_entry cmd_rotate_window_entry = {
 	.exec = cmd_rotate_window_exec
 };
 
-/* Layout cells in pane list order and stacking order during rotation. */
 struct cmd_rotate_window_slot {
-	struct layout_cell	*cell;   /* original pane list position */
-	struct layout_cell	*stack;  /* original stack position */
+	struct layout_cell	*cell;
+	struct layout_cell	*stack;
 };
 
-/* Rotate tiles, including the tiled positions temporarily shown fullscreen. */
 static enum cmd_retval
 cmd_rotate_window_exec(struct cmd *self, struct cmdq_item *item)
 {
