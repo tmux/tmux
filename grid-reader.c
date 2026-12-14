@@ -1,4 +1,4 @@
-/* $OpenBSD: grid-reader.c,v 1.12 2026/10/08 07:50:05 nicm Exp $ */
+/* $OpenBSD: grid-reader.c,v 1.13 2026/12/14 07:36:18 nicm Exp $ */
 
 /*
  * Copyright (c) 2020 Anindya Mukherjee <anindya49@hotmail.com>
@@ -88,8 +88,15 @@ grid_reader_cursor_left(struct grid_reader *gr, int wrap)
 	     grid_get_line(gr->gd, gr->cy - 1)->flags & GRID_LINE_WRAPPED)) {
 		grid_reader_cursor_up(gr);
 		grid_reader_cursor_end_of_line(gr, 0, 0);
-	} else if (gr->cx > 0)
+	} else if (gr->cx > 0) {
 		gr->cx--;
+		while (gr->cx > 0) {
+			grid_get_cell(gr->gd, gr->cx, gr->cy, &gc);
+			if (~gc.flags & GRID_FLAG_PADDING)
+				break;
+			gr->cx--;
+		}
+	}
 }
 
 /* Move cursor down one line. */
