@@ -1,4 +1,4 @@
-/* $OpenBSD: window-switch.c,v 1.11 2026/12/08 12:46:09 nicm Exp $ */
+/* $OpenBSD: window-switch.c,v 1.12 2026/12/14 09:37:31 nicm Exp $ */
 
 /*
  * Copyright (c) 2026 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -48,7 +48,8 @@ static enum prompt_result window_switch_prompt_callback(void *, const char *,
 		"#{?#{!=:#{pane_title},#{host_short}},#{pane_title},}" \
 		"#[default]" \
 		"#{?pane_program_state, #{?is_selected,,#[dim]}" \
-		"#{pane_program_name} #{pane_program_state}#[default],}" \
+		"#{q/e:pane_program_name} #{pane_program_state}" \
+		"#{?pane_program_kind, (#{q/e:pane_program_kind}),}#[default],}" \
 	"," \
 		"#{session_name} " \
 		"#{?is_selected,,#[dim]}" \

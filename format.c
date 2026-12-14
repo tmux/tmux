@@ -1,4 +1,4 @@
-/* $OpenBSD: format.c,v 1.443 2026/12/11 08:56:41 nicm Exp $ */
+/* $OpenBSD: format.c,v 1.444 2026/12/14 09:37:31 nicm Exp $ */
 
 /*
  * Copyright (c) 2011 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -2723,6 +2723,15 @@ format_cb_pane_pb_state(struct format_tree *ft)
 	return (NULL);
 }
 
+/* Callback for pane_program_kind. */
+static void *
+format_cb_pane_program_kind(struct format_tree *ft)
+{
+	if (ft->wp == NULL || ft->wp->program_kind == NULL)
+		return (NULL);
+	return (xstrdup(ft->wp->program_kind));
+}
+
 /* Callback for pane_program_message. */
 static void *
 format_cb_pane_program_message(struct format_tree *ft)
@@ -4098,6 +4107,9 @@ static const struct format_table_entry format_table[] = {
 	},
 	{ "pane_private_modes", FORMAT_TABLE_STRING,
 	  format_cb_pane_private_modes
+	},
+	{ "pane_program_kind", FORMAT_TABLE_STRING,
+	  format_cb_pane_program_kind
 	},
 	{ "pane_program_message", FORMAT_TABLE_STRING,
 	  format_cb_pane_program_message
