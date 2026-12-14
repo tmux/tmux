@@ -844,6 +844,13 @@ pattern matched against the window name.
 Like sessions, a
 .Ql =
 prefix will do an exact match only.
+If more than one window matches, it is an error unless the window is prefixed
+with
+.Ql \&, ,
+in which case the current window is chosen if it matches, then the most
+recently used, then the one with the lowest index.
+Both prefixes may be given as
+.Ql =, .
 An empty window name specifies the next unused index if appropriate (for
 example the
 .Ic new\-window

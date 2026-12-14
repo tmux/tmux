@@ -45,6 +45,9 @@ static int	cmd_find_get_pane_with_session(struct cmd_find_state *,
 static int	cmd_find_get_pane_with_window(struct cmd_find_state *,
 		    const char *);
 
+/* Prefix to pick the best of several matching windows rather than fail. */
+#define CMD_FIND_BEST_PREFIX ','
+
 static const char *cmd_find_session_table[][2] = {
 	{ NULL, NULL }
 };
@@ -361,6 +364,24 @@ cmd_find_get_window(struct cmd_find_state *fs, const char *window, int only)
 }
 
 /*
+ * Match window name: type 0 is an exact match, 1 the start of the name, 2 a
+ * pattern.
+ */
+static int
+cmd_find_window_match(struct winlink *wl, const char *window, int type)
+{
+	const char	*name = wl->window->name;
+
+	switch (type) {
+	case 0:
+		return (strcmp(window, name) == 0);
+	case 1:
+		return (strncmp(window, name, strlen(window)) == 0);
+	}
+	return (fnmatch(window, name, 0) == 0);
+}
+
+/*
  * Find window from string, assuming it is in given session. Needs s, fills in
  * wl and w.
  */
@@ -369,7 +390,7 @@ cmd_find_get_window_with_session(struct cmd_find_state *fs, const char *window)
 {
 	struct winlink	*wl;
 	const char	*errstr;
-	int		 idx, n, exact;
+	int		 idx, n, exact, type, found;
 	struct session	*s;
 
 	log_debug("%s: %s", __func__, window);
@@ -474,53 +495,43 @@ cmd_find_get_window_with_session(struct cmd_find_state *fs, const char *window)
 		}
 	}
 
-	/* Look for exact matches, error if more than one. */
-	fs->wl = NULL;
-	RB_FOREACH(wl, winlinks, &fs->s->windows) {
-		if (strcmp(window, wl->window->name) == 0) {
-			if (fs->wl != NULL)
-				return (-1);
-			fs->wl = wl;
+	/*
+	 * Look for exact matches, then the start of a window name, then pattern
+	 * matches. Error if more than one unless asked to pick the best.
+	 */
+	for (type = 0; type < 3; type++) {
+		if (type != 0 && exact)
+			break;
+		fs->wl = NULL;
+		found = 0;
+		RB_FOREACH(wl, winlinks, &fs->s->windows) {
+			if (!cmd_find_window_match(wl, window, type))
+				continue;
+			if (fs->wl == NULL)
+				fs->wl = wl;
+			found++;
 		}
-	}
-	if (fs->wl != NULL) {
-		fs->idx = fs->wl->idx;
-		fs->w = fs->wl->window;
-		return (0);
-	}
-
-	/* Stop now if exact only. */
-	if (exact)
-		return (-1);
-
-	/* Try as the start of a window name, error if multiple. */
-	fs->wl = NULL;
-	RB_FOREACH(wl, winlinks, &fs->s->windows) {
-		if (strncmp(window, wl->window->name, strlen(window)) == 0) {
-			if (fs->wl != NULL)
+		if (found > 1) {
+			if (~fs->flags & CMD_FIND_BEST_WINDOW)
 				return (-1);
-			fs->wl = wl;
+			/* Current, then last used, then lowest index. */
+			if (cmd_find_window_match(fs->s->curw, window, type))
+				fs->wl = fs->s->curw;
+			else {
+				TAILQ_FOREACH(wl, &fs->s->lastw, sentry) {
+					if (cmd_find_window_match(wl, window,
+					    type)) {
+						fs->wl = wl;
+						break;
+					}
+				}
+			}
 		}
-	}
-	if (fs->wl != NULL) {
-		fs->idx = fs->wl->idx;
-		fs->w = fs->wl->window;
-		return (0);
-	}
-
-	/* Now look for pattern matches, again error if multiple. */
-	fs->wl = NULL;
-	RB_FOREACH(wl, winlinks, &fs->s->windows) {
-		if (fnmatch(window, wl->window->name, 0) == 0) {
-			if (fs->wl != NULL)
-				return (-1);
-			fs->wl = wl;
+		if (fs->wl != NULL) {
+			fs->idx = fs->wl->idx;
+			fs->w = fs->wl->window;
+			return (0);
 		}
-	}
-	if (fs->wl != NULL) {
-		fs->idx = fs->wl->idx;
-		fs->w = fs->wl->window;
-		return (0);
 	}
 
 	return (-1);
@@ -1138,6 +1149,10 @@ cmd_find_target(struct cmd_find_state *fs, struct cmdq_item *item,
 	if (window != NULL && *window == '=') {
 		window++;
 		fs->flags |= CMD_FIND_EXACT_WINDOW;
+	}
+	if (window != NULL && *window == CMD_FIND_BEST_PREFIX) {
+		window++;
+		fs->flags |= CMD_FIND_BEST_WINDOW;
 	}
 
 	/* Empty is the same as NULL. */
