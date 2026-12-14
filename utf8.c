@@ -1,4 +1,4 @@
-/* $OpenBSD: utf8.c,v 1.89 2026/12/11 15:21:45 nicm Exp $ */
+/* $OpenBSD: utf8.c,v 1.90 2026/12/14 16:30:36 nicm Exp $ */
 
 /*
  * Copyright (c) 2008 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -36,7 +36,7 @@ struct utf8_width_item {
 };
 
 static int
-utf8_width_cache_cmp(struct utf8_width_item *uw1, struct utf8_width_item *uw2)
+utf8_width_cmp(struct utf8_width_item *uw1, struct utf8_width_item *uw2)
 {
 	if (uw1->wc < uw2->wc)
 		return (-1);
@@ -44,11 +44,14 @@ utf8_width_cache_cmp(struct utf8_width_item *uw1, struct utf8_width_item *uw2)
 		return (1);
 	return (0);
 }
-RB_HEAD(utf8_width_cache, utf8_width_item);
-RB_GENERATE_STATIC(utf8_width_cache, utf8_width_item, entry,
-    utf8_width_cache_cmp);
-static struct utf8_width_cache utf8_width_cache =
-    RB_INITIALIZER(utf8_width_cache);
+RB_HEAD(utf8_width_tree, utf8_width_item);
+RB_GENERATE_STATIC(utf8_width_tree, utf8_width_item, entry, utf8_width_cmp);
+static struct utf8_width_tree utf8_width_tree = RB_INITIALIZER(utf8_width_tree);
+
+static struct {
+	u_int	key;
+	u_char	width;
+} utf8_width_cache[256];
 
 static int utf8_ambiguous_wide;
 static int utf8_cluster_width = UNICODE_CLUSTER_SEPARATE;
@@ -288,7 +291,7 @@ utf8_find_in_width_cache(int wc)
 	struct utf8_width_item	uw;
 
 	uw.wc = wc;
-	return RB_FIND(utf8_width_cache, &utf8_width_cache, &uw);
+	return RB_FIND(utf8_width_tree, &utf8_width_tree, &uw);
 }
 
 /* Add to width cache. */
@@ -304,12 +307,12 @@ utf8_insert_width_cache(int wc, u_int width)
 	uw->width = width;
 	uw->allocated = 1;
 
-	old = RB_INSERT(utf8_width_cache, &utf8_width_cache, uw);
+	old = RB_INSERT(utf8_width_tree, &utf8_width_tree, uw);
 	if (old != NULL) {
-		RB_REMOVE(utf8_width_cache, &utf8_width_cache, old);
+		RB_REMOVE(utf8_width_tree, &utf8_width_tree, old);
 		if (old->allocated)
 			free(old);
-		RB_INSERT(utf8_width_cache, &utf8_width_cache, uw);
+		RB_INSERT(utf8_width_tree, &utf8_width_tree, uw);
 	}
 }
 
@@ -422,8 +425,9 @@ utf8_update_width_cache(void)
 	struct options_array_item	*a;
 	u_int				 i;
 
-	RB_FOREACH_SAFE (uw, utf8_width_cache, &utf8_width_cache, uw1) {
-		RB_REMOVE(utf8_width_cache, &utf8_width_cache, uw);
+	memset(utf8_width_cache, 0, sizeof utf8_width_cache);
+	RB_FOREACH_SAFE (uw, utf8_width_tree, &utf8_width_tree, uw1) {
+		RB_REMOVE(utf8_width_tree, &utf8_width_tree, uw);
 		if (uw->allocated)
 			free(uw);
 	}
@@ -435,7 +439,7 @@ utf8_update_width_cache(void)
 	utf8_cluster_width = options_get_number(oo, "unicode-cluster-width");
 
 	for (i = 0; i < nitems(utf8_default_width_cache); i++) {
-		RB_INSERT(utf8_width_cache, &utf8_width_cache,
+		RB_INSERT(utf8_width_tree, &utf8_width_tree,
 		    &utf8_default_width_cache[i]);
 	}
 
@@ -996,6 +1000,7 @@ utf8_open(struct utf8_data *ud, u_char ch)
 enum utf8_state
 utf8_append(struct utf8_data *ud, u_char ch)
 {
+	u_int	key, n;
 	int	width;
 
 	if (ud->have >= ud->size)
@@ -1010,12 +1015,21 @@ utf8_append(struct utf8_data *ud, u_char ch)
 	if (ud->have != ud->size)
 		return (UTF8_MORE);
 
-	if (!utf8_no_width) {
-		if (ud->width == 0xff)
-			return (UTF8_ERROR);
+	if (utf8_no_width)
+		return (UTF8_DONE);
+	if (ud->width == 0xff)
+		return (UTF8_ERROR);
+
+	memcpy(&key, ud->data, sizeof key);
+	n = ((key * 2654435761U) >> 24) & 0xff;
+	if (utf8_width_cache[n].key == key)
+		ud->width = utf8_width_cache[n].width;
+	else {
 		if (utf8_width(ud, &width) != UTF8_DONE)
 			return (UTF8_ERROR);
 		ud->width = width;
+		utf8_width_cache[n].key = key;
+		utf8_width_cache[n].width = width;
 	}
 
 	return (UTF8_DONE);

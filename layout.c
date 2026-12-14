@@ -1,4 +1,4 @@
-/* $OpenBSD: layout.c,v 1.111 2026/12/14 09:10:54 nicm Exp $ */
+/* $OpenBSD: layout.c,v 1.112 2026/12/14 17:11:48 nicm Exp $ */
 
 /*
  * Copyright (c) 2009 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -705,19 +705,81 @@ layout_apply_borders(struct window *w, struct layout_cell *root,
 	}
 }
 
+/* Get the pane content rectangle in the live or unzoomed layout. */
+int
+layout_get_pane_geometry(struct window_pane *wp, int unzoomed,
+    struct layout_geometry *g)
+{
+	struct window			*w = wp->window;
+	struct layout_cell		*lc = wp->layout_cell;
+	struct layout_cell		*root = w->layout_root;
+	struct window_mode_entry	*wme;
+	int				 reserve, status, width, pad;
+
+	if (unzoomed) {
+		root = layout_full_root(w);
+		if (wp->saved_layout_cell != NULL)
+			lc = wp->saved_layout_cell;
+	}
+	if (lc == NULL)
+		return (0);
+	memcpy(g, &lc->g, sizeof *g);
+
+	wme = TAILQ_FIRST(&wp->modes);
+	if (unzoomed ||
+	    (~w->flags & WINDOW_ZOOMED) ||
+	    wme == NULL ||
+	    (~wme->mode->flags & WINDOW_MODE_FILL_WINDOW)) {
+		layout_apply_borders(w, root, lc, &g->xoff, &g->yoff, &g->sx,
+		    &g->sy);
+	}
+
+	if (unzoomed && wp->saved_layout_cell != NULL) {
+		status = window_get_pane_status(w);
+		if (w->sb == PANE_SCROLLBARS_ALWAYS)
+			reserve = !SCREEN_IS_ALTERNATE(&wp->base);
+		else
+			reserve = 0;
+	} else {
+		status = window_pane_get_pane_status(wp);
+		reserve = window_pane_scrollbar_reserve(wp);
+	}
+	if (root != NULL &&
+	    (~lc->flags & LAYOUT_CELL_FLOATING) &&
+	    !window_border_type_is_separate(w) &&
+	    layout_add_horizontal_border(root, lc, status)) {
+		if (status == PANE_STATUS_TOP)
+			g->yoff++;
+		if (g->sy > 1)
+			g->sy--;
+	}
+	if (reserve) {
+		width = wp->scrollbar_style.width;
+		pad = wp->scrollbar_style.pad;
+		if (width < 1)
+			width = 1;
+		if (pad > 0)
+			width += pad;
+		if ((int)g->sx - width < PANE_MINIMUM)
+			width = (int)g->sx - PANE_MINIMUM;
+		g->sx -= width;
+		if (w->sb_pos == PANE_SCROLLBARS_LEFT)
+			g->xoff += width;
+	}
+	return (1);
+}
+
 /* Update pane offsets and sizes based on their cells. */
 int
 layout_fix_panes(struct window *w, struct window_pane *skip)
 {
-	struct window_pane		*wp;
-	struct layout_cell		*lc, *root = w->layout_root;
-	struct window_mode_entry	*wme;
-	int				 status, sb_w, sb_pad, fill;
-	int				 old_xoff, old_yoff, changed = 0;
-	u_int				 sx, sy, old_sx, old_sy;
+	struct window_pane	*wp;
+	struct layout_geometry	 g;
+	int			 old_xoff, old_yoff, changed = 0;
+	u_int			 old_sx, old_sy;
 
 	TAILQ_FOREACH(wp, &w->panes, entry) {
-		if ((lc = wp->layout_cell) == NULL || wp == skip)
+		if (wp == skip || !layout_get_pane_geometry(wp, 0, &g))
 			continue;
 
 		old_xoff = wp->xoff;
@@ -725,57 +787,9 @@ layout_fix_panes(struct window *w, struct window_pane *skip)
 		old_sx = wp->sx;
 		old_sy = wp->sy;
 
-		wp->xoff = lc->g.xoff;
-		wp->yoff = lc->g.yoff;
-		sx = lc->g.sx;
-		sy = lc->g.sy;
-
-		fill = 0;
-		if (w->flags & WINDOW_ZOOMED) {
-			wme = TAILQ_FIRST(&wp->modes);
-			if (wme != NULL &&
-			    (wme->mode->flags & WINDOW_MODE_FILL_WINDOW))
-				fill = 1;
-		}
-		if (!fill) {
-			layout_apply_borders(w, root, lc, &wp->xoff, &wp->yoff,
-			    &sx, &sy);
-		}
-
-		status = window_pane_get_pane_status(wp);
-		if (!window_pane_is_floating(wp) &&
-		    layout_add_horizontal_border(root, lc, status) &&
-		    !window_border_type_is_separate(w)) {
-			if (status == PANE_STATUS_TOP)
-				wp->yoff++;
-			if (sy > 1)
-				sy--;
-		}
-
-		if (window_pane_scrollbar_reserve(wp)) {
-			sb_w = wp->scrollbar_style.width;
-			sb_pad = wp->scrollbar_style.pad;
-			if (sb_w < 1)
-				sb_w = 1;
-			if (sb_pad < 0)
-				sb_pad = 0;
-			if (w->sb_pos == PANE_SCROLLBARS_LEFT) {
-				if ((int)sx - sb_w - sb_pad < PANE_MINIMUM) {
-					wp->xoff = wp->xoff +
-					    (int)sx - PANE_MINIMUM;
-					sx = PANE_MINIMUM;
-				} else {
-					sx = sx - sb_w - sb_pad;
-					wp->xoff = wp->xoff + sb_w + sb_pad;
-				}
-			} else /* sb_pos == PANE_SCROLLBARS_RIGHT */
-				if ((int)sx - sb_w - sb_pad < PANE_MINIMUM)
-					sx = PANE_MINIMUM;
-				else
-					sx = sx - sb_w - sb_pad;
-		}
-
-		window_pane_resize(wp, sx, sy);
+		wp->xoff = g.xoff;
+		wp->yoff = g.yoff;
+		window_pane_resize(wp, g.sx, g.sy);
 
 		if (wp->xoff != old_xoff ||
 		    wp->yoff != old_yoff ||
