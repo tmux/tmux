@@ -1,4 +1,4 @@
-/* $OpenBSD: input.c,v 1.302 2026/12/14 07:46:39 nicm Exp $ */
+/* $OpenBSD: input.c,v 1.303 2026/12/14 09:00:04 nicm Exp $ */
 
 /*
  * Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -1227,25 +1227,35 @@ input_send_reply(struct input_ctx *ictx, const char *reply)
 	}
 }
 
-/* Reply to terminal query. */
-void printflike(3, 4)
-input_reply(struct input_ctx *ictx, int add, const char *fmt, ...)
+/* Send a reply or queue it behind pending requests (takes ownership). */
+static void
+input_queue_reply(struct input_ctx *ictx, char *reply)
 {
 	struct input_request	*ir;
-	va_list			 ap;
-	char			*reply;
 
-	va_start(ap, fmt);
-	xvasprintf(&reply, fmt, ap);
-	va_end(ap);
-
-	if (add && !TAILQ_EMPTY(&ictx->requests)) {
+	if (reply == NULL)
+		return;
+	if (!TAILQ_EMPTY(&ictx->requests)) {
 		ir = input_make_request(ictx, INPUT_REQUEST_QUEUE);
 		ir->data = reply;
 	} else {
 		input_send_reply(ictx, reply);
 		free(reply);
 	}
+}
+
+/* Reply to terminal query. */
+void printflike(2, 3)
+input_reply(struct input_ctx *ictx, const char *fmt, ...)
+{
+	va_list	 ap;
+	char	*reply;
+
+	va_start(ap, fmt);
+	xvasprintf(&reply, fmt, ap);
+	va_end(ap);
+
+	input_queue_reply(ictx, reply);
 }
 
 /* Clear saved state. */
@@ -1649,7 +1659,7 @@ input_csi_execute(struct input_ctx *ictx, enum input_csi_type type)
 				clip = ";52";
 			else
 				clip = "";
-			input_reply(ictx, 1, "\033[?1;2%sc", clip);
+			input_reply(ictx, "\033[?1;2%sc", clip);
 			break;
 		default:
 			log_debug("%s: unknown '%c'", __func__, ictx->ch);
@@ -1661,7 +1671,7 @@ input_csi_execute(struct input_ctx *ictx, enum input_csi_type type)
 		case -1:
 			break;
 		case 0:
-			input_reply(ictx, 1, "\033[>84;0;0c");
+			input_reply(ictx, "\033[>84;0;0c");
 			break;
 		default:
 			log_debug("%s: unknown '%c'", __func__, ictx->ch);
@@ -1707,7 +1717,7 @@ input_csi_execute(struct input_ctx *ictx, enum input_csi_type type)
 			break;
 		}
 		if (m > 0)
-			input_reply(ictx, 1, "\033[%d;%d$y", m, n);
+			input_reply(ictx, "\033[%d;%d$y", m, n);
 		break;
 	case INPUT_CSI_QUERY_PRIVATE:
 		m = input_get(ictx, 0, 0, 0);
@@ -1779,18 +1789,17 @@ input_csi_execute(struct input_ctx *ictx, enum input_csi_type type)
 			break;
 		}
 		if (m > 0)
-			input_reply(ictx, 1, "\033[?%d;%d$y", m, n);
+			input_reply(ictx, "\033[?%d;%d$y", m, n);
 		break;
 	case INPUT_CSI_DSR:
 		switch (input_get(ictx, 0, 0, 0)) {
 		case -1:
 			break;
 		case 5:
-			input_reply(ictx, 1, "\033[0n");
+			input_reply(ictx, "\033[0n");
 			break;
 		case 6:
-			input_reply(ictx, 1, "\033[%u;%uR", s->cy + 1,
-			    s->cx + 1);
+			input_reply(ictx, "\033[%u;%uR", s->cy + 1, s->cx + 1);
 			break;
 		default:
 			log_debug("%s: unknown '%c'", __func__, ictx->ch);
@@ -1948,10 +1957,8 @@ input_csi_execute(struct input_ctx *ictx, enum input_csi_type type)
 		break;
 	case INPUT_CSI_XDA:
 		n = input_get(ictx, 0, 0, 0);
-		if (n == 0) {
-			input_reply(ictx, 1, "\033P>|tmux %s\033\\",
-			    getversion());
-		}
+		if (n == 0)
+			input_reply(ictx, "\033P>|tmux %s\033\\", getversion());
 		break;
 	default:
 		log_debug("%s: unknown '%c'", __func__, ictx->ch);
@@ -2337,26 +2344,26 @@ input_csi_dispatch_winops(struct input_ctx *ictx)
 		case 14:
 			if (w == NULL)
 				break;
-			input_reply(ictx, 1, "\033[4;%u;%ut", y * w->ypixel,
+			input_reply(ictx, "\033[4;%u;%ut", y * w->ypixel,
 			    x * w->xpixel);
 			break;
 		case 15:
 			if (w == NULL)
 				break;
-			input_reply(ictx, 1, "\033[5;%u;%ut", y * w->ypixel,
+			input_reply(ictx, "\033[5;%u;%ut", y * w->ypixel,
 			    x * w->xpixel);
 			break;
 		case 16:
 			if (w == NULL)
 				break;
-			input_reply(ictx, 1, "\033[6;%u;%ut", w->ypixel,
+			input_reply(ictx, "\033[6;%u;%ut", w->ypixel,
 			    w->xpixel);
 			break;
 		case 18:
-			input_reply(ictx, 1, "\033[8;%u;%ut", y, x);
+			input_reply(ictx, "\033[8;%u;%ut", y, x);
 			break;
 		case 19:
-			input_reply(ictx, 1, "\033[9;%u;%ut", y, x);
+			input_reply(ictx, "\033[9;%u;%ut", y, x);
 			break;
 		case 22:
 			m++;
@@ -2779,12 +2786,12 @@ input_handle_decrqss(struct input_ctx *ictx)
 	log_debug("%s: DECRQSS cursor -> Ps=%d (cstyle=%d mode=%#x)", __func__,
 	    ps, s->cstyle, s->mode);
 
-	input_reply(ictx, 1, "\033P1$r q%d q\033\\", ps);
+	input_reply(ictx, "\033P1$r q%d q\033\\", ps);
 	return (0);
 
 not_recognized:
 	/* Unrecognized DECRQSS: send DCS 0 $ r Pt ST. */
-	input_reply(ictx, 1, "\033P0$r\033\\");
+	input_reply(ictx, "\033P0$r\033\\");
 	return (0);
 }
 
@@ -2810,7 +2817,6 @@ input_dcs_dispatch(struct input_ctx *ictx)
 		log_debug("%s: %zu bytes (discard)", __func__, len);
 		return (0);
 	}
-	log_debug("%s: %zu bytes", __func__, len);
 
 	/* DCS sequences with intermediate byte '$' (includes DECRQSS). */
 	if (ictx->interm_len == 1 && ictx->interm_buf[0] == '$') {
@@ -3058,7 +3064,7 @@ static void
 input_osc_7501(struct input_ctx *ictx, const char *p)
 {
 	if (strcmp(p, "?") == 0)
-		input_reply(ictx, 1, "\033]7501;?\033\\");
+		input_reply(ictx, "\033]7501;?\033\\");
 	else if (ictx->wp != NULL)
 		input_program_status(ictx->wp, p);
 }
@@ -3180,34 +3186,47 @@ input_top_bit_set(struct input_ctx *ictx)
 	return (0);
 }
 
-/* Reply to a colour request. */
-static void
-input_osc_colour_reply(struct input_ctx *ictx, int add, u_int n, int idx, int c,
-    enum input_end_type end_type)
+/* Return string form of OSC terminator. */
+static const char *
+input_end_string(enum input_end_type end_type)
+{
+	return (end_type == INPUT_END_BEL ? "\007" : "\033\\");
+}
+
+/* Format a colour reply string, or return NULL if no RGB colour. */
+static char *
+input_osc_colour_format(u_int n, int idx, int c, enum input_end_type end_type)
 {
 	u_char		 r, g, b;
 	const char	*end;
+	char		*reply;
 
 	if (c != -1)
 		c = colour_force_rgb(c);
 	if (c == -1)
-	    return;
+		return (NULL);
 	colour_split_rgb(c, &r, &g, &b);
 
-	if (end_type == INPUT_END_BEL)
-		end = "\007";
-	else
-		end = "\033\\";
-
+	end = input_end_string(end_type);
 	if (n == 4) {
-		input_reply(ictx, add,
+		xasprintf(&reply,
 		    "\033]%u;%d;rgb:%02hhx%02hhx/%02hhx%02hhx/%02hhx%02hhx%s",
 		    n, idx, r, r, g, g, b, b, end);
 	} else {
-		input_reply(ictx, add,
+		xasprintf(&reply,
 		    "\033]%u;rgb:%02hhx%02hhx/%02hhx%02hhx/%02hhx%02hhx%s",
 		    n, r, r, g, g, b, b, end);
 	}
+	return (reply);
+}
+
+/* Reply to a colour request. */
+static void
+input_osc_colour_reply(struct input_ctx *ictx, u_int n, int idx, int c)
+{
+	enum input_end_type	end = ictx->input_end;
+
+	input_queue_reply(ictx, input_osc_colour_format(n, idx, c, end));
 }
 
 /* Handle the OSC 4 sequence for setting (multiple) palette entries. */
@@ -3235,8 +3254,7 @@ input_osc_4(struct input_ctx *ictx, const char *p)
 		if (strcmp(s, "?") == 0) {
 			c = colour_palette_get(palette, idx|COLOUR_FLAG_256);
 			if (c != -1) {
-				input_osc_colour_reply(ictx, 1, 4, idx, c,
-				    ictx->input_end);
+				input_osc_colour_reply(ictx, 4, idx, c);
 				s = next;
 				continue;
 			}
@@ -3427,7 +3445,7 @@ input_osc_10(struct input_ctx *ictx, const char *p)
 			else
 				c = defaults.fg;
 		}
-		input_osc_colour_reply(ictx, 1, 10, 0, c, ictx->input_end);
+		input_osc_colour_reply(ictx, 10, 0, c);
 		return;
 	}
 
@@ -3470,7 +3488,7 @@ input_osc_11(struct input_ctx *ictx, const char *p)
 		if (wp == NULL)
 			return;
 		c = window_pane_get_bg(wp);
-		input_osc_colour_reply(ictx, 1, 11, 0, c, ictx->input_end);
+		input_osc_colour_reply(ictx, 11, 0, c);
 		return;
 	}
 
@@ -3514,8 +3532,7 @@ input_osc_12(struct input_ctx *ictx, const char *p)
 			c = ictx->ctx.s->ccolour;
 			if (c == -1)
 				c = ictx->ctx.s->default_ccolour;
-			input_osc_colour_reply(ictx, 1, 12, 0, c,
-			    ictx->input_end);
+			input_osc_colour_reply(ictx, 12, 0, c);
 		}
 		return;
 	}
@@ -3750,27 +3767,65 @@ input_osc_133(struct input_ctx *ictx, const char *p)
 	}
 }
 
+/* Format an OSC 52 clipboard reply string. */
+static char *
+input_clipboard_format(const char *buf, size_t len,
+    enum input_end_type end_type, char clip)
+{
+	const char	*end = input_end_string(end_type);
+	size_t		 endlen, b64len = 0, off = 0;
+	char		*reply;
+	int		 outlen;
+
+	if (buf != NULL && len != 0) {
+		if (len > ((size_t)INT_MAX / 4 - 4) * 3)
+			return (NULL);
+		b64len = 4 * ((len + 2) / 3) + 1;
+	}
+	endlen = strlen(end);
+
+	reply = xmalloc(5 + (clip != 0) + 1 + b64len + endlen + 1);
+	memcpy(reply + off, "\033]52;", 5);
+	off += 5;
+	if (clip != 0)
+		reply[off++] = clip;
+	reply[off++] = ';';
+
+	if (b64len != 0) {
+		outlen = b64_ntop(buf, len, reply + off, b64len);
+		if (outlen == -1) {
+			free(reply);
+			return (NULL);
+		}
+		off += outlen;
+	}
+
+	memcpy(reply + off, end, endlen + 1);
+
+	return (reply);
+}
+
 /* Handle OSC 52 reply. */
 static void
 input_osc_52_reply(struct input_ctx *ictx, char clip)
 {
-	struct bufferevent	*ev = input_get_event(ictx);
 	struct paste_buffer	*pb;
 	int			 state;
 	const char		*buf;
 	size_t			 len;
+	char			*reply;
 
 	state = options_get_number(global_options, "get-clipboard");
 	if (state == 0)
 		return;
 	if (state == 1) {
+		if (input_get_event(ictx) == NULL)
+			return;
 		if ((pb = paste_get_top(NULL)) == NULL)
 			return;
 		buf = paste_buffer_data(pb, &len);
-		if (ictx->input_end == INPUT_END_BEL)
-			input_reply_clipboard(ev, buf, len, "\007", clip);
-		else
-			input_reply_clipboard(ev, buf, len, "\033\\", clip);
+		reply = input_clipboard_format(buf, len, ictx->input_end, clip);
+		input_queue_reply(ictx, reply);
 		return;
 	}
 	input_add_request(ictx, INPUT_REQUEST_CLIPBOARD, 0);
@@ -3860,38 +3915,6 @@ input_osc_104(struct input_ctx *ictx, const char *p)
 	if (redraw)
 		screen_write_fullredraw(&ictx->ctx);
 	free(copy);
-}
-
-/* Send a clipboard reply. */
-void
-input_reply_clipboard(struct bufferevent *bev, const char *buf, size_t len,
-    const char *end, char clip)
-{
-	char	*out = NULL;
-	int	 outlen = 0;
-
-	if (bev == NULL)
-		return;
-
-	if (buf != NULL && len != 0) {
-		if (len >= ((size_t)INT_MAX * 3 / 4) - 1)
-			return;
-		outlen = 4 * ((len + 2) / 3) + 1;
-		out = xmalloc(outlen);
-		if ((outlen = b64_ntop(buf, len, out, outlen)) == -1) {
-			free(out);
-			return;
-		}
-	}
-
-	bufferevent_write(bev, "\033]52;", 5);
-	if (clip != 0)
-		bufferevent_write(bev, &clip, 1);
-	bufferevent_write(bev, ";", 1);
-	if (outlen != 0)
-		bufferevent_write(bev, out, outlen);
-	bufferevent_write(bev, end, strlen(end));
-	free(out);
 }
 
 /* Set input buffer size. */
@@ -4019,19 +4042,22 @@ static void
 input_request_palette_reply(struct input_request *ir, void *data)
 {
 	struct input_request_palette_data	*pd = data;
+	char					*reply;
 
-	input_osc_colour_reply(ir->ictx, 0, 4, pd->idx, pd->c, ir->end);
+	reply = input_osc_colour_format(4, pd->idx, pd->c, ir->end);
+	if (reply != NULL) {
+		input_send_reply(ir->ictx, reply);
+		free(reply);
+	}
 }
 
 /* Handle a clipboard reply. */
 static void
 input_request_clipboard_reply(struct input_request *ir, void *data)
 {
-	struct input_ctx			*ictx = ir->ictx;
-	struct bufferevent			*ev = input_get_event(ictx);
 	struct input_request_clipboard_data	*cd = data;
 	int					 state;
-	char					*copy;
+	char					*copy, *reply;
 
 	state = options_get_number(global_options, "get-clipboard");
 	if (state == 0 || state == 1)
@@ -4041,11 +4067,14 @@ input_request_clipboard_reply(struct input_request *ir, void *data)
 		memcpy(copy, cd->buf, cd->len);
 		paste_add(NULL, copy, cd->len);
 	}
+	if (input_get_event(ir->ictx) == NULL)
+		return;
 
-	if (ir->end == INPUT_END_BEL)
-		input_reply_clipboard(ev, cd->buf, cd->len, "\007", cd->clip);
-	else
-		input_reply_clipboard(ev, cd->buf, cd->len, "\033\\", cd->clip);
+	reply = input_clipboard_format(cd->buf, cd->len, ir->end, cd->clip);
+	if (reply != NULL) {
+		input_send_reply(ir->ictx, reply);
+		free(reply);
+	}
 }
 
 /* Handle a reply to a request. */
@@ -4116,11 +4145,11 @@ input_report_current_theme(struct input_ctx *ictx)
 		switch (wp->last_theme) {
 		case THEME_DARK:
 			log_debug("%s: %%%u dark theme", __func__, wp->id);
-			input_reply(ictx, 0, "\033[?997;1n");
+			input_reply(ictx, "\033[?997;1n");
 			break;
 		case THEME_LIGHT:
 			log_debug("%s: %%%u light theme", __func__, wp->id);
-			input_reply(ictx, 0, "\033[?997;2n");
+			input_reply(ictx, "\033[?997;2n");
 			break;
 		case THEME_UNKNOWN:
 			log_debug("%s: %%%u unknown theme", __func__, wp->id);
