@@ -1,4 +1,4 @@
-/* $OpenBSD: cmd-swap-pane.c,v 1.57 2026/10/09 13:12:14 nicm Exp $ */
+/* $OpenBSD: cmd-swap-pane.c,v 1.58 2026/12/14 09:09:21 nicm Exp $ */
 
 /*
  * Copyright (c) 2009 Nicholas Marriott <nicholas.marriott@gmail.com>

@@ -185,6 +185,37 @@ run select-pane -t "$Y"
 ahead "$X" "$Y"
 zoomed "$A" 1
 
+# One step can expose a covered fullscreen pane and restore focus to it.
+reset
+run resize-pane -Z -t "$A"
+run resize-pane -Z -t "$B"
+run move-pane -t "$B" -P backward
+check "$A" '#{pane_active}:#{pane_z}' '1:0'
+check "$B" '#{pane_active}:#{pane_z}' '0:1'
+run move-pane -t "$B" -P forward
+check "$B" '#{pane_active}:#{pane_z}' '1:0'
+check "$A" '#{pane_active}:#{pane_z}' '0:1'
+
+# Numeric indices include higher stacking classes and respect their bounds.
+reset
+X=$(run new-pane -AdPF '#{pane_id}' '') || exit 1
+Y=$(run new-pane -dPF '#{pane_id}' '') || exit 1
+Z=$(run new-pane -dPF '#{pane_id}' '') || exit 1
+check "$X" '#{pane_z}' 0
+check "$Z" '#{pane_z}' 1
+check "$Y" '#{pane_z}' 2
+run move-pane -t "$Z" -z 1
+check "$Z" '#{pane_z}' 1
+run move-pane -t "$Y" -z 1
+check "$Y" '#{pane_z}' 1
+check "$Z" '#{pane_z}' 2
+run move-pane -t "$Z" -z 0
+check "$Z" '#{pane_z}' 1
+run move-pane -t "$Z" -z 99
+check "$Z" '#{pane_z}' 2
+run move-pane -t "$X" -z 99
+check "$X" '#{pane_z}' 0
+
 # Losing the active pane goes to the last-used pane when it is visible, and
 # does not unzoom.
 reset

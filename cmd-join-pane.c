@@ -86,31 +86,29 @@ cmd_join_pane_stack_class(struct window_pane *wp)
 	return (CMD_JOIN_PANE_NORMAL);
 }
 
-/* Get the visible pane just in front in the same stacking class, if any. */
+/* Get the floating pane just in front in the same stacking class. */
 static struct window_pane *
 cmd_join_pane_forward(struct window_pane *wp)
 {
-	struct window_pane		*owp = wp;
+	struct window_pane		*owp;
 	enum cmd_join_pane_stack_class	 class = cmd_join_pane_stack_class(wp);
 
-	do {
-		owp = TAILQ_PREV(owp, window_panes_zindex, zentry);
-	} while (owp != NULL && !window_pane_is_visible(owp));
-	if (owp != NULL && cmd_join_pane_stack_class(owp) != class)
+	owp = TAILQ_PREV(wp, window_panes_zindex, zentry);
+	if (owp != NULL && (!window_pane_is_floating(owp) ||
+	    cmd_join_pane_stack_class(owp) != class)) {
 		owp = NULL;
+	}
 	return (owp);
 }
 
-/* Get the visible pane just behind in the same stacking class, if any. */
+/* Get the floating pane just behind in the same stacking class. */
 static struct window_pane *
 cmd_join_pane_backward(struct window_pane *wp)
 {
-	struct window_pane		*owp = wp;
+	struct window_pane		*owp;
 	enum cmd_join_pane_stack_class	 class = cmd_join_pane_stack_class(wp);
 
-	do {
-		owp = TAILQ_NEXT(owp, zentry);
-	} while (owp != NULL && !window_pane_is_visible(owp));
+	owp = TAILQ_NEXT(wp, zentry);
 	if (owp != NULL && (!window_pane_is_floating(owp) ||
 	    cmd_join_pane_stack_class(owp) != class)) {
 		owp = NULL;
@@ -404,12 +402,13 @@ cmd_join_pane_mouse_move(struct client *c, struct mouse_event *m)
 	}
 }
 
+/* Move a floating pane to a pane_z index within its stacking class. */
 static enum cmd_retval
 cmd_join_pane_zindex(struct cmdq_item *item, struct winlink *wl,
     struct window_pane *wp, const char *s)
 {
 	struct window			*w = wl->window;
-	struct window_pane		*owp;
+	struct window_pane		*owp, *previous;
 	const char			*errstr;
 	u_int				 n, z;
 	enum cmd_join_pane_stack_class	 class, other_class;
@@ -419,30 +418,30 @@ cmd_join_pane_zindex(struct cmdq_item *item, struct winlink *wl,
 		cmdq_error(item, "z-index %s", errstr);
 		return (CMD_RETURN_ERROR);
 	}
+	if (window_pane_zindex(wp, &n) == 0 && n == z)
+		return (CMD_RETURN_NORMAL);
+	previous = TAILQ_PREV(wp, window_panes_zindex, zentry);
 	TAILQ_REMOVE(&w->z_index, wp, zentry);
 
-	/* Keep the pane ordered relative to the other stacking classes. */
+	/* Count visible floats ahead of the insertion point in all classes. */
 	class = cmd_join_pane_stack_class(wp);
 	n = 0;
 	TAILQ_FOREACH(owp, &w->z_index, zentry) {
 		other_class = cmd_join_pane_stack_class(owp);
-		if (other_class < class)
-			continue;
-		if (other_class > class ||
-		    !window_pane_is_floating(owp)) {
+		if (!window_pane_is_floating(owp) || other_class > class)
 			break;
-		}
-		if (!window_pane_is_visible(owp))
-			continue;
-		if (n >= z)
+		if (other_class == class && n >= z)
 			break;
-		n++;
+		if (window_pane_is_visible(owp))
+			n++;
 	}
 
 	if (owp != NULL)
 		TAILQ_INSERT_BEFORE(owp, wp, zentry);
 	else
 		TAILQ_INSERT_TAIL(&w->z_index, wp, zentry);
+	if (previous == TAILQ_PREV(wp, window_panes_zindex, zentry))
+		return (CMD_RETURN_NORMAL);
 
 	window_fix_pane_focus(w);
 	redraw_invalidate_scene(w);
