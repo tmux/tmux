@@ -1,4 +1,4 @@
-/* $OpenBSD: format.c,v 1.444 2026/12/14 09:37:31 nicm Exp $ */
+/* $OpenBSD: format.c,v 1.445 2026/12/14 10:22:04 nicm Exp $ */
 
 /*
  * Copyright (c) 2011 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -437,11 +437,11 @@ format_job_get(struct format_expand_state *es, const char *cmd)
 		fj->expanded = xstrdup(expanded);
 		force = 1;
 	} else
-		force = (ft->flags & FORMAT_FORCE);
+		force = (fj->job == NULL && (ft->flags & FORMAT_FORCE));
 
 	t = time(NULL);
 	if (force && fj->job != NULL)
-	       job_free(fj->job);
+		job_free(fj->job);
 	if (force || (fj->job == NULL && fj->last != t)) {
 		fj->job = job_run(expanded, 0, NULL, NULL, NULL,
 		    server_client_get_cwd(ft->client, NULL), format_job_update,
