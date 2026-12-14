@@ -418,12 +418,10 @@ cmd_join_pane_zindex(struct cmdq_item *item, struct winlink *wl,
 		cmdq_error(item, "z-index %s", errstr);
 		return (CMD_RETURN_ERROR);
 	}
-	if (window_pane_zindex(wp, &n) == 0 && n == z)
-		return (CMD_RETURN_NORMAL);
 	previous = TAILQ_PREV(wp, window_panes_zindex, zentry);
 	TAILQ_REMOVE(&w->z_index, wp, zentry);
 
-	/* Count visible floats ahead of the insertion point in all classes. */
+	/* Count all floats, including those covered by a zoomed pane. */
 	class = cmd_join_pane_stack_class(wp);
 	n = 0;
 	TAILQ_FOREACH(owp, &w->z_index, zentry) {
@@ -432,8 +430,7 @@ cmd_join_pane_zindex(struct cmdq_item *item, struct winlink *wl,
 			break;
 		if (other_class == class && n >= z)
 			break;
-		if (window_pane_is_visible(owp))
-			n++;
+		n++;
 	}
 
 	if (owp != NULL)

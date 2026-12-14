@@ -103,9 +103,8 @@ for mode in before after detached modal; do
 	[ "$got" = "$layout" ] || fail 'tiled layout was not restored'
 done
 
-# Put an ordinary (hidden while zoomed) float between two over-zoom floats
-# in the stacking order. Reordering must skip it when counting visible
-# positions, but keep all floats ahead of the tiled panes after unzoom.
+# The two always-on-top floats stay ahead of the zoomed pane and the
+# ordinary float when reordered.
 check "$base" '#{pane_zoomed_flag}:#{pane_floating_flag}' '0:0'
 back=$(run new-pane -AdPF '#{pane_id}' -t "$base" '') || exit 1
 hidden=$(run new-pane -dPF '#{pane_id}' -t "$base" '') || exit 1

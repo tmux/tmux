@@ -384,23 +384,6 @@ layout_dump_visible(struct window *w, int flags)
 	return (out);
 }
 
-/* Get a floating pane cell's z-index in the layout being dumped. */
-static u_int
-layout_cell_zindex(struct layout_cell *lc)
-{
-	struct window_pane	*wp = lc->wp, *wq;
-	struct window		*w = wp->window;
-	u_int			 i = 0;
-
-	TAILQ_FOREACH(wq, &w->z_index, zentry) {
-		if (wq == wp)
-			break;
-		if (window_pane_is_floating(wq))
-			i++;
-	}
-	return (i);
-}
-
 /* Append information for a single cell in a JSON (v2) format. */
 static int
 layout_append_v2(struct layout_cell *lc, struct layout_string *ls, int flags)
@@ -490,7 +473,8 @@ layout_append_v2(struct layout_cell *lc, struct layout_string *ls, int flags)
 				layout_string_write(ls, ",\"T\":true");
 		}
 		if (lc->flags & LAYOUT_CELL_FLOATING) {
-			z = layout_cell_zindex(lc);
+			if (window_pane_zindex(wp, &z) != 0)
+				return (-1);
 			layout_string_write(ls, ",\"z\":%u", z);
 		}
 		layout_string_write(ls, ",\"I\":\"%%%u\"", wp->id);

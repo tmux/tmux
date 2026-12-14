@@ -196,6 +196,34 @@ run move-pane -t "$B" -P forward
 check "$B" '#{pane_active}:#{pane_z}' '1:0'
 check "$A" '#{pane_active}:#{pane_z}' '0:1'
 
+# Covered panes keep distinct indices and can move back into the middle.
+C=$(run new-pane -ZPF '#{pane_id}' '') || exit 1
+front "$C"
+check "$B" '#{pane_z}' 1
+check "$A" '#{pane_z}' 2
+run move-pane -t "$C" -z 2
+check "$B" '#{pane_active}:#{pane_z}' '1:0'
+check "$A" '#{pane_z}' 1
+check "$C" '#{pane_z}' 2
+run move-pane -t "$C" -z 1
+check "$C" '#{pane_z}' 1
+check "$A" '#{pane_z}' 2
+saved=$(run display-message -p '#{window_layout}') || exit 1
+run move-pane -t "$C" -z 0
+run select-layout "$saved"
+front "$B"
+check "$C" '#{pane_z}' 1
+check "$A" '#{pane_z}' 2
+
+# Count covered ordinary floats when inserting before the last pane.
+run resize-pane -Z -t "$C"
+X=$(run new-pane -dPF '#{pane_id}' '') || exit 1
+run move-pane -t "$X" -z 2
+front "$B"
+check "$C" '#{pane_z}' 1
+check "$X" '#{pane_z}' 2
+check "$A" '#{pane_z}' 3
+
 # Numeric indices include higher stacking classes and respect their bounds.
 reset
 X=$(run new-pane -AdPF '#{pane_id}' '') || exit 1
