@@ -1,4 +1,4 @@
-/* $OpenBSD: tmux.h,v 1.1535 2026/12/14 14:42:22 nicm Exp $ */
+/* $OpenBSD: tmux.h,v 1.1536 2026/12/14 17:10:56 nicm Exp $ */
 
 /*
  * Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -4123,7 +4123,8 @@ int		 layout_insert_tile(struct window *, struct layout_cell *);
 /* layout-custom.c */
 #define LAYOUT_CUSTOM_OLD_FORMAT 0x1
 char		*layout_dump(struct window *, struct layout_cell *, int);
-int		 layout_parse(struct window *, const char *, char **);
+struct layout_parse_ctx *layout_parse(struct window *, const char *, char **);
+void		 layout_apply(struct window *, struct layout_parse_ctx *);
 
 /* layout-set.c */
 int		 layout_set_lookup(const char *);
