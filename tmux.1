@@ -1,4 +1,4 @@
-.\" $OpenBSD: tmux.1,v 1.1220 2026/12/11 15:21:45 nicm Exp $
+.\" $OpenBSD: tmux.1,v 1.1221 2026/12/14 07:58:36 nicm Exp $
 .\"
 .\" Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
 .\"
@@ -14,7 +14,7 @@
 .\" IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING
 .\" OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 .\"
-.Dd $Mdocdate: December 11 2026 $
+.Dd $Mdocdate: December 14 2026 $
 .Dt TMUX 1
 .Os
 .Sh NAME
@@ -8930,10 +8930,17 @@ command works only if at least one client is attached.
 .Tg clearhist
 .It Xo Ic clear\-history
 .Op Fl H
+.Op Fl l Op Ar lines
 .Op Fl t Ar target\-pane
 .Xc
 .D1 Pq alias: Ic clearhist
 Remove and free the history for the specified pane.
+.Fl l
+also clears the screen, keeping the last
+.Ar lines
+lines ending at the cursor and moving them to the top.
+If the count is omitted, only the cursor line is kept.
+Zero clears the entire screen.
 .Fl H
 also removes all hyperlinks.
 .Tg deleteb
