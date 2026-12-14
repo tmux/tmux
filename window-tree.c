@@ -110,6 +110,14 @@ struct window_tree_itemdata {
 	int			pane;
 };
 
+/* Keep input for this chooser while a creation command is pending. */
+struct window_tree_input {
+	struct client		*client;
+	key_code		 key;
+	struct mouse_event	 mouse;
+	TAILQ_ENTRY(window_tree_input) entry;
+};
+
 struct window_tree_modedata {
 	struct window_pane		 *wp;
 	int				  dead;
@@ -129,6 +137,9 @@ struct window_tree_modedata {
 
 	const char			 *entered;
 	struct cmdq_item		 *after;
+
+	int				  creating;
+	TAILQ_HEAD(, window_tree_input)	  keys;
 
 	struct cmd_find_state		  fs;
 	enum window_tree_type		  type;
@@ -1164,6 +1175,7 @@ window_tree_init(struct window_mode_entry *wme,
 	wme->data = data = xcalloc(1, sizeof *data);
 	data->wp = wp;
 	data->references = 1;
+	TAILQ_INIT(&data->keys);
 
 	if (args_has(args, 's'))
 		data->type = WINDOW_TREE_SESSION;
@@ -1413,7 +1425,7 @@ window_tree_create(struct window_tree_modedata *data, struct client *c,
 	create->session = -1;
 	create->window = -1;
 
-	/* Run the command, window_tree_created called on success. */
+	/* Capture the result before running user hooks. */
 	create->created = events_add_sink(event, window_tree_created, create);
 	cmdq_free_state(state);
 	cmd_list_free(pr->cmdlist);
@@ -1421,17 +1433,13 @@ window_tree_create(struct window_tree_modedata *data, struct client *c,
 	/* Keep the tree state alive until creation cleanup completes. */
 	data->references++;
 
-	/* Run creation and cleanup before later queued key events. */
-	after = cmdq_active();
-	if (after != NULL)
-		after = cmdq_insert_after(after, create->command);
-	else {
-		/* Direct mode callbacks may run outside command processing. */
+	/* Injected keys may be running on another client's queue. */
+	data->creating = 1;
+	after = cmdq_running(c);
+	if (after == NULL)
 		after = cmdq_append(c, create->command);
-	}
-
-	/* Use the chooser's client even when another client sent the key. */
-	cmdq_set_client(create->command, c);
+	else
+		after = cmdq_insert_after(after, create->command);
 
 	/* Complete cleanup even if creation fails and no event is fired. */
 	cmdq_insert_after(after, cmdq_get_callback(window_tree_create_done,
@@ -1455,6 +1463,35 @@ window_tree_created(__unused const char *name, struct event_payload *ep,
 		create->window = fs.w->id;
 	events_remove_sink(create->created);
 	create->created = NULL;
+}
+
+/* Replay saved input in order and discard it if the chooser closed. */
+static void
+window_tree_resume_keys(struct window_tree_modedata *data)
+{
+	struct window_tree_input	*input;
+	struct window_mode_entry	*wme;
+	struct mouse_event		*m;
+	struct client			*c;
+
+	data->creating = 0;
+	while (!data->creating && !TAILQ_EMPTY(&data->keys)) {
+		input = TAILQ_FIRST(&data->keys);
+		TAILQ_REMOVE(&data->keys, input, entry);
+		c = input->client;
+		if (!data->dead && (~c->flags & CLIENT_DEAD)) {
+			wme = TAILQ_FIRST(&data->wp->modes);
+			m = NULL;
+			if (KEYC_IS_MOUSE(input->key))
+				m = &input->mouse;
+			if (wme != NULL && wme->data == data) {
+				window_tree_key(wme, c, NULL, NULL,
+				    input->key, m);
+			}
+		}
+		server_client_unref(c);
+		free(input);
+	}
 }
 
 /* Refresh and select the created item after the command and its hooks. */
@@ -1488,6 +1525,7 @@ window_tree_create_done(__unused struct cmdq_item *item, void *arg)
 		mode_tree_draw(data->data);
 		data->wp->flags |= PANE_REDRAW;
 	}
+	window_tree_resume_keys(data);
 	window_tree_destroy(data);
 	free(create);
 	return (CMD_RETURN_NORMAL);
@@ -1724,6 +1762,19 @@ window_tree_key(struct window_mode_entry *wme, struct client *c,
 	struct session			*ns;
 	struct winlink			*nwl;
 	struct window_pane		*nwp;
+	struct window_tree_input	*saved;
+
+	/* Direct send-keys can deliver several keys before creation runs. */
+	if (data->creating) {
+		saved = xcalloc(1, sizeof *saved);
+		saved->client = c;
+		c->references++;
+		saved->key = key;
+		if (m != NULL && KEYC_IS_MOUSE(key))
+			memcpy(&saved->mouse, m, sizeof *m);
+		TAILQ_INSERT_TAIL(&data->keys, saved, entry);
+		return;
+	}
 
 	item = mode_tree_get_current(data->data);
 	finished = mode_tree_key(data->data, c, &key, m, &x, &y);

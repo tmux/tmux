@@ -26,22 +26,18 @@ pane=$($TMUX display -p -t host: '#{pane_id}')
 $TMUX set-hook -g after-new-window 'wait-for gate; set -g @resumed 1' ||
     exit 1
 
-# The hook runs for the chooser on the sender's queue.
-for lost in sender chooser; do
-	$TMUX choose-tree -t "$pane" -N || exit 1
-	$TMUX send-keys -t "$pane" w &
-	sender=$!
-	wait_for_output "$client" $TMUX wait-for -l gate || exit 1
-	if [ "$lost" = sender ]; then
-		kill -KILL "$sender" || exit 1
-	else
-		$TMUX detach-client -t "$client" || exit 1
-	fi
-	wait_for_output '' $TMUX wait-for -l gate || exit 1
-	wait_for_exit "$sender" || exit 1
-	wait "$sender" 2>/dev/null || :
-	output_is '' $TMUX show -gqv @resumed || exit 1
-	if [ "$lost" = sender ]; then
-		$TMUX send-keys -t "$pane" q || exit 1
-	fi
-done
+# The sender can finish while the chooser's creation hook is blocked.
+$TMUX choose-tree -t "$pane" -N || exit 1
+$TMUX send-keys -t "$pane" w Enter \; set -g @sent 1 &
+sender=$!
+wait_for_output "$client" $TMUX wait-for -l gate || exit 1
+wait_for_exit "$sender" || exit 1
+wait "$sender" || exit 1
+output_is 1 $TMUX show -gqv @sent || exit 1
+output_is tree-mode $TMUX display -pt "$pane" '#{pane_mode}' || exit 1
+
+# Disconnecting the chooser cancels the hook and its pending Enter.
+$TMUX detach-client -t "$client" || exit 1
+wait_for_output '' $TMUX wait-for -l gate || exit 1
+output_is '' $TMUX show -gqv @resumed || exit 1
+output_is tree-mode $TMUX display -pt "$pane" '#{pane_mode}' || exit 1
