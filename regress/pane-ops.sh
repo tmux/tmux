@@ -247,6 +247,13 @@ check_panes P:0 "0:$p0 1:$p3 2:$p2 3:$p1"
 check_ok swap-pane -d -D -t "$p0"
 check_panes P:0 "0:$p3 1:$p0 2:$p2 3:$p1"
 
+# With -d, the active pane stays active whichever end of the swap it is.
+check_ok select-pane -t "$p0"
+check_ok swap-pane -d -s "$p2" -t "$p0"
+check_fmt 'P:0' '#{pane_id}' "$p0"
+check_ok swap-pane -d -s "$p0" -t "$p2"
+check_fmt 'P:0' '#{pane_id}' "$p0"
+
 # Without -d the target pane becomes the active pane (it arrives at the
 # source pane's position).
 check_ok select-pane -t "$p0"
