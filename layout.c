@@ -735,6 +735,7 @@ layout_pane_geometry(struct window *w, struct window_pane *wp,
 	struct layout_geometry	*source = &lc->g;
 	int			 status, width, pad, reserve, tiled;
 	int			 border = 0;
+	u_int			 bx = 1, by = 1;
 
 	tiled = !(lc->flags & LAYOUT_CELL_FLOATING);
 	if (unzoomed && zoomed) {
@@ -753,10 +754,12 @@ layout_pane_geometry(struct window *w, struct window_pane *wp,
 		border = (status != PANE_STATUS_OFF);
 	else if (tiled && window_border_type_is_separate(w)) {
 		if (unzoomed && (lc->flags & LAYOUT_CELL_ZOOMEDTILED)) {
-			/* The live cell is fullscreen; use its saved edges. */
-			layout_reserve_border_space(
-			    1 + (g->xoff + g->sx == w->sx),
-			    1 + (g->yoff + g->sy == w->sy), &g->xoff, &g->yoff,
+			/* Use the saved pane edges to count the borders. */
+			if (g->xoff + g->sx == w->sx)
+				bx++;
+			if (g->yoff + g->sy == w->sy)
+				by++;
+			layout_reserve_border_space(bx, by, &g->xoff, &g->yoff,
 			    &g->sx, &g->sy);
 		} else {
 			layout_apply_borders(w, w->layout_root, lc, &g->xoff,
