@@ -244,8 +244,26 @@ check "$Z" '#{pane_z}' 2
 run move-pane -t "$X" -z 99
 check "$X" '#{pane_z}' 0
 
-# Losing the active pane goes to the last-used pane when it is visible, and
-# does not unzoom.
+# Moving the active pane leaves focus on the previously selected tiled pane.
+reset
+run select-pane -t "$B"
+C=$(run split-window -PF '#{pane_id}' -t "$B") || exit 1
+run break-pane -d -s "$C"
+check "$B" '#{pane_active}' 1
+
+# The modal opener can become covered. Use the next visible pane in the
+# focus history, even when another floating pane is in front of it.
+reset
+run select-pane -t "$B"
+run select-pane -t "$A"
+M=$(run new-pane -OPF '#{pane_id}' '') || exit 1
+run resize-pane -Z -t "$B"
+X=$(run new-pane -AdPF '#{pane_id}' '') || exit 1
+run kill-pane -t "$M"
+check "$B" '#{pane_active}:#{pane_zoomed_flag}' '1:1'
+front "$X"
+
+# Losing the active pane goes to the last-used pane when it is visible.
 reset
 run resize-pane -Z -t "$A"
 X=$(run new-pane -PF '#{pane_id}' -t "$A" -x 20 -y 8 -X 8 -Y 3 '') || exit 1

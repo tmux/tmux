@@ -187,6 +187,10 @@ cmd_swap_pane_exec(struct cmd *self, struct cmdq_item *item)
 	}
 
 	if (src_w != dst_w) {
+		if (src_w->modal_last == src_wp)
+			src_w->modal_last = NULL;
+		if (dst_w->modal_last == dst_wp)
+			dst_w->modal_last = NULL;
 		window_pane_stack_remove(&src_w->last_panes, src_wp);
 		window_pane_stack_remove(&dst_w->last_panes, dst_wp);
 		colour_palette_from_option(&src_wp->palette, src_wp->options);

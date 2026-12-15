@@ -1347,8 +1347,32 @@ window_forget_pane(struct window *w, struct window_pane *wp)
 {
 	if (wp == marked_pane.wp)
 		server_clear_marked();
+	if (wp == w->modal_last)
+		w->modal_last = NULL;
 	window_pane_stack_remove(&w->last_panes, wp);
 	redraw_invalidate_scene(w);
+}
+
+/* Choose a visible pane to take focus when the active pane leaves. */
+static struct window_pane *
+window_next_active_pane(struct window *w, struct window_pane *wp)
+{
+	struct window_pane	*next;
+
+	next = w->modal_last;
+	if (wp == w->modal && next != NULL && window_pane_is_visible(next))
+		return (next);
+	TAILQ_FOREACH(next, &w->last_panes, sentry) {
+		if (window_pane_is_visible(next))
+			return (next);
+	}
+	next = TAILQ_PREV(wp, window_panes, entry);
+	if (next != NULL && window_pane_is_visible(next))
+		return (next);
+	next = TAILQ_NEXT(wp, entry);
+	if (next != NULL && window_pane_is_visible(next))
+		return (next);
+	return (window_get_top_pane(w, wp));
 }
 
 void
@@ -1366,9 +1390,9 @@ window_lost_pane(struct window *w, struct window_pane *wp)
 	}
 
 	if (wp == w->active) {
+		w->active = window_next_active_pane(w, wp);
 		if (wp == w->modal)
-			w->modal = NULL;
-		w->active = window_get_top_pane(w, wp);
+			w->modal = w->modal_last = NULL;
 		if (w->active != NULL) {
 			window_pane_stack_remove(&w->last_panes, w->active);
 			w->active->flags |= PANE_CHANGED;
@@ -1376,7 +1400,7 @@ window_lost_pane(struct window *w, struct window_pane *wp)
 			window_update_focus(w);
 		}
 	} else if (wp == w->modal)
-		w->modal = NULL;
+		w->modal = w->modal_last = NULL;
 }
 
 void

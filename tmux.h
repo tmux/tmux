@@ -1564,6 +1564,7 @@ struct window {
 
 	struct window_pane	*active;
 	struct window_pane	*modal;
+	struct window_pane	*modal_last;
 	struct window_panes 	 last_panes;
 	struct window_panes      z_index;
 	struct window_panes	 panes;
