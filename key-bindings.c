@@ -79,8 +79,7 @@
 	" 'Kill' 'X' {kill-pane}" \
 	" 'Respawn' 'R' {respawn-pane -k}" \
 	" '#{?pane_marked,Unmark,Mark}' 'm' {select-pane -m}" \
-	" '#{?pane_zoomed_flag,Unzoom,Zoom}' 'z' {resize-pane -Z}" \
-	" '#{?pane_floating_flag,Bring To Front,}' 'F' {move-pane -P front}"
+	" '#{?pane_zoomed_flag,Unzoom,Zoom}' 'z' {resize-pane -Z}"
 #define DEFAULT_MOVE_MENU \
 	" 'Centre' 'c' {move-pane -P centre}" \
 	" ''" \
