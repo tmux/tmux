@@ -277,6 +277,19 @@ check_ok select-pane -M
 check_fmt "$p3" '#{pane_marked}' '0'
 check_fmt 'P:0' '#{pane_marked_set}' '0'
 
+# Marking and unmarking a floating pane preserve focus and stacking order.
+check_ok new-window -d -t P: -n mark 'cat'
+check_ok new-pane -d -t P:mark 'cat'
+check_ok new-pane -t P:mark 'cat'
+mark_fmt='#{pane_marked}:#{pane_active}:#{pane_z}'
+check_ok select-pane -m -t P:mark.1
+check_fmt P:mark.1 "$mark_fmt" '1:0:1'
+check_fmt P:mark.2 '#{pane_active}:#{pane_z}' '1:0'
+check_ok select-pane -M -t P:mark.1
+check_fmt P:mark.1 "$mark_fmt" '0:0:1'
+check_fmt P:mark.2 '#{pane_active}:#{pane_z}' '1:0'
+check_ok kill-window -t P:mark
+
 # ---------------------------------------------------------------------------
 # resize-pane and zoom.
 
