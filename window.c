@@ -1,4 +1,4 @@
-/* $OpenBSD: window.c,v 1.405 2026/12/15 11:13:33 nicm Exp $ */
+/* $OpenBSD: window.c,v 1.406 2026/12/15 14:44:09 nicm Exp $ */
 
 /*
  * Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -1005,10 +1005,38 @@ window_find_string(struct window *w, const char *s)
 	return (window_get_active_at(w, x, y));
 }
 
-/*
- * Move a pane to the front of the panes that are raised above the layout:
- * behind the modal pane and any always-on-top pane.
- */
+/* Get pane zindex class. */
+enum zindex_class
+window_pane_zindex_class(struct window_pane *wp)
+{
+	if (wp == wp->window->modal)
+		return (ZINDEX_MODAL);
+	if (wp->flags & PANE_ALWAYSONTOP)
+		return (ZINDEX_ALWAYSONTOP);
+	return (ZINDEX_NORMAL);
+}
+
+/* Find the next visible floating pane in the same zindex class. */
+struct window_pane *
+window_pane_zindex_adjacent(struct window_pane *wp, int forward)
+{
+	struct window_pane	*other;
+
+	other = wp;
+	do {
+		if (forward)
+			other = TAILQ_PREV(other, window_panes_zindex, zentry);
+		else
+			other = TAILQ_NEXT(other, zentry);
+	} while (other != NULL && other->layout_cell == NULL);
+	if (other == NULL || !window_pane_is_floating(other))
+		return (NULL);
+	if (window_pane_zindex_class(other) != window_pane_zindex_class(wp))
+		return (NULL);
+	return (other);
+}
+
+/* Move a pane to the front of its zindex class. */
 void
 window_raise_pane(struct window_pane *wp)
 {
@@ -1022,8 +1050,9 @@ window_raise_pane(struct window_pane *wp)
 	TAILQ_FOREACH(wp1, &w->z_index, zentry) {
 		if (wp1 == w->modal)
 			continue;
-		if ((wp1->flags & PANE_ALWAYS_ON_TOP) &&
-		    (~wp->flags & PANE_ALWAYS_ON_TOP)) {
+		if ((wp1->flags & PANE_ALWAYSONTOP) &&
+		    (~wp->flags & PANE_ALWAYSONTOP) &&
+		    window_pane_is_floating(wp1)) {
 			continue;
 		}
 		break;
@@ -1038,7 +1067,7 @@ window_raise_pane(struct window_pane *wp)
 	redraw_invalidate_scene(w);
 }
 
-/* Move a pane to the back of the panes it is stacked with. */
+/* Move a pane to the back of its zindex class. */
 void
 window_lower_pane(struct window_pane *wp)
 {
@@ -1052,10 +1081,10 @@ window_lower_pane(struct window_pane *wp)
 	TAILQ_FOREACH(wp1, &w->z_index, zentry) {
 		if (wp1 == w->modal)
 			continue;
-		if (wp->flags & PANE_ALWAYS_ON_TOP) {
-			if (~wp1->flags & PANE_ALWAYS_ON_TOP)
-				break;
-		} else if (!window_pane_is_floating(wp1))
+		if (!window_pane_is_floating(wp1))
+			break;
+		if ((wp->flags & PANE_ALWAYSONTOP) &&
+		    (~wp1->flags & PANE_ALWAYSONTOP))
 			break;
 	}
 	if (wp1 == NULL)
@@ -1066,16 +1095,16 @@ window_lower_pane(struct window_pane *wp)
 	redraw_invalidate_scene(w);
 }
 
-/* Restore stacking classes after exchanging panes between positions. */
+/* Restore zindex order after pane positions change. */
 void
-window_fix_pane_stack(struct window *w)
+window_fix_pane_zindex(struct window *w)
 {
-	struct window_pane	*wp, *next;
-	struct window_panes_zindex top;
+	struct window_pane		*wp, *next;
+	struct window_panes_zindex	 top;
 
 	TAILQ_INIT(&top);
 	TAILQ_FOREACH_SAFE(wp, &w->z_index, zentry, next) {
-		if ((wp->flags & PANE_ALWAYS_ON_TOP) &&
+		if ((wp->flags & PANE_ALWAYSONTOP) &&
 		    window_pane_is_floating(wp)) {
 			TAILQ_REMOVE(&w->z_index, wp, zentry);
 			TAILQ_INSERT_TAIL(&top, wp, zentry);
@@ -1331,8 +1360,8 @@ window_add_pane(struct window *w, struct window_pane *other, u_int hlimit,
 	if (~flags & SPAWN_FLOATING)
 		TAILQ_INSERT_TAIL(&w->z_index, wp, zentry);
 	else {
-		if (flags & SPAWN_ALWAYS_ON_TOP)
-			wp->flags |= PANE_ALWAYS_ON_TOP;
+		if (flags & SPAWN_ALWAYSONTOP)
+			wp->flags |= PANE_ALWAYSONTOP;
 		TAILQ_INSERT_HEAD(&w->z_index, wp, zentry);
 		if (~flags & SPAWN_MODAL)
 			window_raise_pane(wp);
@@ -1473,15 +1502,17 @@ window_pane_zindex(struct window_pane *wp, u_int *i)
 {
 	struct window		*w = wp->window;
 	struct window_pane	*wq;
+	int			 raised;
 
 	*i = 0;
 	TAILQ_FOREACH(wq, &w->z_index, zentry) {
+		raised = (wq == w->modal || window_pane_is_floating(wq));
 		if (wq == wp) {
-			if (!window_pane_is_floating(wp))
+			if (!raised)
 				(*i)++;
 			return (0);
 		}
-		if (window_pane_is_floating(wq))
+		if (raised)
 			(*i)++;
 	}
 
@@ -1584,7 +1615,7 @@ window_pane_printable_flags(struct window_pane *wp)
 		flags[pos++] = 'Z';
 	if (window_pane_is_floating(wp))
 		flags[pos++] = 'F';
-	if (wp->flags & PANE_ALWAYS_ON_TOP)
+	if (wp->flags & PANE_ALWAYSONTOP)
 		flags[pos++] = 'A';
 	if (wp == w->modal)
 		flags[pos++] = 'O';

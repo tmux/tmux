@@ -1,4 +1,4 @@
-/* $OpenBSD: layout-custom.c,v 1.50 2026/12/15 11:04:02 nicm Exp $ */
+/* $OpenBSD: layout-custom.c,v 1.51 2026/12/15 14:44:09 nicm Exp $ */
 
 /*
  * Copyright (c) 2010 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -1393,7 +1393,7 @@ layout_parse_apply_ctx(struct window *w, struct layout_parse_ctx *pctx)
 		if (window_pane_is_floating(wp))
 			TAILQ_INSERT_HEAD(&w->z_index, wp, zentry);
 	}
-	window_fix_pane_stack(w);
+	window_fix_pane_zindex(w);
 	for (i = 0; i < pctx->size; i++) {
 		cctx = &pctx->cctxs[i];
 		if (cctx->active == 1) {

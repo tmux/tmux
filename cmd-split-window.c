@@ -1,4 +1,4 @@
-/* $OpenBSD: cmd-split-window.c,v 1.157 2026/12/09 12:05:03 nicm Exp $ */
+/* $OpenBSD: cmd-split-window.c,v 1.158 2026/12/15 14:44:09 nicm Exp $ */
 
 /*
  * Copyright (c) 2009 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -141,9 +141,9 @@ cmd_split_window_exec(struct cmd *self, struct cmdq_item *item)
 		flags |= SPAWN_ZOOM;
 	}
 	if (args_has(args, 'O'))
-		flags |= SPAWN_MODAL|SPAWN_ALWAYS_ON_TOP;
+		flags |= SPAWN_MODAL|SPAWN_ALWAYSONTOP;
 	if (is_floating && args_has(args, 'A'))
-		flags |= SPAWN_ALWAYS_ON_TOP;
+		flags |= SPAWN_ALWAYSONTOP;
 
 	input = args_has(args, 'I');
 	if (input || (count == 1 && *args_string(args, 0) == '\0'))

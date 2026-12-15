@@ -103,8 +103,7 @@ for mode in before after detached modal; do
 	[ "$got" = "$layout" ] || fail 'tiled layout was not restored'
 done
 
-# The two always-on-top floats stay ahead of the zoomed pane and the
-# ordinary float when reordered.
+# Reordering the two always-on-top panes keeps both above the ordinary pane.
 check "$base" '#{pane_zoomed_flag}:#{pane_floating_flag}' '0:0'
 back=$(run new-pane -AdPF '#{pane_id}' -t "$base" '') || exit 1
 hidden=$(run new-pane -dPF '#{pane_id}' -t "$base" '') || exit 1
@@ -166,5 +165,47 @@ check "$hidden" '#{window_zoomed_flag}:#{pane_floating_flag}:#{pane_unzoomed_wid
     '1:1:23'
 run select-pane -t "$hidden"
 check "$hidden" '#{pane_width}' 23
+
+# A numeric zindex cannot move an ordinary pane above an always-on-top pane.
+run new-window
+X=$(run new-pane -AdPF '#{pane_id}' '') || exit 1
+Y=$(run new-pane -dPF '#{pane_id}' '') || exit 1
+Z=$(run new-pane -dPF '#{pane_id}' '') || exit 1
+check "$X" '#{pane_z}' 0
+check "$Z" '#{pane_z}' 1
+check "$Y" '#{pane_z}' 2
+run move-pane -t "$Z" -z 1
+check "$Z" '#{pane_z}' 1
+run move-pane -t "$Y" -z 1
+check "$Y" '#{pane_z}' 1
+check "$Z" '#{pane_z}' 2
+run move-pane -t "$Z" -z 0
+check "$Z" '#{pane_z}' 1
+run move-pane -t "$Z" -z 99
+check "$Z" '#{pane_z}' 2
+run move-pane -t "$X" -z 99
+check "$X" '#{pane_z}' 0
+
+# Front and back stop at the boundary between the two classes.
+run move-pane -t "$Z" -P front
+check "$Z" '#{pane_z}' 1
+run move-pane -t "$X" -P back
+check "$X" '#{pane_z}' 0
+
+# Always-on-top follows the pane through swaps in either direction.
+top=$X
+f=$Y
+run swap-pane -d -s "$f" -t "$top"
+[ "$(run display -p -t "$top" '#{pane_z}')" = 0 ] ||
+    fail 'ordinary float above always-on-top pane'
+run swap-pane -d -s "$top" -t "$f"
+[ "$(run display -p -t "$top" '#{pane_z}')" = 0 ] ||
+    fail 'always-on-top lost on reverse swap'
+run new-window
+other=$(run new-pane -dP -F '#{pane_id}')
+run new-pane -d
+run swap-pane -d -s "$top" -t "$other"
+[ "$(run display -p -t "$top" '#{pane_z}')" = 0 ] ||
+    fail 'always-on-top lost across windows'
 
 exit 0

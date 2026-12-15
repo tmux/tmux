@@ -631,5 +631,18 @@ check_ok resize-pane -Z -t "$target"
 must_equal "$(fmt "$target" '#{pane_active}:#{pane_z}')" 1:1
 must_equal "$(fmt "$over" '#{pane_z}')" 0
 
+# A zoomed modal pane covers both always-on-top panes and occupies position 0.
+other=$($TMUX new-pane -AdPF '#{pane_id}' -t "$base" 'cat') ||
+	fail "second always-on-top pane creation failed"
+modal=$($TMUX new-pane -OPF '#{pane_id}' -t "$base" 'cat') ||
+	fail "modal pane creation failed"
+check_ok resize-pane -Z -t "$modal"
+must_equal "$(fmt "$modal" '#{pane_z}:#{pane_visible}')" 0:1
+must_equal "$(fmt "$other" '#{pane_z}:#{pane_visible}')" 1:0
+must_equal "$(fmt "$over" '#{pane_z}:#{pane_visible}')" 2:0
+check_ok move-pane -t "$over" -z 1
+must_equal "$(fmt "$over" '#{pane_z}')" 1
+must_equal "$(fmt "$other" '#{pane_z}')" 2
+
 cleanup
 exit 0

@@ -1,4 +1,4 @@
-/* $OpenBSD: spawn.c,v 1.62 2026/12/15 11:13:33 nicm Exp $ */
+/* $OpenBSD: spawn.c,v 1.63 2026/12/15 14:44:09 nicm Exp $ */
 
 /*
  * Copyright (c) 2019 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -798,7 +798,7 @@ spawn_editor(struct client *c, const char *buf, size_t len,
 	sc.environ = env;
 	sc.idx = -1;
 	sc.cwd = _PATH_TMP;
-	sc.flags = SPAWN_FLOATING|SPAWN_MODAL|SPAWN_ALWAYS_ON_TOP;
+	sc.flags = SPAWN_FLOATING|SPAWN_MODAL|SPAWN_ALWAYSONTOP;
 
 	wp = spawn_pane(&sc, &cause);
 	free(cmd);

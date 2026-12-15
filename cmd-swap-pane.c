@@ -1,4 +1,4 @@
-/* $OpenBSD: cmd-swap-pane.c,v 1.58 2026/12/14 09:09:21 nicm Exp $ */
+/* $OpenBSD: cmd-swap-pane.c,v 1.59 2026/12/15 14:44:09 nicm Exp $ */
 
 /*
  * Copyright (c) 2009 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -168,11 +168,11 @@ cmd_swap_pane_exec(struct cmd *self, struct cmdq_item *item)
 	options_set_parent(dst_wp->options, src_w->options);
 	dst_wp->flags |= (PANE_STYLECHANGED|PANE_THEMECHANGED);
 
-	/* Keep always-on-top floats in their own stacking class. */
-	if ((src_wp->flags ^ dst_wp->flags) & PANE_ALWAYS_ON_TOP) {
-		window_fix_pane_stack(src_w);
+	/* Keep always-on-top panes above ordinary floating panes. */
+	if ((src_wp->flags ^ dst_wp->flags) & PANE_ALWAYSONTOP) {
+		window_fix_pane_zindex(src_w);
 		if (src_w != dst_w)
-			window_fix_pane_stack(dst_w);
+			window_fix_pane_zindex(dst_w);
 	}
 
 	if (!args_has(args, 'd')) {

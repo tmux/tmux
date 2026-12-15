@@ -1,4 +1,4 @@
-.\" $OpenBSD: tmux.1,v 1.1222 2026/12/14 09:37:31 nicm Exp $
+.\" $OpenBSD: tmux.1,v 1.1223 2026/12/15 14:44:09 nicm Exp $
 .\"
 .\" Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
 .\"
@@ -14,7 +14,7 @@
 .\" IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING
 .\" OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 .\"
-.Dd $Mdocdate: December 14 2026 $
+.Dd $Mdocdate: December 15 2026 $
 .Dt TMUX 1
 .Os
 .Sh NAME
@@ -3480,7 +3480,8 @@ With
 .Ar src\-pane
 is moved into the target window as a floating pane.
 .Fl A
-keeps it visible above a zoomed pane.
+keeps the pane on top as described for
+.Ic new\-pane .
 .Fl x
 and
 .Fl y

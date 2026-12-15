@@ -1,4 +1,4 @@
-/* $OpenBSD: cmd-join-pane.c,v 1.85 2026/12/15 13:03:27 nicm Exp $ */
+/* $OpenBSD: cmd-join-pane.c,v 1.86 2026/12/15 14:44:09 nicm Exp $ */
 
 /*
  * Copyright (c) 2011 George Nachman <tmux@georgester.com>
@@ -68,39 +68,6 @@ const struct cmd_entry cmd_move_pane_entry = {
 	.exec = cmd_join_pane_exec
 };
 
-/* Stacking classes, ordered from front to back. */
-enum cmd_join_pane_stack_class {
-	CMD_JOIN_PANE_MODAL,
-	CMD_JOIN_PANE_ALWAYS_ON_TOP,
-	CMD_JOIN_PANE_NORMAL
-};
-
-static enum cmd_join_pane_stack_class
-cmd_join_pane_stack_class(struct window_pane *wp)
-{
-	if (wp == wp->window->modal)
-		return (CMD_JOIN_PANE_MODAL);
-	if (wp->flags & PANE_ALWAYS_ON_TOP)
-		return (CMD_JOIN_PANE_ALWAYS_ON_TOP);
-	return (CMD_JOIN_PANE_NORMAL);
-}
-
-static struct window_pane *
-cmd_join_pane_adjacent(struct window_pane *wp, int forward)
-{
-	struct window_pane	*other;
-
-	if (forward)
-		other = TAILQ_PREV(wp, window_panes_zindex, zentry);
-	else
-		other = TAILQ_NEXT(wp, zentry);
-	if (other == NULL || !window_pane_is_floating(other))
-		return (NULL);
-	if (cmd_join_pane_stack_class(other) != cmd_join_pane_stack_class(wp))
-		return (NULL);
-	return (other);
-}
-
 static enum cmd_retval
 cmd_join_pane_place(struct cmdq_item *item, struct window_pane *wp,
     const char *position)
@@ -113,31 +80,31 @@ cmd_join_pane_place(struct cmdq_item *item, struct window_pane *wp,
 
 	previous = TAILQ_PREV(wp, window_panes_zindex, zentry);
 
-	if (strcmp(position, "front") == 0) {
+	if (strcmp(position, "front") == 0)
 		window_raise_pane(wp);
-	} else if (strcmp(position, "back") == 0) {
+	else if (strcmp(position, "back") == 0)
 		window_lower_pane(wp);
-	} else if (strcmp(position, "forward") == 0) {
-		owp = cmd_join_pane_adjacent(wp, 1);
+	else if (strcmp(position, "forward") == 0) {
+		owp = window_pane_zindex_adjacent(wp, 1);
 		if (owp != NULL) {
 			TAILQ_REMOVE(&w->z_index, wp, zentry);
 			TAILQ_INSERT_BEFORE(owp, wp, zentry);
 		}
 	} else if (strcmp(position, "backward") == 0) {
-		owp = cmd_join_pane_adjacent(wp, 0);
+		owp = window_pane_zindex_adjacent(wp, 0);
 		if (owp != NULL) {
 			TAILQ_REMOVE(&w->z_index, wp, zentry);
 			TAILQ_INSERT_AFTER(&w->z_index, owp, wp, zentry);
 		}
 	} else if (strcmp(position, "forward-loop") == 0) {
-		owp = cmd_join_pane_adjacent(wp, 1);
+		owp = window_pane_zindex_adjacent(wp, 1);
 		if (owp != NULL) {
 			TAILQ_REMOVE(&w->z_index, wp, zentry);
 			TAILQ_INSERT_BEFORE(owp, wp, zentry);
 		} else
 			window_lower_pane(wp);
 	} else if (strcmp(position, "backward-loop") == 0) {
-		owp = cmd_join_pane_adjacent(wp, 0);
+		owp = window_pane_zindex_adjacent(wp, 0);
 		if (owp != NULL) {
 			TAILQ_REMOVE(&w->z_index, wp, zentry);
 			TAILQ_INSERT_AFTER(&w->z_index, owp, wp, zentry);
@@ -385,11 +352,11 @@ static enum cmd_retval
 cmd_join_pane_zindex(struct cmdq_item *item, struct window_pane *wp,
     const char *s)
 {
-	struct window			*w = wp->window;
-	struct window_pane		*owp, *previous;
-	const char			*errstr;
-	u_int				 n, z;
-	enum cmd_join_pane_stack_class	 class, other_class;
+	struct window		*w = wp->window;
+	struct window_pane	*owp, *previous;
+	const char		*errstr;
+	u_int			 n, z;
+	enum zindex_class	 class, other_class;
 
 	z = strtonum(s, 0, UINT_MAX, &errstr);
 	if (errstr != NULL) {
@@ -399,11 +366,14 @@ cmd_join_pane_zindex(struct cmdq_item *item, struct window_pane *wp,
 	previous = TAILQ_PREV(wp, window_panes_zindex, zentry);
 	TAILQ_REMOVE(&w->z_index, wp, zentry);
 
-	/* Count all floats, including those covered by a zoomed pane. */
-	class = cmd_join_pane_stack_class(wp);
+	class = window_pane_zindex_class(wp);
 	n = 0;
 	TAILQ_FOREACH(owp, &w->z_index, zentry) {
-		other_class = cmd_join_pane_stack_class(owp);
+		if (owp == w->modal) {
+			n++;
+			continue;
+		}
+		other_class = window_pane_zindex_class(owp);
 		if (!window_pane_is_floating(owp) || other_class > class)
 			break;
 		if (other_class == class && n >= z)
@@ -523,9 +493,9 @@ cmd_join_pane_float(struct cmdq_item *item, struct args *args,
 		window_unzoom_placement(src_wp);
 	cmd_join_pane_move_to_window(src_wp, dst_w);
 	if (args_has(args, 'A'))
-		src_wp->flags |= PANE_ALWAYS_ON_TOP;
+		src_wp->flags |= PANE_ALWAYSONTOP;
 	else
-		src_wp->flags &= ~PANE_ALWAYS_ON_TOP;
+		src_wp->flags &= ~PANE_ALWAYSONTOP;
 
 	TAILQ_INSERT_TAIL(&dst_w->panes, src_wp, entry);
 	TAILQ_INSERT_TAIL(&dst_w->z_index, src_wp, zentry);
