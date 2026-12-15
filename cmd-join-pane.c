@@ -111,7 +111,6 @@ cmd_join_pane_place(struct cmdq_item *item, struct window_pane *wp,
 		} else
 			window_raise_pane(wp);
 	} else {
-		/* Fullscreen panes can be reordered but cannot be moved. */
 		if (wp->flags & PANE_ZOOMED) {
 			cmdq_error(item, "pane is zoomed");
 			return (CMD_RETURN_ERROR);
