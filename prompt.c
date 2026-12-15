@@ -19,6 +19,7 @@
 #include <sys/types.h>
 #include <sys/time.h>
 
+#include <ctype.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
@@ -1692,6 +1693,85 @@ prompt_complete_commands(u_int *size, const char *s, int at_start)
 	return (list);
 }
 
+/* Is this a flag argument such as -t or -dt ending in a target flag? */
+static int
+prompt_complete_target_flag(const struct utf8_data *ud, size_t len)
+{
+	size_t	i;
+	u_char	ch;
+
+	if (len < 2 || ud[0].size != 1 || *ud[0].data != '-')
+		return (0);
+	for (i = 1; i < len; i++) {
+		if (ud[i].size != 1 || !isalpha(*ud[i].data))
+			return (0);
+	}
+	ch = *ud[len - 1].data;
+	return (ch == 't' || ch == 's');
+}
+
+/*
+ * Work out if the word at offset is a session target, either the argument
+ * after -t or -s or attached to the flag as -tname. If so, set skip to the
+ * length of any leading text that is not part of the session name.
+ */
+static int
+prompt_complete_is_target(struct prompt *pr, const char *word, u_int offset,
+    size_t *skip)
+{
+	struct utf8_data	*start, *end;
+
+	*skip = 0;
+	if (offset != 0) {
+		/* Find the previous word. */
+		end = &pr->buffer[offset];
+		while (end > pr->buffer && prompt_space(end - 1))
+			end--;
+		start = end;
+		while (start > pr->buffer && !prompt_space(start - 1))
+			start--;
+		if (prompt_complete_target_flag(start, end - start))
+			goto found;
+	}
+
+	/* Or -tname in a single word. */
+	if (word[0] == '-' && (word[1] == 't' || word[1] == 's')) {
+		*skip = 2;
+		goto found;
+	}
+	return (0);
+
+found:
+	/* Session names only: leave anything with a window or pane alone. */
+	if (strpbrk(word + *skip, ":.") != NULL)
+		return (0);
+	if (word[*skip] == '=')
+		(*skip)++;
+	return (1);
+}
+
+/* Build session completion list. */
+static char **
+prompt_complete_sessions(u_int *size, const char *word, size_t skip)
+{
+	struct session	 *s;
+	char		**list = NULL, *tmp;
+	const char	 *name = word + skip;
+	size_t		  namelen = strlen(name);
+
+	*size = 0;
+	RB_FOREACH(s, sessions, &sessions) {
+		if (strncmp(s->name, name, namelen) != 0)
+			continue;
+		if (strchr(s->name, ' ') != NULL)
+			continue;
+		xasprintf(&tmp, "%.*s%s", (int)skip, word, s->name);
+		prompt_complete_add(&list, size, tmp);
+		free(tmp);
+	}
+	return (list);
+}
+
 /* Find longest prefix. */
 static char *
 prompt_complete_prefix(char **list, u_int size, size_t len)
@@ -1776,11 +1856,15 @@ prompt_complete(struct prompt *pr, const char *word, u_int offset)
 {
 	char	**list = NULL, *out = NULL;
 	u_int	  size = 0, i;
+	size_t	  skip;
 
 	if (pr->type != PROMPT_TYPE_COMMAND || *word == '\0')
 		return (NULL);
 
-	list = prompt_complete_commands(&size, word, offset == 0);
+	if (prompt_complete_is_target(pr, word, offset, &skip))
+		list = prompt_complete_sessions(&size, word, skip);
+	else
+		list = prompt_complete_commands(&size, word, offset == 0);
 	if (size == 0) {
 		free(list);
 		return (NULL);
