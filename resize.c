@@ -1,4 +1,4 @@
-/* $OpenBSD: resize.c,v 1.62 2026/10/16 07:59:06 nicm Exp $ */
+/* $OpenBSD: resize.c,v 1.63 2026/12/15 12:54:35 nicm Exp $ */
 
 /*
  * Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>

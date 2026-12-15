@@ -1,4 +1,4 @@
-/* $OpenBSD: layout.c,v 1.114 2026/12/15 11:04:02 nicm Exp $ */
+/* $OpenBSD: layout.c,v 1.116 2026/12/15 13:03:27 nicm Exp $ */
 
 /*
  * Copyright (c) 2009 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -700,8 +700,8 @@ layout_add_horizontal_border(struct layout_cell *root, struct layout_cell *lc,
 
 /* Leave room for the borders around pane content. */
 static void
-layout_inset_borders(u_int bx, u_int by, int *xoff, int *yoff, u_int *sx,
-    u_int *sy)
+layout_reserve_border_space(u_int bx, u_int by, int *xoff, int *yoff,
+    u_int *sx, u_int *sy)
 {
 	if (bx != 0 && *sx >= bx + PANE_MINIMUM) {
 		(*xoff)++;
@@ -724,7 +724,7 @@ layout_apply_borders(struct window *w, struct layout_cell *root,
 		return;
 	bx = layout_separate_borders(w, root, lc, LAYOUT_LEFTRIGHT);
 	by = layout_separate_borders(w, root, lc, LAYOUT_TOPBOTTOM);
-	layout_inset_borders(bx, by, xoff, yoff, sx, sy);
+	layout_reserve_border_space(bx, by, xoff, yoff, sx, sy);
 }
 
 /* Calculate content geometry for a live or proposed cell. */
@@ -754,7 +754,8 @@ layout_pane_geometry(struct window *w, struct window_pane *wp,
 	else if (tiled && window_border_type_is_separate(w)) {
 		if (unzoomed && (lc->flags & LAYOUT_CELL_ZOOMEDTILED)) {
 			/* The live cell is fullscreen; use its saved edges. */
-			layout_inset_borders(1 + (g->xoff + g->sx == w->sx),
+			layout_reserve_border_space(
+			    1 + (g->xoff + g->sx == w->sx),
 			    1 + (g->yoff + g->sy == w->sy), &g->xoff, &g->yoff,
 			    &g->sx, &g->sy);
 		} else {
@@ -2512,7 +2513,7 @@ layout_restore_tiled_cell(struct window *w, struct layout_cell *lc)
 	saved->sx = UINT_MAX;
 }
 
-/* Refit the layout after restoring the tiled cell and its ancestors. */
+/* Restore the tiled cell and grow the window if separate borders need room. */
 void
 layout_insert_tiled_cell(struct window *w, struct layout_cell *lc)
 {
