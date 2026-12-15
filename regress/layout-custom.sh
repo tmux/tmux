@@ -1040,6 +1040,17 @@ must_equal 'Notifications for a v1 layout' "$((n3 - n2))" '2'
 grep -F '{"V":2,' "$OLDOUT" >/dev/null 2>&1 &&
 	fail 'Control client without new-layouts was sent a v2 layout'
 
+# Loading a layout keeps always-on-top panes above ordinary floating panes.
+check_ok new-window -d -t L: -n priority
+target=L:priority
+top=$($TMUX new-pane -dPF '#{pane_id}' -t "$target" -x 20 -y 8) || exit 1
+check_ok new-pane -d -t "$target" -x 20 -y 8
+saved=$(raw_layout "$target")
+check_ok move-pane -WAd -s "$top" -t "$target.0"
+check_ok select-layout -t "$target" "$saved"
+must_equal 'Always-on-top after layout reload' \
+    "$($TMUX display -p -t "$top" '#{pane_z}')" '0'
+
 if [ "$($TMUX display-message -p alive 2>&1)" != "alive" ]; then
 	echo "Server died." >&2
 	exit 1
