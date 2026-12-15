@@ -264,7 +264,7 @@ layout_cell_is_tiled(struct layout_cell *lc)
 	if (lc->type != LAYOUT_WINDOWPANE || (lc->flags & LAYOUT_CELL_FLOATING))
 		return (0);
 
-	/* A later zoom temporarily rejoins the tiles during unzoom. */
+	/* A zoomed pane may be temporarily tiled while unzooming another. */
 	if ((lc->flags & LAYOUT_CELL_ZOOMEDTILED) || lc->wp == NULL)
 		return (1);
 	return ((lc->wp->flags & PANE_HIDDEN) == 0);
@@ -841,7 +841,8 @@ layout_fix_panes(struct window *w, struct window_pane *skip)
 	u_int			 old_sx, old_sy;
 
 	TAILQ_FOREACH(wp, &w->panes, entry) {
-		if (wp->layout_cell == NULL || wp == skip ||
+		if (wp->layout_cell == NULL ||
+		    wp == skip ||
 		    (wp->flags & PANE_HIDDEN)) {
 			continue;
 		}

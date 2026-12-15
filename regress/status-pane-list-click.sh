@@ -34,14 +34,15 @@ click()
 {
 	seq=$(printf '\033[<0;%s;%sM\033[<0;%s;%sm' "$1" "$2" "$1" "$2")
 	$TMUX2 send-keys -t "$OUTER" -l "$seq" || fail "send-keys failed."
+	# Keep single clicks outside the double-click interval.
 	sleep 1
 }
 
 # check PANE FORMAT EXPECTED
 check()
 {
-	got=$($TMUX display-message -p -t "$1" "$2")
-	[ "$got" = "$3" ] || fail "$1 $2: got '$got', expected '$3'"
+	wait_for_output "$3" $TMUX display-message -p -t "$1" "$2" ||
+	    fail "$1 $2: expected '$3'"
 }
 
 cleanup
@@ -61,7 +62,7 @@ $TMUX select-pane -T 'pane-b' -t "$b" || exit 1
 $TMUX select-pane -T 'pane-f' -t "$f" || exit 1
 
 $TMUX2 new-session -d -x 60 -y 12 "$TMUX attach -t inner" || exit 1
-sleep 1
+wait_for_clients 1 $TMUX || fail "attach failed"
 OUTER=$($TMUX2 list-panes -F '#{pane_id}' | head -1)
 [ -n "$OUTER" ] || fail "No outer pane."
 
@@ -71,7 +72,10 @@ button=59
 entry_column()
 {
 	$TMUX2 capture-pane -p -t "$OUTER" |
-	    awk 'NR == 12 { column = index($0, "1:[pane-b]"); if (column) print column }'
+	    awk 'NR == 12 {
+		column = index($0, "1:[pane-b]")
+		if (column) print column
+	    }'
 }
 wait_until output_has '1:[pane-b]' $TMUX2 capture-pane -p -t "$OUTER" ||
     fail 'pane list did not appear'
@@ -107,7 +111,6 @@ check "$b" '#{pane_hidden_flag}:#{pane_active}' '0:1'
 # Three quick clicks also show the pane again on the third press.
 $TMUX select-pane -t "$a" || fail "select failed"
 $TMUX2 send-keys -t "$OUTER" -l "$seq$seq$seq" || fail "send-keys failed"
-sleep 1
 check "$b" '#{pane_hidden_flag}:#{pane_active}' '0:1'
 
 # The button hides the floating pane but not the tiled ones, then shows it.
@@ -119,7 +122,7 @@ check "$b" '#{pane_hidden_flag}' 0
 click $button $row
 check "$f" '#{pane_hidden_flag}' 0
 
-# With a fullscreen pane, the same button restores floats before fullscreen.
+# The desktop cycle unhides floating panes before zoomed panes.
 $TMUX resize-pane -Z -t "$a" || fail "zoom failed"
 $TMUX select-pane -t "$f" || fail "select failed"
 click $button $row
@@ -144,7 +147,7 @@ check "$b" '#{pane_hidden_flag}:#{pane_active}' '1:1'
 click $entry_b $row
 check "$b" '#{pane_hidden_flag}:#{pane_active}' '0:1'
 
-# The default desktop control is independent of a custom status-click binding.
+# A custom status binding leaves the show desktop button unchanged.
 $TMUX bind -n MouseDown1Status set -g @generic-click yes || exit 1
 $TMUX bind -n SecondClick1Status set -g @generic-click yes || exit 1
 $TMUX bind -n TripleClick1Status set -g @generic-click yes || exit 1

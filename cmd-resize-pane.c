@@ -53,15 +53,12 @@ const struct cmd_entry cmd_resize_pane_entry = {
 };
 
 /*
- * Cycle tiled "desktop" visibility: hide floating and zoomed panes,
- * then restore ordinary floating panes, then zoomed panes. Skip empty
- * steps and leave independently hidden panes hidden.
+ * PANE_DESKTOP_UNHIDE records which panes the desktop cycle hid.
+ * Unhide floating panes first, then zoomed panes on the next call.
+ * Unhiding a pane clears the flag. Skip empty steps.
  *
- * There is no cycle counter: PANE_DESKTOP_UNHIDE marks panes to restore.
- * Restore marked ordinary floating panes first, then marked zoomed panes
- * on the next call. Unhiding clears the marker. With no marked panes,
- * hide and mark the visible floating and zoomed panes, leaving the modal
- * pane visible.
+ * If no panes have the flag, hide floating and zoomed panes. Skip the
+ * modal pane and any panes already hidden.
  */
 static void
 cmd_resize_pane_show_desktop(struct window *w)
@@ -75,7 +72,7 @@ cmd_resize_pane_show_desktop(struct window *w)
 				continue;
 			if (zoomed != ((wp->flags & PANE_ZOOMED) != 0))
 				continue;
-			window_restore_pane(wp);
+			window_restore_pane_layout(wp);
 			changed = 1;
 		}
 	}
@@ -86,7 +83,7 @@ cmd_resize_pane_show_desktop(struct window *w)
 			    !window_pane_is_floating(wp)) {
 				continue;
 			}
-			window_mark_pane_hidden(wp);
+			window_record_hidden_pane(wp);
 			wp->flags |= PANE_DESKTOP_UNHIDE;
 			changed = 1;
 		}
@@ -141,17 +138,18 @@ cmd_resize_pane_exec(struct cmd *self, struct cmdq_item *item)
 		return (CMD_RETURN_NORMAL);
 	}
 	if (args_has(args, 'H')) {
-		if (args_has(args, 't')) {
-			if (args_has(args, 'd'))
-				window_show_pane(wp);
-			else {
-				window_redraw_active_switch(w, wp, 1);
-				window_set_active_pane(w, wp, 1);
-			}
-		} else
-			window_show_last_hidden_pane(w, !args_has(args, 'd'));
-		if (args_has(args, 'd'))
+		if (!args_has(args, 't'))
+			wp = window_last_hidden_pane(w);
+		if (wp == NULL)
+			return (CMD_RETURN_NORMAL);
+		if (args_has(args, 'd')) {
+			window_unhide_pane(wp);
 			window_fix_pane_focus(w);
+		} else {
+			if (args_has(args, 't'))
+				window_redraw_active_switch(w, wp, 1);
+			window_set_active_pane(w, wp, 1);
+		}
 		return (CMD_RETURN_NORMAL);
 	}
 	if (args_has(args, 'Z')) {
@@ -169,7 +167,7 @@ cmd_resize_pane_exec(struct cmd *self, struct cmdq_item *item)
 		return (CMD_RETURN_ERROR);
 	}
 	if (!window_pane_is_floating(wp) && (wp->flags & PANE_HIDDEN)) {
-		window_show_pane(wp);
+		window_unhide_pane(wp);
 		window_fix_pane_focus(w);
 	}
 

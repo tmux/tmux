@@ -20,7 +20,6 @@ cleanup()
 fail()
 {
 	echo "$*" >&2
-	cleanup
 	exit 1
 }
 
@@ -29,16 +28,12 @@ fail()
 # Check whether the outer pane showing the inner client has a visible cursor.
 cursor()
 {
-	i=0
-	while [ "$i" -lt 30 ]; do
-		got=$($TMUX2 display-message -p -t "$OUTER" '#{cursor_flag}')
-		[ "$got" = "$1" ] && return 0
-		sleep 0.2
-		i=$((i + 1))
-	done
-	fail "cursor_flag: got '$got', expected '$1'"
+	wait_for_output "$1" $TMUX2 display-message -p -t "$OUTER" \
+	    '#{cursor_flag}' || fail "expected cursor_flag $1"
 }
 
+trap cleanup 0
+trap 'exit 1' 1 2 15
 cleanup
 
 $TMUX new-session -d -s inner -x 60 -y 12 'cat' || exit 1
@@ -84,5 +79,4 @@ done
 $TMUX select-pane -t "$b" || fail "select failed"
 cursor 1
 
-cleanup
 exit 0

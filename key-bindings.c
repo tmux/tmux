@@ -404,7 +404,7 @@ key_bindings_init(void)
 		"bind -N 'New floating pane' * { new-pane }",
 		"bind -N 'Show desktop' _ { resize-pane -C }",
 		"bind -N 'Hide pane' h { resize-pane -h }",
-		"bind -N 'Show last hidden pane' H { resize-pane -H }",
+		"bind -N 'Unhide last hidden pane' H { resize-pane -H }",
 		"bind -N 'Toggle pane between floating and tiled' @ { if -F '#{pane_floating_flag}' { join-pane } { break-pane -W } }",
 		"bind -N 'Switch client to previous session' ( { switch-client -p }",
 		"bind -N 'Switch client to next session' ) { switch-client -n }",

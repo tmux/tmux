@@ -33,7 +33,7 @@ A=$(run display-message -p '#{pane_id}') || exit 1
 B=$(run split-window -hdPF '#{pane_id}') || exit 1
 X=$(run new-pane -dPF '#{pane_id}' -x 20 -y 8 '') || exit 1
 
-# Tile, ordinary float and fullscreen tile share one history.
+# Tiled, floating and zoomed panes share one hide history.
 run resize-pane -h -t "$B"
 run resize-pane -h -t "$X"
 run resize-pane -Z -t "$A"
@@ -48,14 +48,13 @@ run resize-pane -H
 check "$B" '#{pane_hidden_flag}:#{pane_active}' 0:1
 check "$A" '#{pane_hidden_flag}:#{pane_zoomed_flag}' 1:1
 
-# Selecting the restored tile hid its fullscreen cover. The next call restores
-# it.
+# The next call unhides the zoomed pane that covered the tiled pane.
 run resize-pane -H
 check "$A" '#{pane_hidden_flag}:#{pane_active}' 0:1
 run resize-pane -H
 check "$A" '#{pane_active}' 1
 
-# Selecting a covered tile still hides its fullscreen covers.
+# Selecting a tiled pane hides the zoomed panes covering it.
 run select-pane -t "$B"
 check "$A" '#{pane_hidden_flag}:#{pane_zoomed_flag}' 1:1
 check "$B" '#{pane_active}' 1
@@ -66,7 +65,7 @@ check "$A" '#{pane_marked}:#{pane_hidden_flag}:#{pane_active}' 1:1:0
 check "$B" '#{pane_active}' 1
 run select-pane -M
 
-# A detached split of a hidden fullscreen tile leaves both panes hidden.
+# A detached split of a hidden zoomed pane leaves both panes hidden.
 C=$(run split-window -dPF '#{pane_id}' -t "$A") || exit 1
 check "$A" '#{pane_hidden_flag}:#{pane_zoomed_flag}:#{pane_floating_flag}' 1:0:0
 check "$C" '#{pane_hidden_flag}:#{pane_active}' 1:0
