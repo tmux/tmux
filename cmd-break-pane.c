@@ -167,7 +167,7 @@ cmd_break_pane_exec(struct cmd *self, struct cmdq_item *item)
 	TAILQ_REMOVE(&w->z_index, wp, zentry);
 	layout_close_pane(wp);
 
-	wp->flags &= ~(PANE_HIDDEN|PANE_DESKTOP_UNHIDE);
+	wp->flags &= ~(PANE_HIDDEN|PANE_DESKTOPUNHIDE);
 	w = wp->window = window_create(w->sx, w->sy, w->xpixel, w->ypixel);
 	window_add_ref(w, __func__);
 	options_set_parent(wp->options, w->options);

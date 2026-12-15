@@ -150,7 +150,7 @@ cmd_swap_pane_exec(struct cmd *self, struct cmdq_item *item)
 
 	/* Keep zoom and hidden state with the layout cell. */
 	flags = (src_wp->flags ^ dst_wp->flags) &
-	    (PANE_ZOOMED|PANE_HIDDEN|PANE_DESKTOP_UNHIDE);
+	    (PANE_ZOOMED|PANE_HIDDEN|PANE_DESKTOPUNHIDE);
 	src_wp->flags ^= flags;
 	dst_wp->flags ^= flags;
 

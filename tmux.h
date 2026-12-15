@@ -1447,7 +1447,7 @@ struct window_pane {
 #define PANE_VISIBLE 0x2000000
 #define PANE_RESIZEDEFERRED 0x4000000
 #define PANE_HIDDEN 0x8000000
-#define PANE_DESKTOP_UNHIDE 0x10000000 /* hidden by desktop cycle */
+#define PANE_DESKTOPUNHIDE 0x10000000 /* hidden by desktop cycle */
 
 	u_int		 visible_scenes;
 	uint64_t	 visible_scene_generation;

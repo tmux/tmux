@@ -53,7 +53,7 @@ const struct cmd_entry cmd_resize_pane_entry = {
 };
 
 /*
- * PANE_DESKTOP_UNHIDE records which panes the desktop cycle hid.
+ * PANE_DESKTOPUNHIDE records which panes the desktop cycle hid.
  * Unhide floating panes first, then zoomed panes on the next call.
  * Unhiding a pane clears the flag. Skip empty steps.
  *
@@ -68,7 +68,7 @@ cmd_resize_pane_show_desktop(struct window *w)
 
 	for (zoomed = 0; zoomed <= 1 && !changed; zoomed++) {
 		TAILQ_FOREACH(wp, &w->panes, entry) {
-			if (~wp->flags & PANE_DESKTOP_UNHIDE)
+			if (~wp->flags & PANE_DESKTOPUNHIDE)
 				continue;
 			if (zoomed != ((wp->flags & PANE_ZOOMED) != 0))
 				continue;
@@ -84,7 +84,7 @@ cmd_resize_pane_show_desktop(struct window *w)
 				continue;
 			}
 			window_record_hidden_pane(wp);
-			wp->flags |= PANE_DESKTOP_UNHIDE;
+			wp->flags |= PANE_DESKTOPUNHIDE;
 			changed = 1;
 		}
 	}

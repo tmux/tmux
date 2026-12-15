@@ -443,7 +443,7 @@ cmd_join_pane_move_to_window(struct window_pane *wp, struct window *dst_w)
 	TAILQ_REMOVE(&src_w->z_index, wp, zentry);
 
 	wp->window = dst_w;
-	wp->flags &= ~(PANE_HIDDEN|PANE_DESKTOP_UNHIDE);
+	wp->flags &= ~(PANE_HIDDEN|PANE_DESKTOPUNHIDE);
 	options_set_parent(oo, dst_w->options);
 	style_set_scrollbar_style_from_option(&wp->scrollbar_style, oo);
 	wp->flags |= (PANE_STYLECHANGED|PANE_THEMECHANGED);

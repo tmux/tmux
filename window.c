@@ -1109,7 +1109,7 @@ window_hide_zoomed(struct window *w)
 	TAILQ_FOREACH(wp, &w->panes, entry) {
 		if ((wp->flags & PANE_ZOOMED) && (~wp->flags & PANE_HIDDEN)) {
 			window_record_hidden_pane(wp);
-			wp->flags |= PANE_DESKTOP_UNHIDE;
+			wp->flags |= PANE_DESKTOPUNHIDE;
 		}
 	}
 	redraw_invalidate_scene(w);
@@ -1127,7 +1127,7 @@ window_restore_pane_layout(struct window_pane *wp)
 	tiled = !window_pane_is_floating(wp);
 	if (tiled)
 		lc->flags |= LAYOUT_CELL_FLOATING;
-	wp->flags &= ~(PANE_HIDDEN|PANE_DESKTOP_UNHIDE);
+	wp->flags &= ~(PANE_HIDDEN|PANE_DESKTOPUNHIDE);
 	lc->hidden_point = 0;
 	if (tiled)
 		layout_insert_tiled_cell(w, lc);
