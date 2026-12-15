@@ -1,4 +1,4 @@
-/* $OpenBSD: layout-custom.c,v 1.49 2026/12/14 17:10:56 nicm Exp $ */
+/* $OpenBSD: layout-custom.c,v 1.50 2026/12/15 11:04:02 nicm Exp $ */
 
 /*
  * Copyright (c) 2010 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -44,6 +44,8 @@
  *    "h": cell height
  *    "x": horizontal position
  *    "y": vertical position
+ *    "s": saved tiled geometry and parent generations before and after removal
+ *    "g": generation of this split, used when restoring a child
  *
  * If the cell is a node cell (with child cells), it additionally has:
  *    "c": array of child cells
@@ -269,12 +271,9 @@ layout_checksum(const char *layout)
 	return (csum);
 }
 
-/* Include saved tiled allocations in a full v2 layout. */
-#define LAYOUT_CUSTOM_SAVED_ALLOCATIONS 0x2
-
 /* Dump layout as a string. */
 char *
-layout_dump(struct window *w, struct layout_cell *lcroot, int flags)
+layout_dump(__unused struct window *w, struct layout_cell *lcroot, int flags)
 {
 	struct layout_string	 layout_string = { 0 };
 	char			*out;
@@ -282,11 +281,6 @@ layout_dump(struct window *w, struct layout_cell *lcroot, int flags)
 	if (lcroot == NULL)
 		goto bad;
 	layout_string_init(&layout_string);
-	if (~flags & LAYOUT_CUSTOM_OLD_FORMAT &&
-	    lcroot == w->layout_root &&
-	    window_zoomed_pane(w) != NULL) {
-		flags |= LAYOUT_CUSTOM_SAVED_ALLOCATIONS;
-	}
 	if (layout_append(lcroot, &layout_string, flags) != 0)
 		goto bad;
 	if (~flags & LAYOUT_CUSTOM_OLD_FORMAT)
@@ -369,9 +363,10 @@ layout_dump_visible(struct window *w, int flags)
 
 /* Append information for a single cell in a JSON (v2) format. */
 static int
-layout_append_v2(struct layout_cell *lc, struct layout_string *ls, int flags)
+layout_append_v2(struct layout_cell *lc, struct layout_string *ls)
 {
 	struct layout_cell	*lcchild;
+	struct layout_saved	*saved;
 	struct window_pane	*wp;
 	struct layout_geometry	*g;
 	enum layout_type	 type;
@@ -391,7 +386,7 @@ layout_append_v2(struct layout_cell *lc, struct layout_string *ls, int flags)
 	else
 		return (-1);
 
-	/* Save the normal rectangle for unzooming after loading. */
+	/* Save the normal geometry for unzooming after loading. */
 	wp = lc->wp;
 	g = &lc->g;
 	if (wp != NULL && wp->layout_cell == lc && (wp->flags & PANE_ZOOMED)) {
@@ -408,28 +403,30 @@ layout_append_v2(struct layout_cell *lc, struct layout_string *ls, int flags)
 		sy = PANE_MINIMUM;
 	layout_string_write(ls, "{\"t\":\"%c\",\"w\":%u,\"h\":%u,\"x\":%d"
 	    ",\"y\":%d", c, sx, sy, g->xoff, g->yoff);
-	if (flags & LAYOUT_CUSTOM_SAVED_ALLOCATIONS) {
-		if (type != LAYOUT_WINDOWPANE && lc->generation != 0)
-			layout_string_write(ls, ",\"g\":%u", lc->generation);
-		if (lc->saved.g.sx != UINT_MAX &&
-		    (type != LAYOUT_WINDOWPANE ||
-		    (lc->flags & LAYOUT_CELL_ZOOMEDTILED))) {
-			layout_string_write(ls, ",\"s\":{\"w\":%u,\"h\":%u,"
-			    "\"x\":%d,\"y\":%d,\"g\":%u,\"p\":%u}",
-			    lc->saved.g.sx, lc->saved.g.sy, lc->saved.g.xoff,
-			    lc->saved.g.yoff, lc->saved.generation,
-			    lc->saved.previous);
-		}
-		if (lc->flags & LAYOUT_CELL_ZOOMEDTILED) {
-			layout_string_write(ls, ",\"o\":%llu",
-			    (unsigned long long)lc->zoom_order);
-		}
+	saved = &lc->saved;
+	if (saved->g.sx != UINT_MAX &&
+	    (lc->parent != NULL || (lc->flags & LAYOUT_CELL_ZOOMEDTILED))) {
+		layout_string_write(ls, ",\"s\":{\"w\":%u,\"h\":%u,"
+		    "\"x\":%d,\"y\":%d,\"g\":%u,\"p\":%u}", saved->g.sx,
+		    saved->g.sy, saved->g.xoff, saved->g.yoff,
+		    saved->generation, saved->previous);
+	}
+	if (lc->flags & LAYOUT_CELL_ZOOMEDTILED) {
+		layout_string_write(ls, ",\"o\":%llu",
+		    (unsigned long long)lc->zoom_order);
 	}
 	if (type != LAYOUT_WINDOWPANE) {
+		TAILQ_FOREACH(lcchild, &lc->cells, entry) {
+			if (lcchild->saved.g.sx != UINT_MAX) {
+				layout_string_write(ls, ",\"g\":%u",
+				    lc->generation);
+				break;
+			}
+		}
 		layout_string_write(ls, ",\"c\":[");
 		n = 0;
 		TAILQ_FOREACH(lcchild, &lc->cells, entry) {
-			if (layout_append_v2(lcchild, ls, flags) != 0)
+			if (layout_append_v2(lcchild, ls) != 0)
 				return (-1);
 			layout_string_write(ls, ",");
 			n++;
@@ -580,7 +577,7 @@ layout_append(struct layout_cell *lcroot, struct layout_string *ls, int flags)
 	int			 result;
 
 	if (~flags & LAYOUT_CUSTOM_OLD_FORMAT)
-		return (layout_append_v2(lcroot, ls, flags));
+		return (layout_append_v2(lcroot, ls));
 	if (!layout_cell_is_tiled(lcroot) &&
 	    !layout_cell_has_tiled_child(lcroot))
 		return (-1);
@@ -778,6 +775,7 @@ layout_apply(struct window *w, struct layout_parse_ctx *pctx)
 			lcchild = wp->layout_cell;
 			TAILQ_REMOVE(&lcchild->parent->cells, lcchild, entry);
 			lcchild->parent = NULL;
+			lcchild->saved.g.sx = UINT_MAX;
 		}
 	} else {
 		/* V2 supplies all cells, so apply its final zooms directly. */
@@ -1048,48 +1046,59 @@ fail:
 	return (-1);
 }
 
-/* Read a tiled rectangle and the surrounding allocation revisions. */
+/* Read the cell's saved tiled geometry and its parent's generations. */
 static int
-layout_parse_saved_allocation(struct json_node *node, struct layout_cell *lc,
+layout_parse_saved_geometry(struct json_node *node, struct layout_cell *lc,
     char **cause)
 {
 	struct json_node	*object;
-	static const struct {
-		const char	*key;
-		int64_t		 min;
-		int64_t		 max;
-	} fields[] = {
-		{ "w", PANE_MINIMUM, PANE_MAXIMUM },
-		{ "h", PANE_MINIMUM, PANE_MAXIMUM },
-		{ "x", -WINDOW_MAXIMUM, WINDOW_MAXIMUM },
-		{ "y", -WINDOW_MAXIMUM, WINDOW_MAXIMUM },
-		{ "g", 0, UINT_MAX },
-		{ "p", 0, UINT_MAX }
-	};
-	int64_t			 values[nitems(fields)];
-	u_int			 i;
+	int64_t			 num;
 
+	if (json_find(node, "s") == NULL)
+		return (0);
 	if (json_find_object(node, "s", &object, cause) != 0)
 		return (-1);
-	for (i = 0; i < nitems(fields); i++) {
-		if (json_find_number(object, fields[i].key, &values[i],
-		    cause) != 0)
-			return (-1);
-	}
-	for (i = 0; i < nitems(fields); i++) {
-		if (values[i] < fields[i].min || values[i] > fields[i].max) {
-			*cause = xstrdup("invalid saved tiled allocation");
-			return (-1);
-		}
-	}
 
-	lc->saved.g.sx = values[0];
-	lc->saved.g.sy = values[1];
-	lc->saved.g.xoff = values[2];
-	lc->saved.g.yoff = values[3];
-	lc->saved.generation = values[4];
-	lc->saved.previous = values[5];
+	if (json_find_number(object, "w", &num, cause) != 0)
+		return (-1);
+	if (num < PANE_MINIMUM || num > PANE_MAXIMUM)
+		goto invalid;
+	lc->saved.g.sx = num;
+
+	if (json_find_number(object, "h", &num, cause) != 0)
+		return (-1);
+	if (num < PANE_MINIMUM || num > PANE_MAXIMUM)
+		goto invalid;
+	lc->saved.g.sy = num;
+
+	if (json_find_number(object, "x", &num, cause) != 0)
+		return (-1);
+	if (num < -WINDOW_MAXIMUM || num > WINDOW_MAXIMUM)
+		goto invalid;
+	lc->saved.g.xoff = num;
+
+	if (json_find_number(object, "y", &num, cause) != 0)
+		return (-1);
+	if (num < -WINDOW_MAXIMUM || num > WINDOW_MAXIMUM)
+		goto invalid;
+	lc->saved.g.yoff = num;
+
+	if (json_find_number(object, "g", &num, cause) != 0)
+		return (-1);
+	if (num < 0 || num > UINT_MAX)
+		goto invalid;
+	lc->saved.generation = num;
+
+	if (json_find_number(object, "p", &num, cause) != 0)
+		return (-1);
+	if (num < 0 || num > UINT_MAX)
+		goto invalid;
+	lc->saved.previous = num;
 	return (0);
+
+invalid:
+	*cause = xstrdup("invalid saved tiled geometry");
+	return (-1);
 }
 
 /* Parse nodes into layout cells. */
@@ -1233,15 +1242,13 @@ layout_parse_json_layout(struct json_node *node, struct layout_cell *lcparent,
 		if (json_find_number(node, "g", &num, cause) != 0)
 			goto fail;
 		if (num < 0 || num > UINT_MAX) {
-			*cause = xstrdup("invalid tiled allocation revision");
+			*cause = xstrdup("invalid split generation");
 			goto fail;
 		}
 		lc->generation = num;
 	}
-	if (json_find(node, "s") != NULL &&
-	    layout_parse_saved_allocation(node, lc, cause) != 0) {
+	if (layout_parse_saved_geometry(node, lc, cause) != 0)
 		goto fail;
-	}
 	if ((lc->flags & LAYOUT_CELL_ZOOMEDTILED) &&
 	    json_find(node, "o") != NULL) {
 		if (json_find_number(node, "o", &num, cause) != 0)

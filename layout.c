@@ -1,4 +1,4 @@
-/* $OpenBSD: layout.c,v 1.113 2026/12/15 08:07:44 nicm Exp $ */
+/* $OpenBSD: layout.c,v 1.114 2026/12/15 11:04:02 nicm Exp $ */
 
 /*
  * Copyright (c) 2009 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -84,6 +84,16 @@ layout_create_cell(struct layout_cell *lcparent)
 	return (lc);
 }
 
+/* A zoomed tiled pane still needs its normal geometry after a split changes. */
+static void
+layout_forget_tiled_size(struct layout_cell *lc)
+{
+	if (lc->flags & LAYOUT_CELL_ZOOMEDTILED)
+		lc->saved.generation = UINT_MAX;
+	else
+		lc->saved.g.sx = UINT_MAX;
+}
+
 /* Free a layout cell. */
 void
 layout_free_cell(struct layout_cell *lc, int only_nodes)
@@ -102,7 +112,8 @@ layout_free_cell(struct layout_cell *lc, int only_nodes)
 			if (!only_nodes || lcchild->type != LAYOUT_WINDOWPANE) {
 				TAILQ_REMOVE(&lc->cells, lcchild, entry);
 				layout_free_cell(lcchild, only_nodes);
-			}
+			} else
+				layout_forget_tiled_size(lcchild);
 			lcchild = lcnext;
 		}
 		break;
@@ -206,15 +217,13 @@ layout_set_size(struct layout_cell *lc, u_int sx, u_int sy, int xoff, int yoff)
 	sx_changed = lc->g.sx != sx;
 	sy_changed = lc->g.sy != sy;
 	if ((lc->type == LAYOUT_LEFTRIGHT && sx_changed) ||
-	    (lc->type == LAYOUT_TOPBOTTOM && sy_changed)) {
+	    (lc->type == LAYOUT_TOPBOTTOM && sy_changed))
 		lc->generation++;
-	}
 	if (parent != NULL &&
 	    ((parent->type == LAYOUT_LEFTRIGHT && sx_changed) ||
 	    (parent->type == LAYOUT_TOPBOTTOM && sy_changed)) &&
-	    (layout_cell_is_tiled(lc) || layout_cell_has_tiled_child(lc))) {
+	    (layout_cell_is_tiled(lc) || layout_cell_has_tiled_child(lc)))
 		parent->generation++;
-	}
 	lc->g.sx = sx;
 	lc->g.sy = sy;
 
@@ -924,7 +933,7 @@ layout_resize_adjust(struct window *w, struct layout_cell *lc,
 	struct layout_cell	*lcchild;
 	int			 changed;
 
-	/* A changed child allocation invalidates a saved tiled size. */
+	/* Track size changes along the split. */
 	if (change != 0) {
 		if (lc->type == type)
 			lc->generation++;
@@ -1086,7 +1095,7 @@ out:
 	if (lc != NULL && TAILQ_NEXT(lc, entry) == NULL) {
 		TAILQ_REMOVE(&lcparent->cells, lc, entry);
 
-		lc->saved.generation = UINT_MAX;
+		layout_forget_tiled_size(lc);
 		lc->parent = lcparent->parent;
 		if (lc->parent == NULL) {
 			if (layout_cell_is_tiled(lc)) {
@@ -1658,7 +1667,7 @@ layout_replace_with_node(struct window *w, struct layout_cell *lc,
 	/* Insert the old cell. */
 	if (lc->parent != NULL)
 		lc->parent->generation++;
-	lc->saved.generation = UINT_MAX;
+	layout_forget_tiled_size(lc);
 	lc->parent = lcparent;
 	TAILQ_INSERT_HEAD(&lcparent->cells, lc, entry);
 
@@ -2369,7 +2378,7 @@ layout_split_floating_cell(struct layout_cell *lc, struct window *w,
 	return (0);
 }
 
-/* Save a tiled allocation and give its space to the nearest neighbour. */
+/* Save the cell's tiled size and give its space to the nearest neighbour. */
 void
 layout_remove_tiled_cell(struct window *w, struct layout_cell *lc)
 {
@@ -2432,25 +2441,26 @@ layout_grow_cell(struct window *w, struct layout_cell *lc,
 	}
 }
 
-/* Restore a tiled allocation, or split its neighbour if it has changed. */
+/* Restore a tiled cell, or split its neighbour if the layout changed. */
 static void
 layout_restore_tiled_cell(struct window *w, struct layout_cell *lc)
 {
 	struct layout_cell	*neighbour, *parent = lc->parent, *tiled;
 	struct layout_geometry	*saved = &lc->saved.g;
 	enum layout_type	 type;
-	u_int			 size, available, other, old;
+	u_int			 size, available, other, old, minimum;
 	u_int			 generation = lc->generation;
-	int			 unchanged;
+	int			 changed = 0;
 
 	if (parent == NULL) {
 		lc->flags &= ~LAYOUT_CELL_FLOATING;
 		layout_set_size(lc, w->sx, w->sy, 0, 0);
+		saved->sx = UINT_MAX;
 		return;
 	}
 	type = parent->type;
-	unchanged = saved->sx != UINT_MAX &&
-	    lc->saved.generation == parent->generation;
+	if (saved->sx == UINT_MAX || lc->saved.generation != parent->generation)
+		changed = 1;
 	neighbour = layout_cell_get_neighbour(lc);
 	if (neighbour == NULL) {
 		layout_restore_tiled_cell(w, parent);
@@ -2464,24 +2474,25 @@ layout_restore_tiled_cell(struct window *w, struct layout_cell *lc)
 			size = saved->sx;
 		else
 			size = saved->sy;
+		minimum = layout_pane_minimum_size(w, lc, w->layout_root, type);
 		available = layout_resize_check(w, neighbour, type);
 		if (window_border_type_is_separate(w)) {
 			/* Fit both panes with their borders and scrollbars. */
 			old = layout_get_cell_size(neighbour, type);
-			if (!unchanged)
+			if (changed)
 				size = old / 2;
 			if (size < available)
 				available = size + 1;
 			layout_resize_adjust(w, neighbour, type,
 			    -(int)available);
-		} else if (unchanged && size < available) {
-			layout_resize_adjust(w, neighbour, type,
-			    -(int)(size + 1));
-		} else {
+		} else if (changed || size < minimum || size >= available) {
 			layout_split_sizes(w, neighbour, -1, 0, type, &size,
 			    &other, &old);
 			layout_resize_set_size(w, neighbour, type, other);
-			unchanged = 0;
+			changed = 1;
+		} else {
+			layout_resize_adjust(w, neighbour, type,
+			    -(int)(size + 1));
 		}
 		if (type == LAYOUT_LEFTRIGHT)
 			layout_set_size(lc, size, parent->g.sy, 0, 0);
@@ -2490,14 +2501,15 @@ layout_restore_tiled_cell(struct window *w, struct layout_cell *lc)
 	}
 	lc->flags &= ~LAYOUT_CELL_FLOATING;
 
-	/* Restore earlier revisions when undoing an unchanged allocation. */
-	if (unchanged) {
+	if (changed)
+		parent->generation++;
+	else {
 		if ((lc->type == LAYOUT_LEFTRIGHT && lc->g.sx == saved->sx) ||
 		    (lc->type == LAYOUT_TOPBOTTOM && lc->g.sy == saved->sy))
 			lc->generation = generation;
 		parent->generation = lc->saved.previous;
-	} else
-		parent->generation++;
+	}
+	saved->sx = UINT_MAX;
 }
 
 /* Refit the layout after restoring the tiled cell and its ancestors. */

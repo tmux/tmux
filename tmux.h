@@ -1,4 +1,4 @@
-/* $OpenBSD: tmux.h,v 1.1538 2026/12/15 08:07:44 nicm Exp $ */
+/* $OpenBSD: tmux.h,v 1.1539 2026/12/15 11:04:02 nicm Exp $ */
 
 /*
  * Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -1690,7 +1690,7 @@ struct layout_geometry {
 	int	yoff;
 };
 
-/* Saved tiled allocation. */
+/* Saved geometry and generation. */
 struct layout_saved {
 	struct layout_geometry	 g;
 	u_int			 generation;

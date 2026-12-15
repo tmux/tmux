@@ -2,7 +2,7 @@
 
 # Closing, floating and retiling prefer the preceding tiled sibling, falling
 # forward only when necessary. Floating leaves and floating-only subtrees
-# must be skipped, and unrelated allocations must remain unchanged.
+# must be skipped, and other panes must keep their size and position.
 
 . ./regress-common.inc
 
@@ -79,7 +79,7 @@ new_float()
 	    'exec cat'
 }
 
-# Create three deliberately unequal sibling allocations.
+# Create three panes of different sizes in the same split.
 three_panes()
 {
 	reset
@@ -134,7 +134,7 @@ release()
 	shift 2
 	preserved_panes="$*"
 	preserved=$(rectangles "$@") || exit 1
-	values=$(run display -p -t "$release_recipient" "$allocation") ||
+	values=$(run display -p -t "$release_recipient" "$pane_format") ||
 	    exit 1
 	set -- $values
 	recipient_size=$1
@@ -147,14 +147,15 @@ release()
 	merged_offset=$recipient_offset
 	[ "$2" -lt "$merged_offset" ] && merged_offset=$2
 	remove "$release_target"
-	check "$release_recipient" "$allocation" \
+	check "$release_recipient" "$pane_format" \
 	    "$merged_size $merged_offset $recipient_cross"
 	after=$(rectangles $preserved_panes) || exit 1
-	[ "$after" = "$preserved" ] || fail 'unrelated allocation changed'
+	[ "$after" = "$preserved" ] ||
+	    fail 'an unrelated pane moved or changed size'
 }
 
-# After the tiled layout changes, retiling must split the chosen donor in half,
-# fill its allocation, and restore the target's original cross-axis allocation.
+# After a resize, the returning pane and its neighbour split the available
+# space evenly and keep their size in the other direction.
 retile()
 {
 	tile_target=$1
@@ -163,12 +164,12 @@ retile()
 	shift 3
 	preserved_panes="$*"
 
-	# Change the layout so retiling cannot reuse the saved allocation.
+	# Change the layout so retiling cannot reuse the previous tiled size.
 	donor_size=$(run display -p -t "$tile_donor" "$dimension") || exit 1
 	run resize-pane -t "$tile_donor" -"$size_flag" "$((donor_size + 1))"
 
 	preserved=$(rectangles "$@") || exit 1
-	values=$(run display -p -t "$tile_donor" "$allocation") || exit 1
+	values=$(run display -p -t "$tile_donor" "$pane_format") || exit 1
 	set -- $values
 	donor_size=$1
 	donor_offset=$2
@@ -178,21 +179,22 @@ retile()
 	new_size=$(run display -p -t "$tile_target" "$dimension") || exit 1
 	remaining=$(run display -p -t "$tile_donor" "$dimension") || exit 1
 	[ "$((new_size + remaining + 1))" -eq "$donor_size" ] ||
-	    fail 'retiled pane did not share the donor allocation'
+	    fail 'the two panes did not fill the space left by the neighbour'
 	difference=$((new_size - remaining))
 	[ "$difference" -ge -1 ] && [ "$difference" -le 1 ] ||
-	    fail 'retiled allocation was not split in half'
+	    fail 'the two panes did not split the space evenly'
 	if [ "$tile_side" = before ]; then
 		new_offset=$donor_offset
 		donor_offset=$((donor_offset + new_size + 1))
 	else
 		new_offset=$((donor_offset + remaining + 1))
 	fi
-	check "$tile_target" "$allocation" "$new_size $new_offset $tile_cross"
-	check "$tile_donor" "$allocation" \
+	check "$tile_target" "$pane_format" "$new_size $new_offset $tile_cross"
+	check "$tile_donor" "$pane_format" \
 	    "$remaining $donor_offset $donor_cross"
 	after=$(rectangles $preserved_panes) || exit 1
-	[ "$after" = "$preserved" ] || fail 'retiling changed unrelated allocation'
+	[ "$after" = "$preserved" ] ||
+	    fail 'retiling moved or resized an unrelated pane'
 }
 
 for axis in h v; do
@@ -211,7 +213,7 @@ for axis in h v; do
 		cross_geometry='#{pane_width} #{pane_left}'
 		other_size=40
 	fi
-	allocation="$dimension $offset $cross_geometry"
+	pane_format="$dimension $offset $cross_geometry"
 	for operation in close exit float; do
 		test_case=temporary-split
 		reset
@@ -256,7 +258,7 @@ for axis in h v; do
 			release "$target" "$recipient" "$C" "$E"
 			shared=$(run display -p -t "$recipient" "$dimension $offset") ||
 			    exit 1
-			check "$D" "$allocation" "$shared $other_cross"
+			check "$D" "$pane_format" "$shared $other_cross"
 		done
 
 		# Removing the last tiled pane releases the subtree's space.
@@ -292,6 +294,60 @@ for axis in h v; do
 	done
 
 	operation=retile
+	# Remember the tiled sizes even when both panes in a nested split
+	# are floating and the layout is saved and reloaded.
+	for test_case in restore reload; do
+		three_panes
+		D=$(split "$B" "$cross" 17) || exit 1
+		before=$(geometry) || exit 1
+		run break-pane -Wd -s "$D"
+		run break-pane -Wd -s "$B"
+		if [ "$test_case" = reload ]; then
+			saved=$(run display -p '#{window_layout}') || exit 1
+			run select-layout "$saved"
+		fi
+		run join-pane -d -s "$B" -t "$B"
+		run join-pane -d -s "$D" -t "$D"
+		after=$(geometry) || exit 1
+		[ "$after" = "$before" ] || fail 'lost saved tiled sizes'
+	done
+
+	# Restore both saved sizes when retiling siblings in reverse order.
+	test_case=restore-siblings
+	three_panes
+	before=$(geometry) || exit 1
+	run break-pane -Wd -s "$B"
+	run break-pane -Wd -s "$C"
+	saved=$(run display -p '#{window_layout}') || exit 1
+	run select-layout "$saved"
+	run join-pane -d -s "$C" -t "$C"
+	run join-pane -d -s "$B" -t "$B"
+	after=$(geometry) || exit 1
+	[ "$after" = "$before" ] || fail 'lost the original tiled sizes'
+
+	# Closing the old neighbour invalidates the saved size, even on reload.
+	test_case=removed-neighbour
+	three_panes
+	run break-pane -Wd -s "$B"
+	run kill-pane -t "$A"
+	saved=$(run display -p '#{window_layout}') || exit 1
+	run select-layout "$saved"
+	remaining=$(run display -p -t "$C" "$dimension") || exit 1
+	run join-pane -d -s "$B" -t "$B"
+	check "$B" "$dimension" "$((remaining / 2))"
+	check "$C" "$dimension" "$(((remaining - 1) / 2))"
+
+	# A pane created floating has no previous tiled size.
+	test_case=new-float
+	three_panes
+	before=$(geometry) || exit 1
+	F=$(new_float "$B") || exit 1
+	run join-pane -d -s "$F" -t "$F"
+	run break-pane -Wd -s "$F"
+	after=$(geometry) || exit 1
+	[ "$after" = "$before" ] ||
+	    fail 'floating the new pane again changed another pane'
+
 	for neighbours in none leaves subtrees; do
 		for position in first middle last; do
 			test_case="$position-$neighbours"
@@ -324,7 +380,7 @@ for axis in h v; do
 		run break-pane -Wd -s "$target"
 		retile "$target" "$donor" "$side" "$C" "$E"
 		shared=$(run display -p -t "$donor" "$dimension $offset") || exit 1
-		check "$D" "$allocation" "$shared $other_cross"
+		check "$D" "$pane_format" "$shared $other_cross"
 	done
 
 	# Restoring the first tiled pane in a subtree also restores its parent.
@@ -340,7 +396,7 @@ for axis in h v; do
 	for tree in root nested; do
 		test_case="only-tiled-pane-$tree"
 		reset
-		full=$(run display -p -t "$A" "$allocation") || exit 1
+		full=$(run display -p -t "$A" "$pane_format") || exit 1
 		target=$A
 		if [ "$tree" = nested ]; then
 			B=$(split "$A" "$axis" 40) || exit 1
@@ -357,7 +413,7 @@ for axis in h v; do
 		fi
 		run join-pane -d -s "$target" -t "$target"
 		check "$target" '#{pane_floating_flag}' 0
-		check "$target" "$allocation" "$full"
+		check "$target" "$pane_format" "$full"
 		if [ "$tree" = nested ]; then
 			after=$(rectangles "$A" "$C") || exit 1
 			[ "$after" = "$before" ] || fail 'retiling moved floating panes'
