@@ -3,7 +3,10 @@
 # Verify palette and clipboard payload delivery with both OSC terminators,
 # fragmented replies and a separate Escape before the reply. Invalid payloads
 # must leave the request pending for a subsequent valid reply. Check that
-# foreground and background reports update the colours queried by a pane.
+# foreground and background reports update the colours queried by a pane, and
+# that queued local replies stay ordered behind pending requests and flush
+# when requests complete, expire, are discarded, or are cancelled across one
+# or more clients.
 
 PATH=/bin:/usr/bin
 TERM=screen
@@ -55,6 +58,17 @@ def read_until(fd, needle, timeout=5):
     raise RuntimeError("did not see terminal request %r in %r" %
         (needle, data))
 
+def drain(fd):
+    while True:
+        r, _, _ = select.select([fd], [], [], 0.01)
+        if fd not in r:
+            return
+        try:
+            if os.read(fd, 4096) == b"":
+                return
+        except (BlockingIOError, OSError):
+            return
+
 def wait_file(path, length, timeout=5):
     end = time.time() + timeout
     while time.time() < end:
@@ -73,11 +87,19 @@ def respawn(command, output):
         pass
     run("respawn-window", "-k", "-t", "requests:0", command)
 
-def wait_pane(expected, context):
+# Ask the terminal for a palette entry, queue DA1 behind it and record input.
+def query_and_record(idx, path, count):
+    return ("stty raw -echo; printf '\\033]4;%d;?\\033\\\\\\033[c'; "
+        "dd bs=1 count=%d 2>/dev/null >%s; exec cat -v" %
+        (idx, count, shlex.quote(path)))
+
+def wait_pane(expected, context, target="requests:0"):
     end = time.monotonic() + 5
-    while run("capture-pane", "-p").stdout.strip() != expected:
-        assert time.monotonic() < end, (context, "unexpected pane bytes",
-            run("capture-pane", "-p").stdout.strip())
+    while True:
+        got = run("capture-pane", "-p", "-t", target).stdout.strip()
+        if got == expected:
+            return
+        assert time.monotonic() < end, (context, "unexpected pane bytes", got)
         time.sleep(.01)
 
 def cleanup(pid=None):
@@ -190,6 +212,173 @@ try:
                     assert got == expected, (context, "colour not applied", got)
                     os.write(fd, b"Z")
                     wait_pane(b"Z", context)
+
+        image_support = run("display-message", "-p",
+            "#{image_support}").stdout.strip()
+        da1 = b"\033[?1;2;4;52c" if image_support == b"1" else b"\033[?1;2;52c"
+
+        # Queued local replies must stay behind an active request and flush
+        # immediately on completion.
+        expected = b"A\033]4;99;rgb:0101/0202/0303\033\\" + da1 + b"Z"
+        respawn(query_and_record(99, output, len(expected)), output)
+        read_until(fd, b"\033]4;99;?\033\\")
+        run("send-keys", "-t", "requests:0", "A")
+        os.write(fd, b"\033]4;99;rgb:0101/0202/0303\033\\Z")
+        got = wait_file(output, len(expected))
+        assert got == expected, ("queued-complete", expected, got)
+        os.write(fd, b"Z")
+        wait_pane(b"Z", ("queued-complete",))
+
+        # Discarding an unmatched earlier request must flush its pane's
+        # queued replies before handling a later matching reply.
+        expected = b"A" + da1 + b"\033]4;99;rgb:0101/0202/0303\033\\" + da1 + b"Z"
+        respawn("stty raw -echo min 1 time 50; "
+            "printf '\\033]4;98;?\\033\\\\\\033[c"
+            "\\033]4;99;?\\033\\\\\\033[c'; "
+            "dd bs=1 count=%d 2>/dev/null >%s; exec cat -v" %
+            (len(expected), shlex.quote(output)), output)
+        read_until(fd, b"\033]4;99;?\033\\")
+        run("send-keys", "-t", "requests:0", "A")
+        os.write(fd, b"\033]4;99;rgb:0101/0202/0303\033\\Z")
+        got = wait_file(output, len(expected))
+        assert got == expected, ("queued-discard", expected, got)
+        os.write(fd, b"Z")
+        wait_pane(b"Z", ("queued-discard",))
+
+        # An unmatched reply discards every request on this client. Both
+        # panes must get their queued DA1 between the two ordinary keys,
+        # before the client answers either pane's query.
+        expected = b"A" + da1 + b"Z"
+        second_output = os.path.join(directory, "second-reply")
+        run("set-window-option", "-t", "requests:0", "synchronize-panes", "on")
+        respawn(query_and_record(98, output, len(expected)), output)
+        read_until(fd, b"\033]4;98;?\033\\")
+        command = query_and_record(99, second_output, len(expected))
+        second = run("split-window", "-dP", "-F", "#{pane_id}", "-t",
+            "requests:0", command).stdout.strip()
+        read_until(fd, b"\033]4;99;?\033\\")
+        run("send-keys", "-t", "requests:0", "A")
+        os.write(fd, b"\033]4;97;rgb:0000/0000/0000\033\\Z")
+        for path in (output, second_output):
+            got = wait_file(path, len(expected))
+            assert got == expected, ("queued-unmatched", path, expected, got)
+        # The original replies now arrive too late. Only the key following
+        # them should reach either pane.
+        os.write(fd, b"\033]4;98;rgb:0101/0202/0303\033\\"
+            b"\033]4;99;rgb:0404/0505/0606\033\\X")
+        for target in ("requests:0", second):
+            wait_pane(b"X", ("late-after-discard", target), target)
+        run("kill-pane", "-t", second)
+        run("set-window-option", "-u", "-t", "requests:0", "synchronize-panes")
+
+        # When an earlier request expires while a later request is still
+        # unexpired, only the newly unblocked queued reply may flush.
+        expected = da1 + b"\033]4;99;rgb:0101/0202/0303\033\\" + da1
+        for attempt in range(3):
+            respawn("stty raw -echo min 1 time 50; "
+                "printf '\\033]4;98;?\\033\\\\'; sleep 0.3; "
+                "printf '\\033[c\\033]4;99;?\\033\\\\\\033[c'; "
+                "dd bs=1 count=%d 2>/dev/null >%s; exec cat -v" %
+                (len(expected), shlex.quote(output)), output)
+            read_until(fd, b"\033]4;99;?\033\\")
+            got = wait_file(output, len(da1))
+            if got != da1:
+                continue
+            os.write(fd, b"\033]4;99;rgb:0101/0202/0303\033\\")
+            got = wait_file(output, len(expected), timeout=1)
+            if got == expected:
+                break
+        else:
+            raise AssertionError(("queued-timer", expected, got))
+        os.write(fd, b"Z")
+        wait_pane(b"Z", ("queued-timer",))
+
+        # Completing a later request on a second client must leave an earlier
+        # pending request on the first client intact and hold the second
+        # reply and trailing DA1 in-place until the first request completes;
+        # detaching the second client must flush queued replies immediately.
+        run("set-option", "-g", "@active", "")
+        run("bind-key", "-n", "F12", "set-option", "-gF", "@active",
+            "#{client_name}")
+        fifo = os.path.join(directory, "fifo")
+        os.mkfifo(fifo)
+        def activate(client_fd, target):
+            os.write(client_fd, b"\033[24~")
+            end = time.monotonic() + 5
+            while True:
+                name = run("show-option", "-gv", "@active").stdout.strip()
+                if target(name):
+                    return name
+                assert time.monotonic() < end, "client did not activate"
+                time.sleep(.01)
+                os.write(client_fd, b"\033[24~")
+
+        pid2, fd2 = attach()
+        try:
+            end = time.monotonic() + 5
+            while len(run("list-clients").stdout.splitlines()) < 2:
+                assert time.monotonic() < end, "second client did not attach"
+                time.sleep(.05)
+            c1 = activate(fd, bool)
+            c2 = activate(fd2, lambda n: n and n != c1)
+
+            expected = (b"\033]4;98;rgb:0404/0505/0606\033\\" + da1 +
+                b"\033]4;99;rgb:0101/0202/0303\033\\" + da1)
+            for attempt in range(3):
+                activate(fd, lambda n: n == c1)
+                drain(fd)
+                drain(fd2)
+                respawn("stty raw -echo min 1 time 50; "
+                    "printf '\\033]4;98;?\\033\\\\\\033[c'; read x <%s; "
+                    "printf '\\033]4;99;?\\033\\\\\\033[c'; "
+                    "dd bs=1 count=%d 2>/dev/null >%s; exec cat -v" %
+                    (shlex.quote(fifo), len(expected), shlex.quote(output)),
+                    output)
+                read_until(fd, b"\033]4;98;?\033\\")
+
+                activate(fd2, lambda n: n == c2)
+                with open(fifo, "wb") as f:
+                    f.write(b"\n")
+                read_until(fd2, b"\033]4;99;?\033\\")
+
+                os.write(fd2, b"\033]4;99;rgb:0101/0202/0303\033\\")
+                time.sleep(.05)
+                with open(output, "rb") as f:
+                    got = f.read()
+                if got != b"":
+                    continue
+                os.write(fd, b"\033]4;98;rgb:0404/0505/0606\033\\")
+                got = wait_file(output, len(expected), timeout=1)
+                if got == expected:
+                    break
+            else:
+                raise AssertionError(("two-clients", expected, got))
+            os.write(fd2, b"Z")
+            wait_pane(b"Z", ("two-clients",))
+
+            # The detach hook sends Z after the server handles client loss.
+            # Waiting for the request timer would put DA1 after Z.
+            expected = b"A" + da1 + b"Z"
+            run("set-hook", "-g", "client-detached", "send-keys -t requests:0 Z")
+            respawn(query_and_record(99, output, len(expected)), output)
+            read_until(fd2, b"\033]4;99;?\033\\")
+            run("send-keys", "-t", "requests:0", "A")
+            os.kill(pid2, signal.SIGHUP)
+            os.waitpid(pid2, 0)
+            pid2 = None
+            os.close(fd2)
+            fd2 = None
+            got = wait_file(output, len(expected))
+            assert got == expected, ("queued-cancel", expected, got)
+        finally:
+            if pid2 is not None:
+                try:
+                    os.kill(pid2, signal.SIGHUP)
+                except ProcessLookupError:
+                    pass
+                os.waitpid(pid2, 0)
+            if fd2 is not None:
+                os.close(fd2)
 finally:
     cleanup(pid)
     os.close(fd)
