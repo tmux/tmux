@@ -1,4 +1,4 @@
-/* $OpenBSD: layout-custom.c,v 1.49 2026/12/14 17:10:56 nicm Exp $ */
+/* $OpenBSD: layout-custom.c,v 1.50 2026/12/15 11:04:02 nicm Exp $ */
 
 /*
  * Copyright (c) 2010 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -44,6 +44,8 @@
  *    "h": cell height
  *    "x": horizontal position
  *    "y": vertical position
+ *    "s": saved tiled geometry and parent generations before and after removal
+ *    "g": generation of this split, used when restoring a child
  *
  * If the cell is a node cell (with child cells), it additionally has:
  *    "c": array of child cells
@@ -331,10 +333,11 @@ static int
 layout_append_v2(struct layout_cell *lc, struct layout_string *ls)
 {
 	struct layout_cell	*lcchild;
+	struct layout_saved	*saved;
 	struct window_pane	*wp;
 	enum layout_type	 type;
 	char			 c;
-	u_int			 i, n, z;
+	u_int			 i, n, z, sx, sy;
 
 	if (lc == NULL)
 		return (-1);
@@ -349,9 +352,29 @@ layout_append_v2(struct layout_cell *lc, struct layout_string *ls)
 	else
 		return (-1);
 
+	sx = lc->g.sx;
+	sy = lc->g.sy;
+	if (sx == 0)
+		sx = PANE_MINIMUM;
+	if (sy == 0)
+		sy = PANE_MINIMUM;
 	layout_string_write(ls, "{\"t\":\"%c\",\"w\":%u,\"h\":%u,\"x\":%d"
-	    ",\"y\":%d", c, lc->g.sx, lc->g.sy, lc->g.xoff, lc->g.yoff);
+	    ",\"y\":%d", c, sx, sy, lc->g.xoff, lc->g.yoff);
+	saved = &lc->saved;
+	if (saved->g.sx != UINT_MAX && lc->parent != NULL) {
+		layout_string_write(ls, ",\"s\":{\"w\":%u,\"h\":%u,"
+		    "\"x\":%d,\"y\":%d,\"g\":%u,\"p\":%u}", saved->g.sx,
+		    saved->g.sy, saved->g.xoff, saved->g.yoff,
+		    saved->generation, saved->previous);
+	}
 	if (type != LAYOUT_WINDOWPANE) {
+		TAILQ_FOREACH(lcchild, &lc->cells, entry) {
+			if (lcchild->saved.g.sx != UINT_MAX) {
+				layout_string_write(ls, ",\"g\":%u",
+				    lc->generation);
+				break;
+			}
+		}
 		layout_string_write(ls, ",\"c\":[");
 		n = 0;
 		TAILQ_FOREACH(lcchild, &lc->cells, entry) {
@@ -675,6 +698,7 @@ layout_apply(struct window *w, struct layout_parse_ctx *pctx)
 			lcchild = wp->layout_cell;
 			TAILQ_REMOVE(&lcchild->parent->cells, lcchild, entry);
 			lcchild->parent = NULL;
+			lcchild->saved.g.sx = UINT_MAX;
 		}
 	}
 
@@ -939,6 +963,61 @@ fail:
 	return (-1);
 }
 
+/* Read the cell's saved tiled geometry and its parent's generations. */
+static int
+layout_parse_saved_geometry(struct json_node *node, struct layout_cell *lc,
+    char **cause)
+{
+	struct json_node	*object;
+	int64_t			 num;
+
+	if (json_find(node, "s") == NULL)
+		return (0);
+	if (json_find_object(node, "s", &object, cause) != 0)
+		return (-1);
+
+	if (json_find_number(object, "w", &num, cause) != 0)
+		return (-1);
+	if (num < PANE_MINIMUM || num > PANE_MAXIMUM)
+		goto invalid;
+	lc->saved.g.sx = num;
+
+	if (json_find_number(object, "h", &num, cause) != 0)
+		return (-1);
+	if (num < PANE_MINIMUM || num > PANE_MAXIMUM)
+		goto invalid;
+	lc->saved.g.sy = num;
+
+	if (json_find_number(object, "x", &num, cause) != 0)
+		return (-1);
+	if (num < -WINDOW_MAXIMUM || num > WINDOW_MAXIMUM)
+		goto invalid;
+	lc->saved.g.xoff = num;
+
+	if (json_find_number(object, "y", &num, cause) != 0)
+		return (-1);
+	if (num < -WINDOW_MAXIMUM || num > WINDOW_MAXIMUM)
+		goto invalid;
+	lc->saved.g.yoff = num;
+
+	if (json_find_number(object, "g", &num, cause) != 0)
+		return (-1);
+	if (num < 0 || num > UINT_MAX)
+		goto invalid;
+	lc->saved.generation = num;
+
+	if (json_find_number(object, "p", &num, cause) != 0)
+		return (-1);
+	if (num < 0 || num > UINT_MAX)
+		goto invalid;
+	lc->saved.previous = num;
+	return (0);
+
+invalid:
+	*cause = xstrdup("invalid saved tiled geometry");
+	return (-1);
+}
+
 /* Parse nodes into layout cells. */
 static struct layout_cell *
 layout_parse_json_layout(struct json_node *node, struct layout_cell *lcparent,
@@ -1058,6 +1137,18 @@ layout_parse_json_layout(struct json_node *node, struct layout_cell *lcparent,
 			member = json_array_next(member);
 		}
 	}
+
+	if (json_find(node, "g") != NULL) {
+		if (json_find_number(node, "g", &num, cause) != 0)
+			goto fail;
+		if (num < 0 || num > UINT_MAX) {
+			*cause = xstrdup("invalid split generation");
+			goto fail;
+		}
+		lc->generation = num;
+	}
+	if (layout_parse_saved_geometry(node, lc, cause) != 0)
+		goto fail;
 
 	return (lc);
 
