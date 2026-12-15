@@ -1,4 +1,4 @@
-/* $OpenBSD: cmd-break-pane.c,v 1.80 2026/12/15 11:04:02 nicm Exp $ */
+/* $OpenBSD: cmd-break-pane.c,v 1.81 2026/12/15 12:56:00 nicm Exp $ */
 
 /*
  * Copyright (c) 2009 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -19,6 +19,7 @@
 #include <sys/types.h>
 
 #include <stdlib.h>
+#include <string.h>
 
 #include "tmux.h"
 
@@ -103,6 +104,8 @@ cmd_break_pane_exec(struct cmd *self, struct cmdq_item *item)
 	struct window		*w = wl->window, *old_w = w;
 	char			*cause, *cp;
 	int			 idx = target->idx, before, old_idx = wl->idx;
+	struct layout_geometry	 floating;
+	int			 is_floating;
 	const char		*template, *name = args_get(args, 'n');
 
 	if (wp == w->modal) {
@@ -152,6 +155,10 @@ cmd_break_pane_exec(struct cmd *self, struct cmdq_item *item)
 		return (CMD_RETURN_ERROR);
 	}
 
+	is_floating = window_pane_is_floating(wp);
+	if (is_floating)
+		memcpy(&floating, &wp->layout_cell->g, sizeof floating);
+
 	TAILQ_REMOVE(&w->panes, wp, entry);
 	TAILQ_REMOVE(&w->z_index, wp, zentry);
 	server_client_remove_pane(wp);
@@ -181,6 +188,11 @@ cmd_break_pane_exec(struct cmd *self, struct cmdq_item *item)
 	wl = session_attach(dst_s, w, idx, &cause); /* can't fail */
 
 	layout_init(w, wp);
+	if (is_floating) {
+		wp->layout_cell->flags |= LAYOUT_CELL_FLOATING;
+		memcpy(&wp->layout_cell->g, &floating, sizeof floating);
+		layout_fix_panes(w, NULL);
+	}
 	wp->flags |= PANE_CHANGED;
 	colour_palette_from_option(&wp->palette, wp->options);
 
