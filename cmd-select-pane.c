@@ -191,7 +191,7 @@ cmd_select_pane_exec(struct cmd *self, struct cmdq_item *item)
 			    (~lastwp->flags & PANE_ZOOMED)) {
 				zwp = window_zoomed_pane(w);
 			}
-			window_redraw_active_switch(w, lastwp);
+			window_redraw_active_switch(w, lastwp, 1);
 			if (zwp != NULL) {
 				window_zoom_move(zwp, lastwp);
 				server_redraw_window(w);
@@ -268,15 +268,17 @@ cmd_select_pane_exec(struct cmd *self, struct cmdq_item *item)
 		return (CMD_RETURN_NORMAL);
 	}
 
-	if (wp == w->active && !window_pane_is_unzoomed_float(wp))
+	if (wp == w->active) {
+		window_redraw_active_switch(w, wp, 1);
 		return (CMD_RETURN_NORMAL);
+	}
 	if (w->modal != NULL && wp != w->modal)
 		visible = 1;
 	else
 		visible = window_pane_is_visible(wp);
 	if (!visible && Zflag && (~wp->flags & PANE_ZOOMED))
 		zwp = window_zoomed_pane(w);
-	window_redraw_active_switch(w, wp);
+	window_redraw_active_switch(w, wp, 1);
 	if (zwp != NULL) {
 		window_zoom_move(zwp, wp);
 		server_redraw_window(w);

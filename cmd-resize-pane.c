@@ -220,7 +220,7 @@ cmd_resize_pane_mouse_update(__unused struct cmd *self, struct cmdq_item *item)
 		return (CMD_RETURN_NORMAL);
 	}
 
-	window_redraw_active_switch(w, wp);
+	window_redraw_active_switch(w, wp, 1);
 	window_set_active_pane(w, wp, 1);
 
 	c->tty.mouse_drag_update = cmd_resize_pane_mouse_resize_move_floating;

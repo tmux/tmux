@@ -65,10 +65,11 @@ cmd_swap_pane_select(struct window *w, struct window_pane *wp, int keep_zoom)
 	if (keep_zoom) {
 		if (!window_pane_is_visible(wp))
 			wp = window_get_top_pane(w, NULL);
-		if (wp != NULL)
-			window_focus_pane(w, wp, 1);
+		if (wp == NULL)
+			return;
 	} else
-		window_set_active_pane(w, wp, 1);
+		window_redraw_active_switch(w, wp, 1);
+	window_set_active_pane(w, wp, 1);
 }
 
 static enum cmd_retval

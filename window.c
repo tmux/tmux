@@ -73,8 +73,6 @@ static struct window_pane *window_pane_create(struct window *, u_int, u_int,
 static void	window_pane_destroy(struct window_pane *);
 static void	window_pane_free(struct window_pane *);
 static void	window_pane_scrollbar_timer(int, short, void *);
-static int	window_activate_pane(struct window *, struct window_pane *, int,
-		    int);
 static void	window_pane_full_size_offset(struct window_pane *, int *, int *,
 		    u_int *, u_int *);
 
@@ -745,24 +743,8 @@ window_pane_update_focus(struct window_pane *wp)
 	}
 }
 
-/* Select a pane and raise it when explicit selection requires it. */
 int
 window_set_active_pane(struct window *w, struct window_pane *wp, int notify)
-{
-	return (window_activate_pane(w, wp, notify, 1));
-}
-
-/* Make a pane active without raising it, as when the mouse moves onto it. */
-int
-window_focus_pane(struct window *w, struct window_pane *wp, int notify)
-{
-	return (window_activate_pane(w, wp, notify, 0));
-}
-
-/* Activate a pane, raising ordinary floats only for explicit selection. */
-static int
-window_activate_pane(struct window *w, struct window_pane *wp, int notify,
-    int raise)
 {
 	struct window_pane *lastwp;
 	int		    unzoomed = 0;
@@ -771,11 +753,8 @@ window_activate_pane(struct window *w, struct window_pane *wp, int notify,
 
 	if (w->modal != NULL && wp != w->modal)
 		return (0);
-	if (wp == w->active && window_pane_is_visible(wp)) {
-		if (raise && window_pane_is_unzoomed_float(wp))
-			window_raise_pane(wp);
+	if (wp == w->active && window_pane_is_visible(wp))
 		return (0);
-	}
 	if (!window_pane_is_visible(wp)) {
 		/*
 		 * The pane is covered by a zoomed pane. A tiled pane that is
@@ -790,8 +769,7 @@ window_activate_pane(struct window *w, struct window_pane *wp, int notify,
 			window_unzoom(w, 1);
 			unzoomed = 1;
 		}
-	} else if (raise && window_pane_is_unzoomed_float(wp))
-		window_raise_pane(wp);
+	}
 
 	lastwp = w->active;
 
@@ -836,13 +814,18 @@ window_pane_get_palette(struct window_pane *wp, int c)
 }
 
 void
-window_redraw_active_switch(struct window *w, struct window_pane *wp)
+window_redraw_active_switch(struct window *w, struct window_pane *wp, int raise)
 {
 	struct grid_cell	*gc1, *gc2;
 	int			 c1, c2;
 
 	if (w->modal != NULL && wp != w->modal)
 		return;
+	if (raise &&
+	    window_pane_is_unzoomed_float(wp) &&
+	    wp != TAILQ_FIRST(&w->z_index) &&
+	    window_pane_is_visible(wp))
+		window_raise_pane(wp);
 	if (wp == w->active)
 		return;
 
@@ -1160,7 +1143,7 @@ window_fix_pane_focus(struct window *w)
 	if (w->active != NULL && !window_pane_is_visible(w->active)) {
 		wp = window_get_top_pane(w, NULL);
 		if (wp != NULL)
-			window_focus_pane(w, wp, 1);
+			window_set_active_pane(w, wp, 1);
 	}
 }
 
@@ -1171,7 +1154,7 @@ window_reconcile_panes(struct window *w, struct window_pane *preferred)
 	layout_fix_offsets(w);
 	layout_fix_panes(w, NULL);
 	if (preferred != NULL && window_pane_is_visible(preferred))
-		window_focus_pane(w, preferred, 1);
+		window_set_active_pane(w, preferred, 1);
 	window_fix_pane_focus(w);
 	redraw_invalidate_scene(w);
 }

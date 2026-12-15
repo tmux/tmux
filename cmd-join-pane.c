@@ -322,7 +322,7 @@ cmd_join_pane_mouse_update(struct cmdq_item *item)
 		return (CMD_RETURN_NORMAL);
 
 	w = wl->window;
-	window_redraw_active_switch(w, wp);
+	window_redraw_active_switch(w, wp, 1);
 	window_set_active_pane(w, wp, 1);
 
 	c->tty.mouse_drag_update = cmd_join_pane_mouse_move;
@@ -687,12 +687,12 @@ cmd_join_pane_exec(struct cmd *self, struct cmdq_item *item)
 	layout_make_leaf(lc, src_wp);
 	colour_palette_from_option(&src_wp->palette, src_wp->options);
 
-	if (!args_has(args, 'd') && !window_pane_is_visible(src_wp)) {
+	if (!args_has(args, 'd')) {
 		/* Selecting a covered tiled pane reports its own unzoom. */
+		if (!window_pane_is_visible(src_wp))
+			was_zoomed = 0;
 		window_set_active_pane(dst_w, src_wp, 1);
-		was_zoomed = 0;
-	} else if (!args_has(args, 'd'))
-		window_focus_pane(dst_w, src_wp, 1);
+	}
 	window_reconcile_panes(dst_w, NULL);
 	if (src_w != dst_w && src_w->layout_root != NULL)
 		window_reconcile_panes(src_w, NULL);

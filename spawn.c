@@ -623,7 +623,7 @@ complete:
 	}
 	if (sc->flags & SPAWN_MODAL) {
 		w->modal = new_wp;
-		window_redraw_active_switch(w, new_wp);
+		window_redraw_active_switch(w, new_wp, 1);
 		if (sc->flags & SPAWN_NONOTIFY)
 			window_set_active_pane(w, new_wp, 0);
 		else
