@@ -3,6 +3,8 @@
 # The cursor must not be drawn for a hidden active pane, for example in the
 # middle of an empty desktop after "show desktop" with every other pane hidden.
 
+. ./regress-common.inc
+
 PATH=/bin:/usr/bin
 TERM=screen
 
@@ -45,7 +47,7 @@ b=$($TMUX split-window -dPF '#{pane_id}' 'cat') || exit 1
 f=$($TMUX new-pane -dPF '#{pane_id}' -x 20 -y 4 -X 20 -Y 2 'cat') || exit 1
 
 $TMUX2 new-session -d -x 60 -y 12 "$TMUX attach -t inner" || exit 1
-sleep 1
+wait_for_clients 1 $TMUX || fail "attach failed"
 OUTER=$($TMUX2 list-panes -F '#{pane_id}' | head -1)
 [ -n "$OUTER" ] || fail "No outer pane."
 
@@ -61,6 +63,22 @@ for p in "$a" "$b" "$f"; do
 	    fail "$p is not hidden"
 done
 cursor 0
+
+# Client input stops at tmux. Both root and prefix bindings still work.
+$TMUX bind-key -n F2 set-option -g @root yes || fail "root binding"
+$TMUX bind-key q set-option -g @prefix yes || fail "prefix binding"
+$TMUX2 send-keys hidden Enter || fail "typing"
+$TMUX2 send-keys -l "$(printf '\033[200~pasted\033[201~')" || fail "paste"
+$TMUX2 send-keys F2 C-b q || fail "bindings"
+wait_for_output yes $TMUX show-options -gv @prefix || fail "prefix"
+wait_for_output yes $TMUX show-options -gv @root || fail "root"
+$TMUX send-keys -t "$b" direct Enter || fail "targeted input"
+wait_for_text direct $TMUX capture-pane -pt "$b" || fail "direct input"
+for p in "$a" "$b" "$f"; do
+	if $TMUX capture-pane -pt "$p" | grep -Eq 'hidden|pasted'; then
+		fail "input reached hidden pane $p"
+	fi
+done
 
 # Showing a pane brings the cursor back.
 $TMUX select-pane -t "$b" || fail "select failed"

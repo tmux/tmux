@@ -67,35 +67,36 @@ static void
 cmd_resize_pane_show_desktop(struct window *w)
 {
 	struct window_pane	*wp;
-	int			 shown = 0, zoomed;
+	int			 changed = 0, zoomed;
 
-	for (zoomed = 0; zoomed <= 1 && !shown; zoomed++) {
+	for (zoomed = 0; zoomed <= 1 && !changed; zoomed++) {
 		TAILQ_FOREACH(wp, &w->panes, entry) {
 			if (~wp->flags & PANE_DESKTOP_UNHIDE)
 				continue;
 			if (zoomed != ((wp->flags & PANE_ZOOMED) != 0))
 				continue;
-			window_show_pane(wp);
-			shown = 1;
+			window_restore_pane(wp);
+			changed = 1;
 		}
 	}
-	if (shown) {
-		/* Do not leave the active pane covered by a pane just shown. */
-		if (!window_pane_is_visible(w->active)) {
-			wp = window_get_top_pane(w, NULL);
-			if (wp != NULL)
-				window_set_active_pane(w, wp, 1);
+	if (!changed) {
+		TAILQ_FOREACH(wp, &w->panes, entry) {
+			if (wp == w->modal ||
+			    (wp->flags & PANE_HIDDEN) ||
+			    !window_pane_is_floating(wp)) {
+				continue;
+			}
+			window_mark_pane_hidden(wp);
+			wp->flags |= PANE_DESKTOP_UNHIDE;
+			changed = 1;
 		}
-		return;
 	}
 
-	TAILQ_FOREACH(wp, &w->panes, entry) {
-		if (wp == w->modal || (wp->flags & PANE_HIDDEN))
-			continue;
-		if (!window_pane_is_floating(wp))
-			continue;
-		window_hide_pane(wp, 1);
-		wp->flags |= PANE_DESKTOP_UNHIDE;
+	/* Update focus and notify listeners once for the whole step. */
+	if (changed) {
+		window_reconcile_panes(w, NULL);
+		events_fire_window("window-layout-changed", w);
+		server_redraw_window(w);
 	}
 }
 
@@ -133,7 +134,6 @@ cmd_resize_pane_exec(struct cmd *self, struct cmdq_item *item)
 
 	if (args_has(args, 'C')) {
 		cmd_resize_pane_show_desktop(w);
-		server_redraw_window(w);
 		return (CMD_RETURN_NORMAL);
 	}
 	if (args_has(args, 'h')) {
@@ -150,6 +150,8 @@ cmd_resize_pane_exec(struct cmd *self, struct cmdq_item *item)
 			}
 		} else
 			window_show_last_hidden_pane(w, !args_has(args, 'd'));
+		if (args_has(args, 'd'))
+			window_fix_pane_focus(w);
 		return (CMD_RETURN_NORMAL);
 	}
 	if (args_has(args, 'Z')) {
@@ -166,8 +168,10 @@ cmd_resize_pane_exec(struct cmd *self, struct cmdq_item *item)
 		cmdq_error(item, "pane is zoomed");
 		return (CMD_RETURN_ERROR);
 	}
-	if (!window_pane_is_floating(wp) && (wp->flags & PANE_HIDDEN))
+	if (!window_pane_is_floating(wp) && (wp->flags & PANE_HIDDEN)) {
 		window_show_pane(wp);
+		window_fix_pane_focus(w);
+	}
 
 	if (args_has(args, 'x')) {
 		x = args_percentage(args, 'x', 0, PANE_MAXIMUM, w->sx, &cause);

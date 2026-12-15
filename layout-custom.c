@@ -54,6 +54,7 @@
  * it additionally has:
  *    "I": pane ID as %n (currently ignored on parse)
  *    "l": index into last panes list if visited and not the active pane
+ *    "H": true if hidden
  *    "a": true if the active pane
  *    "i": pane index
  *    "z": z-index among floating panes in the unzoomed layout
@@ -98,6 +99,8 @@ struct layout_parse_ctx {
 	struct layout_parse_cell_ctx	 *cctxs;
 };
 
+static struct layout_cell	*layout_custom_copy_layout(struct layout_cell *,
+				     int);
 static struct layout_cell	*layout_find_bottomright(struct layout_cell *);
 static u_short			 layout_checksum(const char *);
 static int			 layout_append(struct layout_cell *,
@@ -333,8 +336,21 @@ layout_dump_visible(struct window *w, int flags)
 	struct layout_cell	*root, *lc;
 	char			*out;
 
-	if (zwp == NULL)
-		return (layout_dump(w, w->layout_root, flags));
+	if (zwp == NULL) {
+		/* Only copy the tree when hidden panes need filtering. */
+		TAILQ_FOREACH(wp, &w->panes, entry) {
+			if (wp->flags & PANE_HIDDEN)
+				break;
+		}
+		if (wp == NULL || (flags & LAYOUT_CUSTOM_OLD_FORMAT)) {
+			out = layout_dump(w, w->layout_root, flags);
+			return (out);
+		}
+		root = layout_custom_copy_layout(w->layout_root, 1);
+		out = layout_dump(w, root, flags);
+		layout_free_cell(root, 0);
+		return (out);
+	}
 
 	root = layout_create_cell(NULL);
 	layout_set_size(root, w->sx, w->sy, 0, 0);
@@ -513,22 +529,17 @@ layout_append_v1(struct layout_cell *lc, struct layout_string *ls)
 	return (0);
 }
 
-/*
- * Copies the part of a layout that is shown, which leaves out hidden tiled
- * panes and, unless asked to keep them, floating panes. Only populates what is
- * necessary to dump a layout string.
- */
+/* Copy visible cells, omitting floats for legacy layouts. */
 static struct layout_cell *
-layout_custom_copy_layout(struct layout_cell *lc, int keep_floating)
+layout_custom_copy_layout(struct layout_cell *lc, int floats)
 {
 	struct layout_cell	*lcchild, *lcnewchild, *lconly;
 	struct layout_cell	*lcnew;
 
 	if (lc->type == LAYOUT_WINDOWPANE) {
-		if (lc->flags & LAYOUT_CELL_FLOATING) {
-			if (!keep_floating)
-				return (NULL);
-		} else if (lc->wp != NULL && (lc->wp->flags & PANE_HIDDEN))
+		if (lc->wp != NULL && (lc->wp->flags & PANE_HIDDEN))
+			return (NULL);
+		if (!floats && (lc->flags & LAYOUT_CELL_FLOATING))
 			return (NULL);
 	}
 
@@ -536,19 +547,9 @@ layout_custom_copy_layout(struct layout_cell *lc, int keep_floating)
 
 	lcnew->type = lc->type;
 	lcnew->flags = lc->flags;
-	lcnew->generation = lc->generation;
-	lcnew->zoom_order = lc->zoom_order;
-	memcpy(&lcnew->saved, &lc->saved, sizeof lcnew->saved);
 	if (lc->type == LAYOUT_WINDOWPANE)
 		lcnew->wp = lc->wp;
 	memcpy(&lcnew->g, &lc->g, sizeof lcnew->g);
-	if (lc->wp != NULL && lc->wp->layout_cell == lc &&
-	    (lc->wp->flags & PANE_ZOOMED)) {
-		if (~lc->flags & LAYOUT_CELL_ZOOMEDTILED)
-			memcpy(&lcnew->g, &lc->fg, sizeof lcnew->g);
-		else if (lc->parent != NULL)
-			memcpy(&lcnew->g, &lc->saved.g, sizeof lcnew->g);
-	}
 
 	switch (lc->type) {
 	case LAYOUT_WINDOWPANE:
@@ -556,8 +557,7 @@ layout_custom_copy_layout(struct layout_cell *lc, int keep_floating)
 	case LAYOUT_TOPBOTTOM:
 	case LAYOUT_LEFTRIGHT:
 		TAILQ_FOREACH(lcchild, &lc->cells, entry) {
-			lcnewchild = layout_custom_copy_layout(lcchild,
-			    keep_floating);
+			lcnewchild = layout_custom_copy_layout(lcchild, floats);
 			if (lcnewchild == NULL)
 				continue;
 			TAILQ_INSERT_TAIL(&lcnew->cells, lcnewchild, entry);
@@ -581,13 +581,13 @@ layout_custom_copy_layout(struct layout_cell *lc, int keep_floating)
 	return (lcnew);
 }
 
-/* Omit hidden tiles and, for legacy layouts, floating panes. */
+/* Create a compatibility layout for dumping a V1 layout string. */
 static struct layout_cell *
-layout_custom_create_compat(struct layout_cell *lcroot, int keep_floating)
+layout_custom_create_compat(struct layout_cell *lcroot)
 {
 	struct layout_cell	*lccompat;
 
-	lccompat = layout_custom_copy_layout(lcroot, keep_floating);
+	lccompat = layout_custom_copy_layout(lcroot, 0);
 	if (lccompat != NULL && layout_cell_is_tiled(lccompat)) {
 		lccompat->g.xoff = 0;
 		lccompat->g.yoff = 0;
@@ -603,24 +603,17 @@ layout_append(struct layout_cell *lcroot, struct layout_string *ls, int flags)
 	struct layout_cell	*lccompat;
 	int			 result;
 
-	if (flags & LAYOUT_CUSTOM_OLD_FORMAT) {
-		if (!layout_cell_is_tiled(lcroot) &&
-		    !layout_cell_has_tiled_child(lcroot)) {
-			return (-1);
-		}
-		lccompat = layout_custom_create_compat(lcroot, 0);
-		result = layout_append_v1(lccompat, ls);
-		layout_free_cell(lccompat, 0);
-	} else {
-		lccompat = layout_custom_create_compat(lcroot, 1);
-		if (lccompat == NULL)
-			result = layout_append_v2(lcroot, ls);
-		else {
-			result = layout_append_v2(lccompat, ls);
-			layout_free_cell(lccompat, 0);
-		}
+	if (~flags & LAYOUT_CUSTOM_OLD_FORMAT) {
+		result = layout_append_v2(lcroot, ls);
+		return (result);
 	}
-
+	if (!layout_cell_is_tiled(lcroot) &&
+	    !layout_cell_has_tiled_child(lcroot)) {
+		return (-1);
+	}
+	lccompat = layout_custom_create_compat(lcroot);
+	result = layout_append_v1(lccompat, ls);
+	layout_free_cell(lccompat, 0);
 	return (result);
 }
 
@@ -674,7 +667,7 @@ layout_parse(struct window *w, const char *input, char **cause)
 	struct layout_cell	*lcchild, *lc;
 	struct layout_parse_ctx	*pctx;
 	u_int			 npanes, ncells, sx = 0, sy = 0;
-	int			 with_floating;
+	int			 modal = -1, with_floating;
 
 	/* Build the layout. */
 	pctx = xcalloc(1, sizeof *pctx);
@@ -689,6 +682,8 @@ layout_parse(struct window *w, const char *input, char **cause)
 	/* Check this window will fit into the layout. */
 	npanes = 0;
 	TAILQ_FOREACH(wp, &w->panes, entry) {
+		if (wp == w->modal)
+			modal = npanes;
 		lcchild = wp->layout_cell;
 		if (with_floating ||
 		    !window_pane_is_floating(wp) ||
@@ -725,6 +720,16 @@ layout_parse(struct window *w, const char *input, char **cause)
 			goto fail;
 		}
 		layout_destroy_cell(NULL, lcchild, &pctx->root);
+	}
+
+	/* Match cells to panes by index before replacing the old layout. */
+	if (with_floating) {
+		qsort(pctx->cctxs, pctx->size, sizeof pctx->cctxs[0],
+		    layout_parse_index_cmp);
+		if (modal != -1 && pctx->cctxs[modal].hidden) {
+			*cause = xstrdup("cannot hide modal pane");
+			goto fail;
+		}
 	}
 
 	lc = pctx->root;
@@ -843,13 +848,15 @@ layout_assign_from_ctx(struct window *w, struct layout_parse_ctx *pctx)
 	struct window_pane	*wp;
 	int			 i;
 
-	qsort(pctx->cctxs, pctx->size, sizeof pctx->cctxs[0],
-	    layout_parse_index_cmp);
-
 	wp = TAILQ_FIRST(&w->panes);
 	for (i = 0; i < pctx->size; i++) {
 		lc = pctx->cctxs[i].lc;
 		layout_make_leaf(lc, wp);
+		if (pctx->cctxs[i].hidden) {
+			if (pctx->cctxs[i].zindex == INT_MAX)
+				lc->flags &= ~LAYOUT_CELL_FLOATING;
+			window_mark_pane_hidden(wp);
+		}
 		wp = TAILQ_NEXT(wp, entry);
 	}
 }
@@ -1265,6 +1272,10 @@ layout_parse_json_layout(struct json_node *node, struct layout_cell *lcparent,
 			if (json_find_boolean(node, "H", &boolean, cause) != 0)
 				goto fail;
 			hidden = boolean;
+
+			/* Skip hidden tiles during geometry checks. */
+			if (hidden)
+				lc->flags |= LAYOUT_CELL_FLOATING;
 		}
 
 		layout_parse_add_cctx(pctx, lc, active, last, index, zindex,
@@ -1421,14 +1432,6 @@ layout_parse_apply_ctx(struct window *w, struct layout_parse_ctx *pctx)
 			TAILQ_INSERT_HEAD(&w->z_index, wp, zentry);
 	}
 	window_fix_pane_zindex(w);
-	redraw_invalidate_scene(w);
-
-	for (i = 0; i < pctx->size; i++) {
-		cctx = &pctx->cctxs[i];
-		wp = cctx->lc->wp;
-		if (cctx->hidden && window_pane_is_floating(wp))
-			window_hide_pane(wp, 1);
-	}
 
 	/* Set the active pane. */
 	for (i = 0; i < pctx->size; i++) {
@@ -1437,6 +1440,13 @@ layout_parse_apply_ctx(struct window *w, struct layout_parse_ctx *pctx)
 			active = cctx->lc->wp;
 			break;
 		}
+	}
+
+	/* Keep the saved command target if the desktop is empty. */
+	if (active != NULL &&
+	    (active->flags & PANE_HIDDEN) &&
+	    window_get_top_pane(w, NULL) == NULL) {
+		w->active = active;
 	}
 	window_update_panes(w, active);
 
