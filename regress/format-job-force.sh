@@ -20,24 +20,15 @@ TMUX2="$TEST_TMUX -LtestB$$ -f/dev/null"
 
 trap 'stop_servers; rm -rf "$OUT"' 0 1 15
 cap() { $TMUX2 capture-pane -pt outer:0.0 -S7 -E7; }
-done_count() {
-	cap | sed -n "s/.*done:$1:\([0-9][0-9]*\).*/\1/p"
-}
-done_gt() {
-	n=$(done_count "$1")
-	[ -n "$n" ] && [ "$n" -gt "$2" ]
-}
 
 : >"$OUT/starts"
 cat >"$OUT/job.sh" <<EOF
 #!/bin/sh
 printf '%s\n' "\$1" >>"$OUT/starts"
-count=\$(wc -l <"$OUT/starts")
-count=\$((count + 0))
 printf '%s\n' "\$\$" >"$OUT/pid_\$1.tmp"
 mv "$OUT/pid_\$1.tmp" "$OUT/pid_\$1"
 while [ ! -f "$OUT/gate_\$1" ]; do sleep 0.05; done
-printf 'done:%s:%s' "\$1" "\$count"
+printf 'done:%s' "\$1"
 EOF
 chmod +x "$OUT/job.sh"
 
@@ -62,29 +53,24 @@ kill -0 "$pid_a" 2>/dev/null || exit 1
 # Changing the expanded command kills the running job and starts the new one.
 : >"$OUT/gate_A"
 wait_for_exit "$pid_a" || exit 1
-wait_for_text 'seq=S2 done:A:' cap || exit 1
+wait_for_text 'seq=S2 done:A' cap || exit 1
 $TMUX set -g @tag B \; refresh-client -S || exit 1
 wait_until test -f "$OUT/pid_B" || exit 1
 pid_b=$(cat "$OUT/pid_B")
 : >"$OUT/gate_C"
 $TMUX set -g @tag C \; refresh-client -S || exit 1
 wait_for_exit "$pid_b" || exit 1
-wait_until done_gt C 0 || exit 1
+wait_for_text 'seq=S2 done:C' cap || exit 1
 
-# Start a new command and force it to run again after it finishes. Retry if
-# the clock ticked between the two runs, since an ordinary redraw can then
-# start the job too.
-for attempt in 1 2 3 4 5; do
-	tag=idle$attempt
-	: >"$OUT/gate_$tag"
-	second=$(date +%s)
-	$TMUX set -g @tag "$tag" \; refresh-client -S || exit 1
-	wait_until done_gt "$tag" 0 || exit 1
-	first=$(done_count "$tag")
-	$TMUX refresh-client -S || exit 1
-	wait_until done_gt "$tag" "$first" || exit 1
-	[ "$(date +%s)" = "$second" ] && exit 0
-done
-
-echo "could not observe two runs in the same second" >&2
-exit 1
+# Ordinary redraws can start an unchanged job at most once per clock second.
+# Force redraws until there are more starts than seconds in the interval.
+: >"$OUT/idle"
+start=$(date +%s)
+$TMUX set -g 'status-format[0]' "#(echo x >>$OUT/idle)" || exit 1
+force_idle_job() {
+	$TMUX refresh-client -S || return 1
+	runs=$(wc -l <"$OUT/idle")
+	now=$(date +%s)
+	[ "$runs" -gt "$((now - start + 1))" ]
+}
+wait_until force_idle_job
