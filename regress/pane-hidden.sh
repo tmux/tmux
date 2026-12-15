@@ -121,7 +121,7 @@ hidden "$A" 0
 hidden "$B" 0
 same_layout "$A"
 
-# A floating pane keeps its geometry and stacking position.
+# Hiding preserves the z-index. Selecting the pane raises it.
 reset
 X=$(run new-pane -dPF '#{pane_id}' -t "$A" -x 20 -y 8 -X 8 -Y 3 '') || exit 1
 Y=$(run new-pane -dPF '#{pane_id}' -t "$A" -x 20 -y 8 -X 30 -Y 6 '') || exit 1
@@ -130,12 +130,28 @@ gx=$(run display-message -p -t "$X" \
 zx=$(run display-message -p -t "$X" '#{pane_z}')
 run resize-pane -h -t "$X"
 hidden "$X" 1
+check "$X" '#{pane_z}' "$zx"
 check "$X" '#{pane_floating_flag}' 1
 run select-pane -t "$X"
 hidden "$X" 0
 check "$X" '#{pane_active}' 1
 geometry "$X" "$gx"
 check "$Y" '#{pane_z}' 1
+
+# Unhiding an ordinary floating pane respects always-on-top panes.
+reset
+X=$(run new-pane -AdPF '#{pane_id}' '') || exit 1
+Y=$(run new-pane -dPF '#{pane_id}' '') || exit 1
+run resize-pane -h -t "$Y"
+run resize-pane -H
+check "$Y" '#{pane_active}:#{pane_z}' 1:1
+check "$X" '#{pane_z}' 0
+run resize-pane -C
+hidden "$X" 1
+hidden "$Y" 1
+run resize-pane -C
+check "$X" '#{pane_hidden_flag}:#{pane_z}' 0:0
+check "$Y" '#{pane_hidden_flag}:#{pane_z}' 0:1
 
 # A zoomed pane stays zoomed while hidden and when shown.
 reset

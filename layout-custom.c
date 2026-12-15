@@ -799,7 +799,7 @@ layout_apply(struct window *w, struct layout_parse_ctx *pctx)
 			window_unzoom(w, 0);
 		TAILQ_FOREACH(wp, &w->panes, entry) {
 			if (!window_pane_is_floating(wp)) {
-				wp->flags &= ~(PANE_HIDDEN|PANE_DESKTOP_UNHIDE);
+				wp->flags &= ~(PANE_HIDDEN|PANE_DESKTOPUNHIDE);
 				continue;
 			}
 			lcchild = wp->layout_cell;
@@ -811,7 +811,7 @@ layout_apply(struct window *w, struct layout_parse_ctx *pctx)
 		/* Version 2 specifies which panes to zoom in the new layout. */
 		TAILQ_FOREACH(wp, &w->panes, entry) {
 			wp->flags &= ~PANE_ZOOMED;
-			wp->flags &= ~(PANE_HIDDEN|PANE_DESKTOP_UNHIDE);
+			wp->flags &= ~(PANE_HIDDEN|PANE_DESKTOPUNHIDE);
 		}
 	}
 

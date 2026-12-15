@@ -105,7 +105,7 @@ cmd_split_window_exec(struct cmd *self, struct cmdq_item *item)
 		is_floating = !args_has(args, 'L');
 	else {
 		hidden_flags = wp->flags &
-		    (PANE_HIDDEN|PANE_DESKTOP_UNHIDE);
+		    (PANE_HIDDEN|PANE_DESKTOPUNHIDE);
 		unzoom = !!(wp->flags & PANE_ZOOMED);
 		is_floating = window_pane_is_floating(wp) &&
 		    (~wp->layout_cell->flags & LAYOUT_CELL_ZOOMEDTILED);
