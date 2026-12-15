@@ -1069,11 +1069,20 @@ window_raise_pane(struct window_pane *wp)
 	redraw_invalidate_scene(w);
 }
 
+/* Record a hidden pane in the order used by resize-pane -H. */
+void
+window_mark_pane_hidden(struct window_pane *wp)
+{
+	static uint64_t	 next_hidden;
+
+	wp->flags |= PANE_HIDDEN;
+	wp->layout_cell->hidden_point = ++next_hidden;
+}
+
 /* Hide a pane, optionally moving focus to the exposed top of the stack. */
 void
 window_hide_pane(struct window_pane *wp, int refocus)
 {
-	static uint64_t		 next_hidden;
 	struct window		*w = wp->window;
 	struct layout_cell	*lc = wp->layout_cell;
 	struct window_pane	*top;
@@ -1082,10 +1091,11 @@ window_hide_pane(struct window_pane *wp, int refocus)
 		return;
 	if (layout_cell_is_tiled(lc))
 		layout_remove_tiled_cell(w, lc);
-	wp->flags |= PANE_HIDDEN;
-	lc->hidden_point = ++next_hidden;
-	layout_fix_offsets(w);
-	layout_fix_panes(w, NULL);
+	window_mark_pane_hidden(wp);
+	if (!window_pane_is_floating(wp)) {
+		layout_fix_offsets(w);
+		layout_fix_panes(w, NULL);
+	}
 
 	if (refocus && wp == w->active) {
 		top = window_get_top_pane(w, wp);
@@ -1105,22 +1115,22 @@ window_hide_zoomed(struct window *w)
 
 	TAILQ_FOREACH(wp, &w->panes, entry) {
 		if ((wp->flags & PANE_ZOOMED) && (~wp->flags & PANE_HIDDEN)) {
-			window_hide_pane(wp, 0);
+			window_mark_pane_hidden(wp);
 			wp->flags |= PANE_DESKTOP_UNHIDE;
 		}
 	}
+	redraw_invalidate_scene(w);
+	events_fire_window("window-layout-changed", w);
 }
 
-/* Restore a pane's visibility without selecting or raising it. */
+/* Restore a hidden pane to the layout before updating the window. */
 void
-window_show_pane(struct window_pane *wp)
+window_restore_pane(struct window_pane *wp)
 {
 	struct window		*w = wp->window;
 	struct layout_cell	*lc = wp->layout_cell;
 	int			 tiled;
 
-	if (~wp->flags & PANE_HIDDEN)
-		return;
 	tiled = !window_pane_is_floating(wp);
 	if (tiled)
 		lc->flags |= LAYOUT_CELL_FLOATING;
@@ -1128,6 +1138,17 @@ window_show_pane(struct window_pane *wp)
 	lc->hidden_point = 0;
 	if (tiled)
 		layout_insert_tiled_cell(w, lc);
+}
+
+/* Show one pane without selecting or raising it. */
+void
+window_show_pane(struct window_pane *wp)
+{
+	struct window	*w = wp->window;
+
+	if (~wp->flags & PANE_HIDDEN)
+		return;
+	window_restore_pane(wp);
 	layout_fix_offsets(w);
 	layout_fix_panes(w, NULL);
 

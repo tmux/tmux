@@ -1858,8 +1858,11 @@ server_client_key_callback(struct cmdq_item *item, void *data)
 	/* Write paste keys. */
 	if (key & KEYC_PASTE) {
 		wp = wl->window->active;
-		if (wp != NULL && (~c->flags & CLIENT_READONLY))
+		if (wp != NULL &&
+		    (~c->flags & CLIENT_READONLY) &&
+		    window_pane_is_visible(wp)) {
 			server_client_paste(wp, event);
+		}
 		goto out;
 	}
 
@@ -1892,20 +1895,23 @@ server_client_key_callback(struct cmdq_item *item, void *data)
 		cmd_find_from_client(&fs, c, 0);
 	wp = fs.wp;
 
+	/* Keep the command target for bindings even on an empty desktop. */
+	if (wp != NULL && !window_pane_is_visible(wp))
+		wp = NULL;
+
 	/* Forward mouse keys if disabled. */
 	if (KEYC_IS_MOUSE(key) && !options_get_number(s->options, "mouse"))
 		goto forward_key;
 
 	/* Treat everything as a regular key when pasting is detected. */
-	if (!KEYC_IS_MOUSE(key) &&
+	if (wp != NULL &&
+	    !KEYC_IS_MOUSE(key) &&
 	    (key & KEYC_MASK_KEY) != KEYC_PASTE_START &&
 	    key != KEYC_FOCUS_IN &&
 	    key != KEYC_FOCUS_OUT &&
 	    (~key & KEYC_SENT) &&
 	    server_client_is_assume_paste(c)) {
-		if (wp != NULL &&
-		    (~c->flags & CLIENT_READONLY) &&
-		    event->buf != NULL)
+		if ((~c->flags & CLIENT_READONLY) && event->buf != NULL)
 			window_pane_paste(wp, key, event->buf, event->len);
 		goto out;
 	}
@@ -2182,6 +2188,8 @@ server_client_handle_key0(struct client *c, struct key_event *event,
 		}
 
 		wp = s->curw->window->active;
+		if (wp != NULL && !window_pane_is_visible(wp))
+			wp = NULL;
 		if (server_client_handle_dead_key(wp, key))
 			return (0);
 		if ((~event->key & KEYC_PASTE) &&

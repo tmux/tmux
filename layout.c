@@ -261,12 +261,13 @@ layout_make_node(struct layout_cell *lc, enum layout_type type)
 int
 layout_cell_is_tiled(struct layout_cell *lc)
 {
-	int	tiled;
+	if (lc->type != LAYOUT_WINDOWPANE || (lc->flags & LAYOUT_CELL_FLOATING))
+		return (0);
 
-	tiled = lc->type == LAYOUT_WINDOWPANE &&
-	    (~lc->flags & LAYOUT_CELL_FLOATING) &&
-	    (lc->wp == NULL || (~lc->wp->flags & PANE_HIDDEN));
-	return (tiled);
+	/* A later zoom temporarily rejoins the tiles during unzoom. */
+	if ((lc->flags & LAYOUT_CELL_ZOOMEDTILED) || lc->wp == NULL)
+		return (1);
+	return ((lc->wp->flags & PANE_HIDDEN) == 0);
 }
 
 int
@@ -2666,6 +2667,8 @@ layout_unzoomed_copy(struct window *w)
 	preview.layout_root = layout_copy_cells(w->layout_root, NULL);
 	cells = layout_zoomed_tiled_cells(w, &n);
 	for (i = 0; i < n; i++) {
+		if (cells[i]->wp->flags & PANE_HIDDEN)
+			continue;
 		lc = layout_find_pane_cell(preview.layout_root, cells[i]->wp);
 		layout_insert_tiled_cell(&preview, lc);
 		lc->flags &= ~LAYOUT_CELL_ZOOMEDTILED;

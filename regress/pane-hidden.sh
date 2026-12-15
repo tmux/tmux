@@ -413,8 +413,7 @@ hidden "$C" 0
 check "$C" '#{window_panes}' 1
 check "$A" '#{window_panes}' 2
 
-# Layouts record hidden floating panes and leave hidden tiled panes out; a
-# saved layout puts the hidden state back.
+# Saved layouts retain hidden floats and tiles, including their geometry.
 reset
 X=$(run new-pane -dPF '#{pane_id}' -t "$A" -x 20 -y 8 -X 8 -Y 3 '') || exit 1
 run resize-pane -h -t "$X"
@@ -429,10 +428,120 @@ run select-layout -t "$A" "$saved"
 hidden "$X" 1
 run resize-pane -h -t "$B"
 out=$(run display-message -p -t "$A" '#{window_layout}') || exit 1
-case "$out" in
-*"\"$B\""*) fail "hidden tiled pane in layout: $out" ;;
-*) ;;
+run resize-pane -H -t "$B"
+run select-layout "$out"
+visible=$(run display-message -p '#{window_visible_layout}') || exit 1
+case "$visible" in
+*'"H":true'*) fail "hidden pane in visible layout: $visible" ;;
 esac
+hidden "$B" 1
+hidden "$X" 1
+check "$A" '#{pane_height}' 24
+run resize-pane -H -t "$B"
+check "$B" '#{pane_height}' 11
+
+# An empty desktop keeps its command target across a layout reload.
+run resize-pane -h -t "$A"
+run resize-pane -h -t "$B"
+saved=$(run display-message -p '#{window_layout}') || exit 1
+run select-pane -t "$A"
+run select-layout "$saved"
+check "$B" '#{pane_hidden_flag}:#{pane_active}' 1:1
+hidden "$A" 1
+hidden "$X" 1
+run resize-pane -dH -t "$A"
+check "$A" '#{pane_active}' 1
+run resize-pane -H
+hidden "$X" 0
+run resize-pane -H
+hidden "$B" 0
+
+# Detached restoration cannot leave focus under a fullscreen pane.
+reset
+run resize-pane -Z -t "$B"
+run resize-pane -h -t "$B"
+check "$A" '#{pane_active}' 1
+run resize-pane -dH
+check "$B" '#{pane_active}' 1
+run resize-pane -h -t "$B"
+run resize-pane -dH -t "$B"
+check "$B" '#{pane_active}' 1
+
+# A failed split preserves the desktop marker and the hide order.
+run resize-pane -C
+run resize-pane -h -t "$A"
+if $TMUX split-window -d -t "$B" -l bad 2>/dev/null; then
+	fail "invalid split succeeded"
+fi
+run resize-pane -H
+hidden "$A" 0
+hidden "$B" 1
+run resize-pane -C
+check "$B" '#{pane_hidden_flag}:#{pane_zoomed_flag}' 0:1
+
+# Reload a nested layout with hidden tiles, a hidden zoom and a float.
+reset
+C=$(run split-window -hdPF '#{pane_id}' -t "$B") || exit 1
+X=$(run new-pane -dPF '#{pane_id}' '') || exit 1
+run resize-pane -h -t "$C"
+run resize-pane -Z -t "$A"
+run resize-pane -C
+saved=$(run display-message -p '#{window_layout}') || exit 1
+run resize-pane -C
+run resize-pane -C
+run select-layout "$saved"
+run resize-pane -C
+hidden "$A" 1
+hidden "$C" 1
+hidden "$X" 1
+check "$A" '#{pane_zoomed_flag}' 1
+check "$B" '#{pane_active}' 1
+run resize-pane -C
+hidden "$A" 1
+hidden "$X" 1
+run resize-pane -H -t "$A"
+run resize-pane -Z -t "$A"
+run resize-pane -H -t "$C"
+check "$A" '#{pane_height}' 12
+check "$C" '#{pane_width}' 39
+
+# Resizing a hidden tile restores it. A float keeps its hidden state.
+run resize-pane -h -t "$C"
+run resize-pane -t "$C" -x 25
+hidden "$C" 0
+check "$C" '#{pane_width}' 25
+run resize-pane -t "$X" -x 20
+hidden "$X" 1
+run resize-pane -H -t "$X"
+check "$X" '#{pane_width}' 18
+
+# A later hidden zoom participates in restoring an earlier tiled zoom.
+reset
+C=$(run split-window -dPF '#{pane_id}' -t "$B") || exit 1
+sizes=$(run list-panes -F '#{pane_id}:#{pane_height}') || exit 1
+run resize-pane -Z -t "$A"
+run resize-pane -Z -t "$B"
+run resize-pane -h -t "$B"
+saved=$(run display-message -p '#{window_layout}') || exit 1
+run select-layout "$saved"
+run resize-pane -Z -t "$A"
+hidden "$B" 1
+run resize-pane -H -t "$B"
+run resize-pane -Z -t "$B"
+after=$(run list-panes -F '#{pane_id}:#{pane_height}') || exit 1
+[ "$sizes" = "$after" ] || fail "hidden zoom changed tile sizes"
+
+# A saved hidden position must not hide a modal pane.
+reset
+X=$(run new-pane -dPF '#{pane_id}' '') || exit 1
+run resize-pane -h -t "$X"
+saved=$(run display-message -p '#{window_layout}') || exit 1
+run kill-pane -t "$X"
+X=$(run new-pane -OPF '#{pane_id}' '') || exit 1
+if $TMUX select-layout "$saved" 2>/dev/null; then
+	fail "layout hid a modal pane"
+fi
+check "$X" '#{pane_hidden_flag}:#{pane_active}' 0:1
 
 # Swapping with the next or previous pane when the only tiled pane is hidden
 # has nothing to swap with and does nothing.
@@ -468,7 +577,7 @@ check "$A" '#{pane_width}:#{pane_height}' '80:24'
 # The size a hidden tiled pane gets back follows the window size, so showing it
 # after the window shrank does not squeeze its neighbours out.
 reset
-run kill-server
+stop_server $TMUX || exit 1
 run new-session -d -x 80 -y 30
 A=$(run display-message -p '#{pane_id}') || exit 1
 B=$(run split-window -dPF '#{pane_id}') || exit 1
@@ -499,7 +608,7 @@ after=$(run list-panes -F '#{pane_id}:#{pane_height}') || exit 1
 
 # Showing a hidden pane only resizes it when it does not already have the right
 # size, so a plain hide and show announces a layout change once each.
-$TMUX kill-server 2>/dev/null
+stop_server $TMUX || exit 1
 run new-session -d -x 80 -y 23
 A=$(run display-message -p '#{pane_id}') || exit 1
 B=$(run split-window -dPF '#{pane_id}') || exit 1
@@ -514,6 +623,14 @@ got=$(run show -gv @count) || exit 1
     fail "showing the pane fired $((got - count)) layout changes, expected 1"
 after=$(run list-panes -F '#{pane_id}:#{pane_height}') || exit 1
 [ "$sizes" = "$after" ] || fail "sizes changed: '$sizes' became '$after'"
+# Cycling several floats announces only one change per step.
+run new-pane -d ''
+run new-pane -d ''
+run set -g @count 0
+run resize-pane -C
+check "$A" '#{@count}' 1
+run resize-pane -C
+check "$A" '#{@count}' 2
 run set-hook -gu window-layout-changed
 
 # Zooming a pane shows it, even if it is hidden and already the active pane.
@@ -535,7 +652,7 @@ check "$p" '#{pane_zoomed_flag}:#{pane_active}' '1:1'
 # floating pane is flush with the right edge so moving left from the tiled pane
 # wraps round to it.
 reset
-$TMUX kill-server 2>/dev/null
+stop_server $TMUX || exit 1
 run new-session -d -x 80 -y 24
 A=$(run display-message -p '#{pane_id}') || exit 1
 X=$(run new-pane -dPF '#{pane_id}' -t "$A" -x 18 -y 6 -X 63 -Y 5 '') || exit 1

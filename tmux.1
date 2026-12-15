@@ -4139,6 +4139,8 @@ Restoring a tiled pane follows the same allocation rules as unzooming it.
 Hiding the active pane selects the visible pane at the front of the stacking
 order, if one remains.
 All panes may be hidden, leaving the window background visible.
+Key bindings remain available, but typing and pasting in the client send
+no input to the hidden panes.
 Modal panes cannot be hidden.
 Selecting a hidden pane shows it.
 .Fl H
@@ -4154,7 +4156,9 @@ If no panes are hidden, this does nothing.
 .Fl d
 with
 .Fl H
-shows the pane without making it active.
+preserves focus unless the active pane is hidden or covered by a zoomed pane.
+Resizing a hidden tiled pane shows it first.
+A hidden floating pane stays hidden when resized.
 .Pp
 .Fl C
 cycles desktop visibility: it hides every floating or zoomed pane in the
@@ -8116,7 +8120,7 @@ The following variables are available, where appropriate:
 .It Li "window_id" Ta "" Ta "Unique window ID"
 .It Li "window_index" Ta "#I" Ta "Index of window"
 .It Li "window_last_flag" Ta "" Ta "1 if window is the last used"
-.It Li "window_layout" Ta "" Ta "Window layout description, ignoring zoomed window panes"
+.It Li "window_layout" Ta "" Ta "Window layout including hidden panes"
 .It Li "window_linked" Ta "" Ta "1 if window is linked across sessions"
 .It Li "window_linked_sessions" Ta "" Ta "Number of sessions this window is linked to"
 .It Li "window_linked_sessions_list" Ta "" Ta "List of sessions this window is linked to"
@@ -8132,7 +8136,7 @@ The following variables are available, where appropriate:
 .It Li "window_silence_flag" Ta "" Ta "1 if window has silence alert"
 .It Li "window_stack_index" Ta "" Ta "Index in session most recent stack"
 .It Li "window_start_flag" Ta "" Ta "1 if window has the lowest index"
-.It Li "window_visible_layout" Ta "" Ta "Window layout description, respecting zoomed window panes"
+.It Li "window_visible_layout" Ta "" Ta "Layout of visible panes"
 .It Li "window_width" Ta "" Ta "Width of window"
 .It Li "window_zoomed_flag" Ta "" Ta "1 if a zoomed pane is not hidden"
 .It Li "wrap_flag" Ta "" Ta "Pane wrap flag"
