@@ -1,4 +1,4 @@
-/* $OpenBSD: cmd-join-pane.c,v 1.82 2026/12/11 08:56:41 nicm Exp $ */
+/* $OpenBSD: cmd-join-pane.c,v 1.83 2026/12/15 08:02:35 nicm Exp $ */
 
 /*
  * Copyright (c) 2011 George Nachman <tmux@georgester.com>
@@ -75,12 +75,13 @@ cmd_join_pane_place(struct cmdq_item *item, struct winlink *wl,
 {
 	struct window		*w = wl->window;
 	struct layout_cell	*lc = wp->layout_cell;
-	struct window_pane	*owp;
+	struct window_pane	*owp, *previous;
 	int			 wx = w->sx, wy = w->sy;
 	int			 px = lc->g.sx, py = lc->g.sy;
 	int			 xoff = lc->g.xoff, yoff = lc->g.yoff;
 	int			 border = 1;
 
+	previous = TAILQ_PREV(wp, window_panes_zindex, zentry);
 	if (window_pane_get_pane_lines(wp) == PANE_LINES_NONE)
 		border = 0;
 
@@ -198,7 +199,8 @@ cmd_join_pane_place(struct cmdq_item *item, struct winlink *wl,
 		lc->g.xoff = xoff;
 		lc->g.yoff = yoff;
 		layout_fix_panes(w, NULL);
-	}
+	} else if (previous == TAILQ_PREV(wp, window_panes_zindex, zentry))
+		return (CMD_RETURN_NORMAL);
 	redraw_invalidate_scene(w);
 	events_fire_window("window-layout-changed", w);
 	server_redraw_window(w);
@@ -361,7 +363,7 @@ cmd_join_pane_zindex(struct cmdq_item *item, struct winlink *wl,
     struct window_pane *wp, const char *s)
 {
 	struct window		*w = wl->window;
-	struct window_pane	*owp;
+	struct window_pane	*owp, *previous;
 	const char		*errstr;
 	u_int			 n, z;
 
@@ -370,6 +372,7 @@ cmd_join_pane_zindex(struct cmdq_item *item, struct winlink *wl,
 		cmdq_error(item, "z-index %s", errstr);
 		return (CMD_RETURN_ERROR);
 	}
+	previous = TAILQ_PREV(wp, window_panes_zindex, zentry);
 	TAILQ_REMOVE(&w->z_index, wp, zentry);
 
 	n = 0;
@@ -387,6 +390,8 @@ cmd_join_pane_zindex(struct cmdq_item *item, struct winlink *wl,
 		TAILQ_INSERT_BEFORE(owp, wp, zentry);
 	else
 		TAILQ_INSERT_TAIL(&w->z_index, wp, zentry);
+	if (previous == TAILQ_PREV(wp, window_panes_zindex, zentry))
+		return (CMD_RETURN_NORMAL);
 
 	redraw_invalidate_scene(w);
 	events_fire_window("window-layout-changed", w);
