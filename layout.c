@@ -1,4 +1,4 @@
-/* $OpenBSD: layout.c,v 1.112 2026/12/14 17:11:48 nicm Exp $ */
+/* $OpenBSD: layout.c,v 1.113 2026/12/15 08:07:44 nicm Exp $ */
 
 /*
  * Copyright (c) 2009 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -1602,11 +1602,10 @@ layout_replace_with_node(struct window *w, struct layout_cell *lc,
 }
 
 /* Checks if there is enough space for two new panes. */
-int
-layout_split_check_space(struct window_pane *wp, struct layout_cell *lc,
-   enum layout_type type)
+static int
+layout_split_check_space(struct window *w, struct window_pane *wp,
+    struct layout_cell *lc, enum layout_type type)
 {
-	struct window		*w = wp->window;
 	struct layout_cell	*root = w->layout_root;
 	struct style		*sb_style = &wp->scrollbar_style;
 	u_int			 minimum, sx = lc->g.sx, sy = lc->g.sy;
@@ -1701,24 +1700,15 @@ layout_split_sizes(struct window *w, struct layout_cell *lc, int size,
  * Split a pane into two. size is a hint, or -1 for default half/half
  * split. This must be followed by layout_assign_pane before much else happens!
  */
-struct layout_cell *
-layout_split_pane(struct window_pane *wp, enum layout_type type, int size,
-    int flags)
+static struct layout_cell *
+layout_split_pane(struct window *w, struct layout_cell *lc,
+    struct window_pane *wp, enum layout_type type, int size, int flags)
 {
-	struct layout_cell	*lc, *lcparent, *lcnew, *lc1, *lc2;
+	struct layout_cell	*lcparent, *lcnew, *lc1, *lc2;
 	u_int			 sx, sy, xoff, yoff, size1, size2;
 	u_int			 new_size, saved_size, resize_first = 0;
 	int			 full_size = (flags & SPAWN_FULLSIZE);
 	int			 before = (flags & SPAWN_BEFORE);
-
-	/*
-	 * If full_size is specified, add a new cell at the top of the window
-	 * layout. Otherwise, split the cell for the current pane.
-	 */
-	if (full_size)
-		lc = wp->window->layout_root;
-	else
-		lc = wp->layout_cell;
 
 	/* Copy the old cell size. */
 	sx = lc->g.sx;
@@ -1727,14 +1717,14 @@ layout_split_pane(struct window_pane *wp, enum layout_type type, int size,
 	yoff = lc->g.yoff;
 
 	/* Check there is enough space for the two new panes. */
-	if (!layout_split_check_space(wp, lc, type))
+	if (!layout_split_check_space(w, wp, lc, type))
 		return (NULL);
 
 	/*
 	 * Calculate new cell sizes. size is the target size or -1 for middle
 	 * split, size1 is the size of the top/left and size2 the bottom/right.
 	 */
-	layout_split_sizes(wp->window, lc, size, before, type, &size1, &size2,
+	layout_split_sizes(w, lc, size, before, type, &size1, &size2,
 	    &saved_size);
 
 	/* Which size are we using? */
@@ -1744,7 +1734,7 @@ layout_split_pane(struct window_pane *wp, enum layout_type type, int size,
 		new_size = size1;
 
 	/* Confirm there is enough space for full size pane. */
-	if (full_size && !layout_set_size_check(wp->window, lc, type, new_size))
+	if (full_size && !layout_set_size_check(w, lc, type, new_size))
 		return (NULL);
 
 	if (lc->parent != NULL && lc->parent->type == type) {
@@ -1767,11 +1757,11 @@ layout_split_pane(struct window_pane *wp, enum layout_type type, int size,
 		 */
 		if (lc->type == LAYOUT_LEFTRIGHT) {
 			lc->g.sx = new_size;
-			layout_resize_child_cells(wp->window, lc);
+			layout_resize_child_cells(w, lc);
 			lc->g.sx = saved_size;
 		} else if (lc->type == LAYOUT_TOPBOTTOM) {
 			lc->g.sy = new_size;
-			layout_resize_child_cells(wp->window, lc);
+			layout_resize_child_cells(w, lc);
 			lc->g.sy = saved_size;
 		}
 		resize_first = 1;
@@ -1793,7 +1783,7 @@ layout_split_pane(struct window_pane *wp, enum layout_type type, int size,
 		 */
 
 		/* Create and insert the replacement parent. */
-		lcparent = layout_replace_with_node(wp->window, lc, type);
+		lcparent = layout_replace_with_node(w, lc, type);
 
 		/* Create the new child cell. */
 		lcnew = layout_create_cell(lcparent);
@@ -1823,8 +1813,8 @@ layout_split_pane(struct window_pane *wp, enum layout_type type, int size,
 	}
 	if (full_size) {
 		if (!resize_first)
-			layout_resize_child_cells(wp->window, lc);
-		layout_fix_offsets(wp->window);
+			layout_resize_child_cells(w, lc);
+		layout_fix_offsets(w);
 	} else
 		layout_make_leaf(lc, wp);
 
@@ -2036,7 +2026,12 @@ layout_get_tiled_cell(struct cmdq_item *item, struct args *args,
 		window_push_zoom(w, 0, 1);
 	else
 		window_push_zoom(w, 1, (flags & SPAWN_ZOOM));
-	lc = layout_split_pane(wp, type, size, flags);
+
+	if (flags & SPAWN_FULLSIZE)
+		lc = w->layout_root;
+	else
+		lc = wp->layout_cell;
+	lc = layout_split_pane(w, lc, wp, type, size, flags);
 	if (lc == NULL)
 		*cause = xstrdup("no space for a new pane");
 
@@ -2387,7 +2382,7 @@ layout_insert_tile(struct window *w, struct layout_cell *lc)
 		 * the neighbour is needed to check for space.
 		 */
 		lctiled = layout_cell_get_first_tiled(lcneighbour);
-		if (!layout_split_check_space(lctiled->wp, lcneighbour, type))
+		if (!layout_split_check_space(w, lctiled->wp, lcneighbour, type))
 			return (-1);
 		layout_split_sizes(w, lcneighbour, -1, 0, type, &size1, &size2,
 		    &saved_size);

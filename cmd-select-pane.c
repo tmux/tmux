@@ -1,4 +1,4 @@
-/* $OpenBSD: cmd-select-pane.c,v 1.80 2026/12/02 15:08:43 nicm Exp $ */
+/* $OpenBSD: cmd-select-pane.c,v 1.81 2026/12/15 08:03:24 nicm Exp $ */
 
 /*
  * Copyright (c) 2009 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -137,10 +137,6 @@ cmd_select_pane_marked_pane(struct cmd *self, struct cmdq_item *item)
 		mwp->flags |= (PANE_REDRAW|PANE_STYLECHANGED|PANE_THEMECHANGED);
 		server_redraw_window_borders(mwp->window);
 		server_status_window(mwp->window);
-	}
-	if (window_pane_is_floating(wp)) {
-		window_redraw_active_switch(wp->window, wp);
-		window_set_active_pane(wp->window, wp, 1);
 	}
 	return (CMD_RETURN_NORMAL);
 }
