@@ -1,4 +1,4 @@
-/* $OpenBSD: layout.c,v 1.115 2026/12/15 12:54:35 nicm Exp $ */
+/* $OpenBSD: layout.c,v 1.116 2026/12/15 13:03:27 nicm Exp $ */
 
 /*
  * Copyright (c) 2009 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -699,6 +699,21 @@ layout_add_horizontal_border(struct layout_cell *root, struct layout_cell *lc,
 	return (0);
 }
 
+/* Leave room for the borders around pane content. */
+static void
+layout_reserve_border_space(u_int bx, u_int by, int *xoff, int *yoff,
+    u_int *sx, u_int *sy)
+{
+	if (bx != 0 && *sx >= bx + PANE_MINIMUM) {
+		(*xoff)++;
+		*sx -= bx;
+	}
+	if (by != 0 && *sy >= by + PANE_MINIMUM) {
+		(*yoff)++;
+		*sy -= by;
+	}
+}
+
 /* Leave room for separate borders: L/T always, R/B on the window edge. */
 void
 layout_apply_borders(struct window *w, struct layout_cell *root,
@@ -710,14 +725,7 @@ layout_apply_borders(struct window *w, struct layout_cell *root,
 		return;
 	bx = layout_separate_borders(w, root, lc, LAYOUT_LEFTRIGHT);
 	by = layout_separate_borders(w, root, lc, LAYOUT_TOPBOTTOM);
-	if (bx != 0 && *sx >= bx + PANE_MINIMUM) {
-		(*xoff)++;
-		*sx -= bx;
-	}
-	if (by != 0 && *sy >= by + PANE_MINIMUM) {
-		(*yoff)++;
-		*sy -= by;
-	}
+	layout_reserve_border_space(bx, by, xoff, yoff, sx, sy);
 }
 
 /* Get the pane content rectangle in the live or unzoomed layout. */
@@ -1045,7 +1053,7 @@ layout_destroy_cell(struct window *w, struct layout_cell *lc,
 			change = lc->g.sy + 1;
 		layout_resize_adjust(w, lcother, lcparent->type, change);
 	} else
-		layout_remove_tile(w, lcparent);
+		layout_remove_tiled_cell(w, lcparent);
 
 	/* Remove this from the parent's list. */
 	TAILQ_REMOVE(&lcparent->cells, lc, entry);
@@ -1888,9 +1896,9 @@ layout_floating_pane(struct window *w, struct window_pane *wp,
 	return (lcnew);
 }
 
-/* Destroy the cell associated with a pane. */
+/* Remove a pane from the tree without reconciling pane sizes. */
 void
-layout_close_pane(struct window_pane *wp)
+layout_remove_pane_cell(struct window_pane *wp)
 {
 	struct window	*w = wp->window;
 
@@ -1900,6 +1908,17 @@ layout_close_pane(struct window_pane *wp)
 	/* Remove the cell. */
 	layout_destroy_cell(w, wp->layout_cell, &w->layout_root);
 	wp->layout_cell = NULL;
+}
+
+/* Remove a pane's cell and publish the resulting layout. */
+void
+layout_close_pane(struct window_pane *wp)
+{
+	struct window	*w = wp->window;
+
+	if (wp->layout_cell == NULL)
+		return;
+	layout_remove_pane_cell(wp);
 
 	/* Fix pane offsets and sizes. */
 	if (w->layout_root != NULL) {
@@ -2336,7 +2355,7 @@ layout_split_floating_cell(struct layout_cell *lc, struct window *w,
 
 /* Save the cell's tiled size and give its space to the nearest neighbour. */
 void
-layout_remove_tile(struct window *w, struct layout_cell *lc)
+layout_remove_tiled_cell(struct window *w, struct layout_cell *lc)
 {
 	struct layout_cell	*neighbour, *parent = lc->parent;
 	enum layout_type	 type;
@@ -2351,7 +2370,7 @@ layout_remove_tile(struct window *w, struct layout_cell *lc)
 	neighbour = layout_cell_get_neighbour(lc);
 	if (neighbour == NULL) {
 		if (parent != NULL)
-			layout_remove_tile(w, parent);
+			layout_remove_tiled_cell(w, parent);
 	} else {
 		type = parent->type;
 		if (type == LAYOUT_TOPBOTTOM)
@@ -2367,46 +2386,81 @@ layout_remove_tile(struct window *w, struct layout_cell *lc)
 	}
 }
 
-/* Restore a tiled cell, or split its neighbour if the layout changed. */
-int
-layout_insert_tile(struct window *w, struct layout_cell *lc)
+/* Grow a tiled cell, borrowing from siblings before enlarging the window. */
+static void
+layout_grow_cell(struct window *w, struct layout_cell *lc,
+    enum layout_type type, u_int needed)
 {
-	struct layout_cell	*parent = lc->parent, *neighbour, *tiled;
+	struct layout_cell	*parent = lc->parent;
+	u_int			 before, after;
+	int			 change;
+
+	while (needed != 0) {
+		if (parent == NULL) {
+			layout_resize_adjust(w, lc, type, needed);
+			window_resize(w, lc->g.sx, lc->g.sy, -1, -1);
+			break;
+		}
+		if (parent->type == type) {
+			change = layout_resize_pane_grow(w, lc, type,
+			    needed, 1);
+			if (change != 0) {
+				needed -= change;
+				continue;
+			}
+		}
+		before = layout_get_cell_size(lc, type);
+		layout_grow_cell(w, parent, type, needed);
+		after = layout_get_cell_size(lc, type);
+		needed -= after - before;
+	}
+}
+
+/* Restore a tiled cell, or split its neighbour if the layout changed. */
+static void
+layout_restore_tiled_cell(struct window *w, struct layout_cell *lc)
+{
+	struct layout_cell	*neighbour, *parent = lc->parent, *tiled;
 	struct layout_geometry	*saved = &lc->saved.g;
 	enum layout_type	 type;
-	u_int			 size, other, old, minimum;
+	u_int			 size, available, other, old, minimum;
 	u_int			 generation = lc->generation;
 	int			 changed = 0;
 
-	if (layout_cell_is_tiled(lc))
-		return (-1);
-
 	if (parent == NULL) {
+		lc->flags &= ~LAYOUT_CELL_FLOATING;
 		layout_set_size(lc, w->sx, w->sy, 0, 0);
 		saved->sx = UINT_MAX;
-		return (0);
+		return;
 	}
 	type = parent->type;
-
 	if (saved->sx == UINT_MAX || lc->saved.generation != parent->generation)
 		changed = 1;
 	neighbour = layout_cell_get_neighbour(lc);
 	if (neighbour == NULL) {
-		if (layout_insert_tile(w, parent) != 0)
-			return (-1);
+		layout_restore_tiled_cell(w, parent);
 		layout_set_size(lc, parent->g.sx, parent->g.sy, 0, 0);
 	} else {
 		tiled = layout_cell_get_first_tiled(neighbour);
-		if (!layout_split_check_space(w, tiled->wp, neighbour, type))
-			return (-1);
+		while (!window_border_type_is_separate(w) &&
+		    !layout_split_check_space(w, tiled->wp, neighbour, type))
+			layout_grow_cell(w, neighbour, type, 1);
 		if (type == LAYOUT_LEFTRIGHT)
 			size = saved->sx;
 		else
 			size = saved->sy;
 		minimum = layout_pane_minimum_size(w, lc, w->layout_root, type);
-		if (changed ||
-		    size < minimum ||
-		    size >= layout_resize_check(w, neighbour, type)) {
+		available = layout_resize_check(w, neighbour, type);
+		if (window_border_type_is_separate(w)) {
+			/* Fit both panes with their borders and scrollbars. */
+			old = layout_get_cell_size(neighbour, type);
+			if (changed)
+				size = old / 2;
+			if (size < available)
+				available = size + 1;
+			layout_resize_adjust(w, neighbour, type,
+			    -(int)available);
+		} else if (changed || size < minimum || size >= available) {
 			layout_split_sizes(w, neighbour, -1, 0, type, &size,
 			    &other, &old);
 			layout_resize_set_size(w, neighbour, type, other);
@@ -2420,6 +2474,8 @@ layout_insert_tile(struct window *w, struct layout_cell *lc)
 		else
 			layout_set_size(lc, parent->g.sx, size, 0, 0);
 	}
+	lc->flags &= ~LAYOUT_CELL_FLOATING;
+
 	if (changed)
 		parent->generation++;
 	else {
@@ -2428,6 +2484,19 @@ layout_insert_tile(struct window *w, struct layout_cell *lc)
 			lc->generation = generation;
 		parent->generation = lc->saved.previous;
 	}
-	lc->saved.g.sx = UINT_MAX;
-	return (0);
+	saved->sx = UINT_MAX;
+}
+
+/* Restore the tiled cell and grow the window if separate borders need room. */
+void
+layout_insert_tiled_cell(struct window *w, struct layout_cell *lc)
+{
+	struct layout_cell	*root;
+
+	layout_restore_tiled_cell(w, lc);
+	if (window_border_type_is_separate(w)) {
+		root = layout_fit(w, NULL);
+		if (root->g.sx > w->sx || root->g.sy > w->sy)
+			window_resize(w, root->g.sx, root->g.sy, -1, -1);
+	}
 }
