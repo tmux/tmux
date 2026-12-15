@@ -1,4 +1,4 @@
-/* $OpenBSD: layout.c,v 1.116 2026/12/15 13:03:27 nicm Exp $ */
+/* $OpenBSD: layout.c,v 1.117 2026/12/15 14:44:09 nicm Exp $ */
 
 /*
  * Copyright (c) 2009 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -2111,7 +2111,7 @@ layout_get_floating_cell(struct cmdq_item *item, struct args *args,
 			return (NULL);
 	}
 
-	if (flags & SPAWN_FLOATOVERZOOM)
+	if (flags & SPAWN_ALWAYSONTOP)
 		window_push_zoom(wp->window, 0, 1);
 	else if (window_active_pane_is_over_zoom(w))
 		window_push_zoom(wp->window, 0, 1);

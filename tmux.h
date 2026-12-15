@@ -1,4 +1,4 @@
-/* $OpenBSD: tmux.h,v 1.1541 2026/12/15 13:03:27 nicm Exp $ */
+/* $OpenBSD: tmux.h,v 1.1542 2026/12/15 14:44:09 nicm Exp $ */
 
 /*
  * Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -1441,7 +1441,7 @@ struct window_pane {
 #define PANE_ACTIVITY 0x40000
 #define PANE_CLOSEONCLICK 0x80000
 #define PANE_CAPTUREALLKEYS 0x100000
-#define PANE_FLOATOVERZOOM 0x200000
+#define PANE_ALWAYSONTOP 0x200000
 #define PANE_CLOSEONCANCEL 0x400000
 #define PANE_UTMP 0x800000
 #define PANE_SYNCSEEN 0x1000000
@@ -1546,6 +1546,13 @@ TAILQ_HEAD(window_panes, window_pane);
 TAILQ_HEAD(window_panes_zindex, window_pane);
 RB_HEAD(window_pane_tree, window_pane);
 TAILQ_HEAD(redraw_damages, redraw_damage);
+
+/* Pane zindex class. Lower is in front. */
+enum zindex_class {
+	ZINDEX_MODAL,
+	ZINDEX_ALWAYSONTOP,
+	ZINDEX_NORMAL
+};
 
 /* Window structure. */
 struct window {
@@ -2730,7 +2737,7 @@ struct spawn_context {
 #define SPAWN_HORIZONTAL 0x200
 #define SPAWN_SPLIT 0x400
 #define SPAWN_MODAL 0x800
-#define SPAWN_FLOATOVERZOOM 0x1000
+#define SPAWN_ALWAYSONTOP 0x1000
 };
 
 /* Paste buffer. */
@@ -3960,6 +3967,11 @@ struct window_pane *window_add_pane(struct window *, struct window_pane *,
 		     u_int, int);
 void		 window_resize(struct window *, u_int, u_int, int, int);
 void		 window_pane_send_resize(struct window_pane *, u_int, u_int);
+enum zindex_class window_pane_zindex_class(struct window_pane *);
+struct window_pane *window_pane_zindex_adjacent(struct window_pane *, int);
+void		 window_raise_pane(struct window_pane *);
+void		 window_lower_pane(struct window_pane *);
+void		 window_fix_pane_zindex(struct window *);
 int		 window_zoom(struct window_pane *);
 int		 window_unzoom(struct window *, int);
 int		 window_active_pane_is_over_zoom(struct window *);

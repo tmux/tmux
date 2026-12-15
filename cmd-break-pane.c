@@ -1,4 +1,4 @@
-/* $OpenBSD: cmd-break-pane.c,v 1.82 2026/12/15 13:03:27 nicm Exp $ */
+/* $OpenBSD: cmd-break-pane.c,v 1.83 2026/12/15 14:44:09 nicm Exp $ */
 
 /*
  * Copyright (c) 2009 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -75,9 +75,7 @@ cmd_break_pane_float(struct cmdq_item *item, struct args *args,
 	lc->flags |= LAYOUT_CELL_FLOATING;
 	layout_set_size(lc, fg->sx, fg->sy, fg->xoff, fg->yoff);
 
-	TAILQ_REMOVE(&w->z_index, wp, zentry);
-	TAILQ_INSERT_HEAD(&w->z_index, wp, zentry);
-	redraw_invalidate_scene(w);
+	window_raise_pane(wp);
 
 	if (!args_has(args, 'd'))
 		window_set_active_pane(w, wp, 1);

@@ -1,4 +1,4 @@
-/* $OpenBSD: cmd-display-menu.c,v 1.59 2026/12/09 12:05:03 nicm Exp $ */
+/* $OpenBSD: cmd-display-menu.c,v 1.60 2026/12/15 14:44:09 nicm Exp $ */
 
 /*
  * Copyright (c) 2019 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -543,7 +543,7 @@ cmd_display_popup_exec(struct cmd *self, struct cmdq_item *item)
 	sc.lc = lc;
 	sc.idx = -1;
 	sc.cwd = args_get(args, 'd');
-	sc.flags = (SPAWN_FLOATING|SPAWN_MODAL|SPAWN_FLOATOVERZOOM);
+	sc.flags = (SPAWN_FLOATING|SPAWN_MODAL|SPAWN_ALWAYSONTOP);
 
 	if (count != 1 || *args_string(args, 0) != '\0')
 		args_to_vector(args, &sc.argc, &sc.argv);

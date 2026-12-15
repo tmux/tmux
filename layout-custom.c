@@ -1,4 +1,4 @@
-/* $OpenBSD: layout-custom.c,v 1.50 2026/12/15 11:04:02 nicm Exp $ */
+/* $OpenBSD: layout-custom.c,v 1.51 2026/12/15 14:44:09 nicm Exp $ */
 
 /*
  * Copyright (c) 2010 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -297,34 +297,52 @@ bad:
 	return (xstrdup("0000,"));
 }
 
+/* Will this floating pane be above this zoomed pane? */
+static int
+layout_pane_above_zoom(struct window_pane *wp, struct window_pane *wz)
+{
+	enum zindex_class	class, zoom_class;
+
+	class = window_pane_zindex_class(wp);
+	zoom_class = window_pane_zindex_class(wz);
+	if (class != zoom_class)
+		return (class < zoom_class);
+	return (wz != wp->window->active);
+}
+
 /* Get a floating pane cell's z-index in the layout being dumped. */
 static u_int
 layout_cell_zindex(struct layout_cell *lc)
 {
-	struct window_pane	*wp = lc->wp, *wq;
+	struct window_pane	*wp = lc->wp, *wq, *wz = NULL;
 	struct window		*w = wp->window;
 	struct layout_cell	*other;
 	int			 saved = (lc == wp->saved_layout_cell);
 	u_int			 i = 0;
 
-	if (saved &&
-	    w->active != NULL &&
-	    (w->active->flags & PANE_ZOOMED) &&
-	    (w->active->saved_layout_cell->flags & LAYOUT_CELL_FLOATING)) {
-		if (wp == w->active)
-			return (0);
-		i++;
+	if (saved) {
+		wz = window_zoomed_pane(w);
+		if (wz != NULL &&
+		    (~wz->saved_layout_cell->flags & LAYOUT_CELL_FLOATING))
+			wz = NULL;
 	}
 	TAILQ_FOREACH(wq, &w->z_index, zentry) {
+		if (wq == wz)
+			continue;
 		if (wq == wp)
 			break;
 		if (saved)
 			other = wq->saved_layout_cell;
 		else
 			other = wq->layout_cell;
-		if (other != NULL && (other->flags & LAYOUT_CELL_FLOATING))
-			i++;
+		if (other == NULL || (~other->flags & LAYOUT_CELL_FLOATING))
+			continue;
+		if (wp == wz && !layout_pane_above_zoom(wq, wz))
+			continue;
+		i++;
 	}
+	if (wz != NULL && wp != wz && !layout_pane_above_zoom(wp, wz))
+		i++;
 	return (i);
 }
 
@@ -1241,6 +1259,7 @@ layout_parse_apply_ctx(struct window *w, struct layout_parse_ctx *pctx)
 			TAILQ_INSERT_HEAD(&w->z_index, wp, zentry);
 	}
 	redraw_invalidate_scene(w);
+	window_fix_pane_zindex(w);
 
 	/* Set the active pane. */
 	for (i = 0; i < pctx->size; i++) {
