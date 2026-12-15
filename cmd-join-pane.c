@@ -1,4 +1,4 @@
-/* $OpenBSD: cmd-join-pane.c,v 1.84 2026/12/15 11:13:33 nicm Exp $ */
+/* $OpenBSD: cmd-join-pane.c,v 1.85 2026/12/15 13:03:27 nicm Exp $ */
 
 /*
  * Copyright (c) 2011 George Nachman <tmux@georgester.com>
@@ -414,16 +414,9 @@ cmd_join_pane_tile(struct cmdq_item *item, struct args *args, struct window *w,
 		return (CMD_RETURN_ERROR);
 	}
 
-	lc->fg.sx = lc->g.sx;
-	lc->fg.sy = lc->g.sy;
-	lc->fg.xoff = lc->g.xoff;
-	lc->fg.yoff = lc->g.yoff;
+	memcpy(&lc->fg, &lc->g, sizeof lc->fg);
 
-	if (layout_insert_tile(w, lc) != 0) {
-		cmdq_error(item, "no space for a new pane");
-		return (CMD_RETURN_ERROR);
-	}
-	lc->flags &= ~LAYOUT_CELL_FLOATING;
+	layout_insert_tiled_cell(w, lc);
 
 	TAILQ_REMOVE(&w->z_index, wp, zentry);
 	TAILQ_INSERT_TAIL(&w->z_index, wp, zentry);

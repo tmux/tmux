@@ -1,4 +1,4 @@
-/* $OpenBSD: tmux.h,v 1.1540 2026/12/15 11:13:33 nicm Exp $ */
+/* $OpenBSD: tmux.h,v 1.1541 2026/12/15 13:03:27 nicm Exp $ */
 
 /*
  * Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -4130,6 +4130,7 @@ struct layout_cell *layout_replace_with_node(struct window *,
 		     struct layout_cell *, enum layout_type);
 struct layout_cell *layout_floating_pane(struct window *, struct window_pane *,
 		     struct layout_geometry *);
+void		 layout_remove_pane_cell(struct window_pane *);
 void		 layout_close_pane(struct window_pane *);
 int		 layout_spread_cell(struct window *, struct layout_cell *);
 void		 layout_spread_out(struct window_pane *);
@@ -4144,8 +4145,10 @@ int		 layout_floating_args_parse(struct cmdq_item *, struct args *,
 int		 layout_split_floating_cell(struct layout_cell *,
 		     struct window *, struct layout_geometry *, enum pane_lines,
 		     int, char **);
-void		 layout_remove_tile(struct window *, struct layout_cell *);
-int		 layout_insert_tile(struct window *, struct layout_cell *);
+void		 layout_remove_tiled_cell(struct window *,
+		     struct layout_cell *);
+void		 layout_insert_tiled_cell(struct window *,
+		     struct layout_cell *);
 
 /* layout-custom.c */
 #define LAYOUT_CUSTOM_OLD_FORMAT 0x1
