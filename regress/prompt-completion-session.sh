@@ -46,7 +46,8 @@ wait_for_text 'cmd switch-client -t alp' $TMUX2 capture-pane -p || exit 1
 $TMUX2 send-keys Tab || exit 1
 wait_for_text 'cmd switch-client -t alp alpha alpine' $TMUX2 capture-pane -p ||
 	exit 1
-$TMUX2 send-keys Escape || exit 1
+$TMUX2 send-keys Enter || exit 1
+wait_for_output 'switch-client -t alp' $TMUX show -gv @result || exit 1
 
 # Window and pane targets and command names are left as before.
 complete 'switch-client -t be:' 'switch-client -t be:' || exit 1
