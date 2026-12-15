@@ -8,9 +8,7 @@
 # result is compared with what the command should do, using awk to work out the
 # expectation from the state before. This covers:
 # - select-pane, including -Z and next, last or directional pane selection;
-# - resize-pane -Z (toggle a zoom), -h/-H (hide or show), -a -Z (unzoom all) and
-#   -C (show desktop), which is run once, twice and three times to check
-#   the hide, floats and zoomed panes steps;
+# - resize-pane -Z (toggle a zoom), -h/-H (hide or show), -a -Z (unzoom all);
 # - break-pane -W and join-pane to float and tile panes;
 # - split-window, new-pane and kill-pane;
 # - next-layout, select-layout, rotate-window and resize-window.
@@ -111,20 +109,18 @@ function noZoom(    i)
 			fail("pane " aid[i] " is still zoomed")
 	}
 }
-function hideZoomed(t,    i, id, want)
+function selected(t,    i, id, restore, want)
 {
-	sameZ("")
+	sameH(t)
+	restore = covered(t)
 	for (i = 1; i <= nb; i++) {
 		id = bid[i]
-		if (id == t || !(id in ina))
-			continue
-		want = (bH[id] || bZ[id]) ? 1 : 0
-		if (aH[id] != want)
-			fail("pane " id " zoomed " bZ[id] " hidden " bH[id] \
-			    " became hidden " aH[id])
+		want = bZ[id] && (bH[id] || !restore)
+		if (aZ[id] != want)
+			fail("wrong zoom state for " id)
+		if (aF[id] != (want ? 1 : normalF(id)))
+			fail("wrong floating state for " id)
 	}
-	if (aH[t])
-		fail("pane " t " is still hidden")
 }
 function covered(t,    i, q)
 {
@@ -210,9 +206,7 @@ END {
 	if (op == "select") {
 		if (aA[T] != 1) fail("not active")
 		if (aH[T]) fail("still hidden")
-		if (covered(T)) hideZoomed(T)
-		else { sameZ(""); sameH(T) }
-		sameF("")
+		selected(T)
 	} else if (op == "selectZ") {
 		if (!aA[T] || aH[T]) fail("target not shown and active")
 		for (i = 1; i <= nb; i++) {
@@ -234,59 +228,16 @@ END {
 			sameZ(T); sameH("")
 		} else {
 			if (!aZ[T]) fail("not zoomed")
-			if (aH[T]) fail("zoomed pane is hidden")
-			if (aA[T] != 1) fail("zoomed pane is not active")
-			sameZ(T); sameH(T)
+			if (!bH[T] && !aA[T]) fail("zoomed pane is not active")
+			sameZ(T); sameH("")
 		}
 	} else if (op == "hide") {
 		sameF(""); sameZ(""); sameH(T)
 		if (!aH[T]) fail("not hidden")
 	} else if (op == "show") {
-		sameF("")
 		if (aH[T]) fail("not shown")
 		if (aA[T] != 1) fail("not active when shown")
-		if (covered(T)) hideZoomed(T)
-		else { sameZ(""); sameH(T) }
-	} else if (op == "desktop") {
-		sameF(""); sameZ("")
-		for (i = 1; i <= nb; i++) {
-			id = bid[i]
-			want = (bH[id] + bF[id] + bZ[id] > 0) ? 1 : 0
-			if (aH[id] != want)
-				fail("pane " id " hidden " bH[id] \
-				    " floating " bF[id] \
-				    " zoomed " bZ[id] " became hidden " aH[id])
-		}
-	} else if (op == "desktop2" || op == "desktop3") {
-		# The first call hides every floating and zoomed pane, the
-		# second shows the floats and the third the zoomed panes. A
-		# call with nothing to show is skipped, so with only one kind
-		# the second call restores them and the third hides them again.
-		nf = 0; nz = 0
-		for (i = 1; i <= nb; i++) {
-			id = bid[i]
-			if (bH[id]) continue
-			if (bZ[id]) nz++
-			else if (bF[id]) nf++
-		}
-		sameF(""); sameZ("")
-		for (i = 1; i <= nb; i++) {
-			id = bid[i]
-			want = bH[id]
-			if (!bH[id] && bZ[id]) {
-				want = (op == "desktop2") ?
-				    (nf > 0) : (nf == 0 || nz == 0)
-			} else if (!bH[id] && bF[id]) {
-				want = (op == "desktop3") ?
-				    (nf == 0 || nz == 0) : 0
-			}
-			if (aH[id] != want)
-				fail("pane " id " hidden " bH[id] \
-				    " floating " bF[id] \
-				    " zoomed " bZ[id] " became hidden " aH[id] \
-				    " after " op " (floats " nf \
-				    ", zooms " nz ")")
-		}
+		selected(T)
 	} else if (op == "unzoomall") {
 		restoredF(""); sameH(""); noZoom()
 	} else if (op == "break") {
@@ -318,15 +269,7 @@ END {
 	} else if (op == "nextlayout" || op == "tiled" || op == "rotate") {
 		restoredF(""); sameH(""); noZoom()
 	} else {
-		# Moving around or changing layout: floating panes stay floating
-		# and only a zoomed pane is hidden, when a covered pane is made
-		# active.
-		sameF("")
-		for (i = 1; i <= nb; i++) {
-			id = bid[i]
-			if (id in ina && aH[id] > bH[id] && !bZ[id])
-				fail("pane " id " was hidden by this")
-		}
+		selected(act)
 	}
 	exit 0
 }
@@ -423,16 +366,6 @@ run_one()
 	kill) tm kill-pane -t "$tgt" || rc=$? ;;
 	split) tm split-window -d -t "$tgt" '' || rc=$? ;;
 	newpane) tm new-pane -d -t "$tgt" -x 20 -y 6 '' || rc=$? ;;
-	desktop) tm resize-pane -C -t %0 || rc=$? ;;
-	desktop2)
-		tm resize-pane -C -t %0 || rc=$?
-		tm resize-pane -C -t %0 || rc=$?
-		;;
-	desktop3)
-		tm resize-pane -C -t %0 || rc=$?
-		tm resize-pane -C -t %0 || rc=$?
-		tm resize-pane -C -t %0 || rc=$?
-		;;
 	unzoomall) tm resize-pane -a -Z -t %0 || rc=$? ;;
 	nextlayout) tm next-layout -t %0 || rc=$? ;;
 	tiled) tm select-layout -t %0 tiled || rc=$? ;;
@@ -463,7 +396,7 @@ run_one()
 }
 
 PER_PANE="select selectZ zoom hide show break join kill split newpane"
-GLOBAL="desktop desktop2 desktop3 unzoomall nextlayout tiled"
+GLOBAL="unzoomall nextlayout tiled"
 GLOBAL="$GLOBAL rotate nextpane lastpane left right up down resize"
 
 # Two panes: every state, every operation.

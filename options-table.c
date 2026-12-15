@@ -222,10 +222,7 @@ static const char *options_table_copy_mode_line_numbers_list[] = {
 		"#[pop-default]" \
 		"#[norange list=on default]" \
 		"#{?loop_last_flag,,#{E:window-status-separator}}" \
-	"}" \
-	"#[nolist align=right range=control|5]" \
-	"[_]" \
-	"#[norange default]"
+	"}"
 #define OPTIONS_TABLE_STATUS_FORMAT3 \
 	"#[align=left]" \
 	"#{R: ,#{e|-:#{w;T;=/#{status-left-length}:status-left},3}}S: " \

@@ -9,8 +9,6 @@
 # - hiding floating and zoomed panes and hiding every pane in a window;
 # - activating a hidden pane showing it, and next/previous skipping hidden
 #   panes;
-# - resize-pane -C hiding every visible float and zoomed pane and showing
-#   only the panes it hid;
 # - floating, tiling, swapping and killing hidden panes.
 
 . ./regress-common.inc
@@ -146,10 +144,12 @@ run resize-pane -h -t "$Y"
 run resize-pane -H
 check "$Y" '#{pane_active}:#{pane_z}' 1:1
 check "$X" '#{pane_z}' 0
-run resize-pane -C
+run resize-pane -h -t "$X"
+run resize-pane -h -t "$Y"
 hidden "$X" 1
 hidden "$Y" 1
-run resize-pane -C
+run resize-pane -dH
+run resize-pane -dH
 check "$X" '#{pane_hidden_flag}:#{pane_z}' 0:0
 check "$Y" '#{pane_hidden_flag}:#{pane_z}' 0:1
 
@@ -178,111 +178,26 @@ run select-pane -t "$B"
 hidden "$B" 0
 check "$B" '#{pane_active}' 1
 
-# resize-pane -C hides every visible float and zoomed pane and later calls
-# show only those, floats first, leaving panes that were already hidden alone.
+# Selecting a tile unzooms covering panes and preserves hidden zooms.
 reset
-X=$(run new-pane -dPF '#{pane_id}' -t "$A" -x 20 -y 8 -X 8 -Y 3 '') || exit 1
-Y=$(run new-pane -dPF '#{pane_id}' -t "$A" -x 20 -y 8 -X 30 -Y 6 '') || exit 1
-run resize-pane -h -t "$Y"
-run resize-pane -C -t "$A"
-hidden "$X" 1
-hidden "$Y" 1
-hidden "$A" 0
-hidden "$B" 0
-run resize-pane -C -t "$A"
-hidden "$X" 0
-hidden "$Y" 1
-hidden "$A" 0
-run resize-pane -Z -t "$B"
-run resize-pane -C -t "$A"
-hidden "$B" 1
-hidden "$X" 1
-run resize-pane -C -t "$A"
-hidden "$X" 0
-hidden "$B" 1
-run resize-pane -C -t "$A"
-hidden "$B" 0
-check "$B" '#{pane_zoomed_flag}' 1
-
-# With two zoomed panes and a float the calls cycle: hide all, show the float,
-# show the zooms, hide all again. Hidden zoomed panes are not a zoomed window.
-reset
+C=$(run split-window -dPF '#{pane_id}' -t "$B") || exit 1
+sizes=$(run list-panes -F '#{pane_id}:#{pane_height}') || exit 1
+X=$(run new-pane -dPF '#{pane_id}' -x 20 -y 8 '') || exit 1
 run resize-pane -Z -t "$A"
 run resize-pane -Z -t "$B"
-X=$(run new-pane -dPF '#{pane_id}' -t "$A" -x 20 -y 8 -X 8 -Y 3 '') || exit 1
-check "$A" '#{window_zoomed_flag}' 1
-for i in 1 2; do
-	run resize-pane -C -t "$A"
-	for p in "$A" "$B" "$X"; do
-		hidden "$p" 1
-	done
-	check "$A" '#{window_zoomed_flag}:#{pane_zoomed_flag}' '0:1'
-	check "$A" '#{window_flags}' '*'
-	run resize-pane -C -t "$A"
-	hidden "$X" 0
-	hidden "$A" 1
-	hidden "$B" 1
-	check "$A" '#{window_zoomed_flag}' 0
-	run resize-pane -C -t "$A"
-	for p in "$A" "$B" "$X"; do
-		hidden "$p" 0
-	done
-	check "$A" '#{window_zoomed_flag}:#{window_flags}' '1:*Z'
-done
-
-# A stage with nothing to show is skipped, so every call changes something.
-reset
-run resize-pane -Z -t "$A"
-run resize-pane -C -t "$A"
-hidden "$A" 1
-run resize-pane -C -t "$A"
-hidden "$A" 0
-reset
-X=$(run new-pane -dPF '#{pane_id}' -t "$A" -x 20 -y 8 -X 8 -Y 3 '') || exit 1
-run resize-pane -C -t "$A"
-hidden "$X" 1
-run resize-pane -C -t "$A"
-hidden "$X" 0
-
-# Showing a pane by hand takes it out of the cycle.
-reset
-run resize-pane -Z -t "$A"
-X=$(run new-pane -dPF '#{pane_id}' -t "$A" -x 20 -y 8 -X 8 -Y 3 '') || exit 1
-run resize-pane -C -t "$A"
-run select-pane -t "$X"
-hidden "$X" 0
-hidden "$A" 1
-run resize-pane -C -t "$A"
-hidden "$A" 0
-hidden "$X" 0
-
-# Activating a tiled pane that is covered by zoomed panes hides them, as the
-# desktop does: they stay zoomed, the tiles are shown and the pane is active.
-reset
-C=$(run split-window -dPF '#{pane_id}') || exit 1
-run resize-pane -Z -t "$A"
-run resize-pane -Z -t "$B"
+run resize-pane -h -t "$B"
+run resize-pane -Z -t "$X"
 run select-pane -t "$C"
-check "$C" '#{pane_active}' 1
-for p in "$A" "$B"; do
-	hidden "$p" 1
-	check "$p" '#{pane_zoomed_flag}' 1
-done
-hidden "$C" 0
-check "$C" '#{window_zoomed_flag}' 0
-# The last pane brings back the one that was zoomed.
-run select-pane -l
-check "$B" '#{pane_active}:#{pane_hidden_flag}:#{window_zoomed_flag}' '1:0:1'
-# The desktop shows the others, and the active pane is not left covered.
-run select-pane -t "$C"
-run resize-pane -C -t "$A"
-for p in "$A" "$B"; do
-	hidden "$p" 0
-done
-check "$A" '#{window_zoomed_flag}' 1
-visible=$(run list-panes -F '#{pane_active}#{pane_zoomed_flag}' |
-    grep -c '^11$')
-[ "$visible" = 1 ] || fail "active pane is covered after the desktop"
+check "$C" '#{pane_active}:#{window_zoomed_flag}' 1:0
+check "$A" '#{pane_floating_flag}:#{pane_hidden_flag}' 0:0
+check "$X" '#{pane_floating_flag}:#{pane_hidden_flag}:#{pane_width}' 1:0:18
+check "$B" '#{pane_hidden_flag}:#{pane_zoomed_flag}' 1:1
+run resize-pane -H
+check "$B" '#{pane_active}:#{pane_zoomed_flag}' 1:1
+run resize-pane -Z -t "$B"
+run kill-pane -t "$X"
+after=$(run list-panes -F '#{pane_id}:#{pane_height}') || exit 1
+[ "$sizes" = "$after" ] || fail "selecting a tile changed tile sizes"
 
 # select-pane -Z moves the zoom to a covered tiled pane without hiding the old
 # one, and so do last-pane -Z and rotate-window -Z.
@@ -456,7 +371,7 @@ check "$A" '#{pane_height}' 24
 run resize-pane -H -t "$B"
 check "$B" '#{pane_height}' 11
 
-# An empty desktop keeps its command target across a layout reload.
+# Keep the command target when reloading a layout with all panes hidden.
 run resize-pane -h -t "$A"
 run resize-pane -h -t "$B"
 saved=$(run display-message -p '#{window_layout}') || exit 1
@@ -483,8 +398,8 @@ run resize-pane -h -t "$B"
 run resize-pane -dH -t "$B"
 check "$B" '#{pane_active}' 1
 
-# A failed split preserves the desktop marker and the hide order.
-run resize-pane -C
+# A failed split preserves the hide order.
+run resize-pane -h -t "$B"
 run resize-pane -h -t "$A"
 if $TMUX split-window -d -t "$B" -l bad 2>/dev/null; then
 	fail "invalid split succeeded"
@@ -492,7 +407,7 @@ fi
 run resize-pane -H
 hidden "$A" 0
 hidden "$B" 1
-run resize-pane -C
+run resize-pane -H
 check "$B" '#{pane_hidden_flag}:#{pane_zoomed_flag}' 0:1
 
 # Reload a nested layout with hidden tiles, a hidden zoom and a float.
@@ -501,20 +416,17 @@ C=$(run split-window -hdPF '#{pane_id}' -t "$B") || exit 1
 X=$(run new-pane -dPF '#{pane_id}' '') || exit 1
 run resize-pane -h -t "$C"
 run resize-pane -Z -t "$A"
-run resize-pane -C
+run resize-pane -h -t "$X"
+run resize-pane -h -t "$A"
 saved=$(run display-message -p '#{window_layout}') || exit 1
-run resize-pane -C
-run resize-pane -C
+run resize-pane -H
+run resize-pane -H
 run select-layout "$saved"
-run resize-pane -C
 hidden "$A" 1
 hidden "$C" 1
 hidden "$X" 1
 check "$A" '#{pane_zoomed_flag}' 1
 check "$B" '#{pane_active}' 1
-run resize-pane -C
-hidden "$A" 1
-hidden "$X" 1
 run resize-pane -H -t "$A"
 run resize-pane -Z -t "$A"
 run resize-pane -H -t "$C"
@@ -639,30 +551,30 @@ got=$(run show -gv @count) || exit 1
     fail "showing the pane fired $((got - count)) layout changes, expected 1"
 after=$(run list-panes -F '#{pane_id}:#{pane_height}') || exit 1
 [ "$sizes" = "$after" ] || fail "sizes changed: '$sizes' became '$after'"
-# Cycling several floats announces only one change per step.
-run new-pane -d ''
-run new-pane -d ''
-run set -g @count 0
-run resize-pane -C
-check "$A" '#{@count}' 1
-run resize-pane -C
-check "$A" '#{@count}' 2
 run set-hook -gu window-layout-changed
 
-# Zooming a pane shows it, even if it is hidden and already the active pane.
+# Zooming and unzooming preserve visibility, focus and hide order.
 reset
+X=$(run new-pane -dPF '#{pane_id}' '') || exit 1
 run resize-pane -h -t "$A"
+run resize-pane -h -t "$X"
+for p in "$A" "$X"; do
+	run resize-pane -Z -t "$p"
+	check "$p" '#{pane_hidden_flag}:#{pane_zoomed_flag}' 1:1
+	check "$B" '#{pane_active}:#{window_zoomed_flag}' 1:0
+	run resize-pane -Z -t "$p"
+	check "$p" '#{pane_hidden_flag}:#{pane_zoomed_flag}' 1:0
+	run resize-pane -Z -t "$p"
+done
 run resize-pane -h -t "$B"
-act=$(run display-message -p -t "$A" '#{?pane_active,1,0}') || exit 1
-if [ "$act" = 1 ]; then
-	p=$A
-else
-	p=$B
-fi
-hidden "$p" 1
-run resize-pane -Z -t "$p"
-hidden "$p" 0
-check "$p" '#{pane_zoomed_flag}:#{pane_active}' '1:1'
+run resize-pane -Z -t "$B"
+check "$B" '#{pane_hidden_flag}:#{pane_zoomed_flag}' 1:1
+run resize-pane -aZ
+for p in "$B" "$X" "$A"; do
+	check "$p" '#{pane_hidden_flag}:#{pane_zoomed_flag}' 1:0
+	run resize-pane -H
+	check "$p" '#{pane_hidden_flag}:#{pane_active}' 0:1
+done
 
 # Moving to the pane at the left or right skips a hidden floating pane. The
 # floating pane is flush with the right edge so moving left from the tiled pane

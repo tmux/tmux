@@ -93,7 +93,7 @@ cmd_split_window_exec(struct cmd *self, struct cmdq_item *item)
 	struct cmd_find_state	 fs;
 	struct key_event	*event = cmdq_get_event(item);
 	int			 input, empty, is_floating, unzoom = 0;
-	int			 hidden_flags = 0, flags = 0;
+	int			 hidden = 0, flags = 0;
 	const char		*template, *style, *value;
 	char			*cause = NULL, *cp, *title;
 	const struct options_table_entry *oe;
@@ -104,8 +104,7 @@ cmd_split_window_exec(struct cmd *self, struct cmdq_item *item)
 	if (cmd_get_entry(self) == &cmd_new_pane_entry)
 		is_floating = !args_has(args, 'L');
 	else {
-		hidden_flags = wp->flags &
-		    (PANE_HIDDEN|PANE_DESKTOPUNHIDE);
+		hidden = wp->flags & PANE_HIDDEN;
 		unzoom = !!(wp->flags & PANE_ZOOMED);
 		is_floating = window_pane_is_floating(wp) &&
 		    (~wp->layout_cell->flags & LAYOUT_CELL_ZOOMEDTILED);
@@ -174,11 +173,11 @@ cmd_split_window_exec(struct cmd *self, struct cmdq_item *item)
 	}
 
 	/* Restore the target in the proposed layout before spawning. */
-	if (hidden_flags || unzoom) {
-		wp->flags &= ~hidden_flags;
+	if (hidden || unzoom) {
+		wp->flags &= ~hidden;
 		layout_edit_begin(&edit, &preview, w, wp, NULL);
 		layout = &preview;
-		if (hidden_flags && !unzoom && !is_floating) {
+		if (hidden && !unzoom && !is_floating) {
 			lc = layout_find_pane_cell(layout->layout_root, wp);
 			lc->flags |= LAYOUT_CELL_FLOATING;
 			layout_insert_tiled_cell(layout, lc);
@@ -200,7 +199,7 @@ cmd_split_window_exec(struct cmd *self, struct cmdq_item *item)
 	}
 	if (cause != NULL) {
 		layout_edit_finish(&edit, w, 0);
-		wp->flags |= hidden_flags;
+		wp->flags |= hidden;
 		cmdq_error(item, "%s", cause);
 		free(cause);
 		return (CMD_RETURN_ERROR);
@@ -309,10 +308,10 @@ cmd_split_window_exec(struct cmd *self, struct cmdq_item *item)
 		}
 	}
 
-	if (hidden_flags && (flags & SPAWN_DETACHED)) {
+	if (hidden && (flags & SPAWN_DETACHED)) {
 		window_hide_pane(wp, 0);
 		window_hide_pane(new_wp, 0);
-	} else if (hidden_flags)
+	} else if (hidden)
 		wp->layout_cell->hidden_point = 0;
 	if (flags & SPAWN_DETACHED)
 		window_fix_pane_focus(w);
@@ -372,7 +371,7 @@ fail:
 		cmd_free_argv(sc.argc, sc.argv);
 	environ_free(sc.environ);
 
-	wp->flags |= hidden_flags;
+	wp->flags |= hidden;
 	return (CMD_RETURN_ERROR);
 
 }

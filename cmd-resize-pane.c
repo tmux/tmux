@@ -42,8 +42,8 @@ const struct cmd_entry cmd_resize_pane_entry = {
 	.description = "Resize or zoom a pane.",
 	.alias = "resizep",
 
-	.args = { "aCdD::hHL::MR::Tt:U::x:y:Z", 0, 1, NULL },
-	.usage = "[-aCdhHMTZ] [-D lines] [-L columns] [-R columns] [-U lines] "
+	.args = { "adD::hHL::MR::Tt:U::x:y:Z", 0, 1, NULL },
+	.usage = "[-adhHMTZ] [-D lines] [-L columns] [-R columns] [-U lines] "
 		 "[-x width] [-y height] " CMD_TARGET_PANE_USAGE,
 
 	.target = { 't', CMD_FIND_PANE, 0 },
@@ -51,51 +51,6 @@ const struct cmd_entry cmd_resize_pane_entry = {
 	.flags = CMD_AFTERHOOK,
 	.exec = cmd_resize_pane_exec
 };
-
-/*
- * PANE_DESKTOPUNHIDE records which panes the desktop cycle hid.
- * Unhide floating panes first, then zoomed panes on the next call.
- * Unhiding a pane clears the flag. Skip empty steps.
- *
- * If no panes have the flag, hide floating and zoomed panes. Skip the
- * modal pane and any panes already hidden.
- */
-static void
-cmd_resize_pane_show_desktop(struct window *w)
-{
-	struct window_pane	*wp;
-	int			 changed = 0, zoomed;
-
-	for (zoomed = 0; zoomed <= 1 && !changed; zoomed++) {
-		TAILQ_FOREACH(wp, &w->panes, entry) {
-			if (~wp->flags & PANE_DESKTOPUNHIDE)
-				continue;
-			if (zoomed != ((wp->flags & PANE_ZOOMED) != 0))
-				continue;
-			window_restore_pane_layout(wp);
-			changed = 1;
-		}
-	}
-	if (!changed) {
-		TAILQ_FOREACH(wp, &w->panes, entry) {
-			if (wp == w->modal ||
-			    (wp->flags & PANE_HIDDEN) ||
-			    !window_pane_is_floating(wp)) {
-				continue;
-			}
-			window_record_hidden_pane(wp);
-			wp->flags |= PANE_DESKTOPUNHIDE;
-			changed = 1;
-		}
-	}
-
-	/* Update focus and notify listeners once for the whole step. */
-	if (changed) {
-		window_reconcile_panes(w, NULL);
-		events_fire_window("window-layout-changed", w);
-		server_redraw_window(w);
-	}
-}
 
 static enum cmd_retval
 cmd_resize_pane_exec(struct cmd *self, struct cmdq_item *item)
@@ -129,10 +84,6 @@ cmd_resize_pane_exec(struct cmd *self, struct cmdq_item *item)
 	if (args_has(args, 'M'))
 		return (cmd_resize_pane_mouse_update(self, item));
 
-	if (args_has(args, 'C')) {
-		cmd_resize_pane_show_desktop(w);
-		return (CMD_RETURN_NORMAL);
-	}
 	if (args_has(args, 'h')) {
 		window_hide_pane(wp, 1);
 		return (CMD_RETURN_NORMAL);
