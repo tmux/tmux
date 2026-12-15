@@ -72,6 +72,7 @@ static struct window_pane *window_pane_create(struct window *, u_int, u_int,
 		    u_int);
 static void	window_pane_destroy(struct window_pane *);
 static void	window_pane_free(struct window_pane *);
+static void	window_hide_zoomed(struct window *);
 static void	window_pane_scrollbar_timer(int, short, void *);
 static void	window_pane_full_size_offset(struct window_pane *, int *, int *,
 		    u_int *, u_int *);
@@ -743,8 +744,6 @@ window_pane_update_focus(struct window_pane *wp)
 	}
 }
 
-static void	window_hide_zoomed(struct window *);
-
 int
 window_set_active_pane(struct window *w, struct window_pane *wp, int notify)
 {
@@ -757,6 +756,8 @@ window_set_active_pane(struct window *w, struct window_pane *wp, int notify)
 		return (0);
 	if (wp->flags & PANE_HIDDEN) {
 		window_show_pane(wp);
+		if (window_pane_is_floating(wp))
+			window_raise_pane(wp);
 		full = 1;
 	}
 	if (wp == w->active && window_pane_is_visible(wp))
@@ -1153,10 +1154,10 @@ window_show_last_hidden_pane(struct window *w, int activate)
 	}
 	if (last == NULL)
 		return;
-	window_show_pane(last);
-
 	if (activate)
 		window_set_active_pane(w, last, 1);
+	else
+		window_show_pane(last);
 }
 
 /* Move a pane to the back of its zindex class. */
@@ -1353,6 +1354,8 @@ window_zoom(struct window_pane *wp)
 
 	if ((wp->flags & PANE_ZOOMED) || wp->layout_cell == NULL)
 		return (-1);
+	if (wp->flags & PANE_HIDDEN)
+		window_show_pane(wp);
 	was_zoomed = (window_zoomed_pane(w) != NULL);
 	window_zoom_place(wp);
 	window_zoom_finish(wp, was_zoomed);

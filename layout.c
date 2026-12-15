@@ -2555,6 +2555,7 @@ layout_copy_cells(struct layout_cell *lc, struct layout_cell *parent)
 	copy->wp = lc->wp;
 	copy->generation = lc->generation;
 	copy->zoom_order = lc->zoom_order;
+	copy->hidden_point = lc->hidden_point;
 	memcpy(&copy->g, &lc->g, sizeof copy->g);
 	memcpy(&copy->fg, &lc->fg, sizeof copy->fg);
 	memcpy(&copy->saved, &lc->saved, sizeof copy->saved);

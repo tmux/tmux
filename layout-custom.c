@@ -529,15 +529,18 @@ layout_custom_copy_layout(struct layout_cell *lc, int keep_floating)
 
 	lcnew->type = lc->type;
 	lcnew->flags = lc->flags;
+	lcnew->generation = lc->generation;
+	lcnew->zoom_order = lc->zoom_order;
+	memcpy(&lcnew->saved, &lc->saved, sizeof lcnew->saved);
 	if (lc->type == LAYOUT_WINDOWPANE)
 		lcnew->wp = lc->wp;
-	layout_set_size(lcnew, lc->g.sx, lc->g.sy, lc->g.xoff, lc->g.yoff);
+	memcpy(&lcnew->g, &lc->g, sizeof lcnew->g);
 	if (lc->wp != NULL && lc->wp->layout_cell == lc &&
 	    (lc->wp->flags & PANE_ZOOMED)) {
-		if (lc->flags & LAYOUT_CELL_ZOOMEDTILED)
-			memcpy(&lcnew->g, &lc->saved.g, sizeof lcnew->g);
-		else
+		if (~lc->flags & LAYOUT_CELL_ZOOMEDTILED)
 			memcpy(&lcnew->g, &lc->fg, sizeof lcnew->g);
+		else if (lc->parent != NULL)
+			memcpy(&lcnew->g, &lc->saved.g, sizeof lcnew->g);
 	}
 
 	switch (lc->type) {
@@ -571,7 +574,7 @@ layout_custom_copy_layout(struct layout_cell *lc, int keep_floating)
 	return (lcnew);
 }
 
-/* Create a compatibility layout for dumping a V1 layout string. */
+/* Omit hidden tiles and, for legacy layouts, floating panes. */
 static struct layout_cell *
 layout_custom_create_compat(struct layout_cell *lcroot, int keep_floating)
 {
@@ -595,8 +598,9 @@ layout_append(struct layout_cell *lcroot, struct layout_string *ls, int flags)
 
 	if (flags & LAYOUT_CUSTOM_OLD_FORMAT) {
 		if (!layout_cell_is_tiled(lcroot) &&
-		    !layout_cell_has_tiled_child(lcroot))
+		    !layout_cell_has_tiled_child(lcroot)) {
 			return (-1);
+		}
 		lccompat = layout_custom_create_compat(lcroot, 0);
 		result = layout_append_v1(lccompat, ls);
 		layout_free_cell(lccompat, 0);
@@ -796,8 +800,10 @@ layout_apply(struct window *w, struct layout_parse_ctx *pctx)
 		if (was_zoomed)
 			window_unzoom(w, 0);
 		TAILQ_FOREACH(wp, &w->panes, entry) {
-			if (!window_pane_is_floating(wp))
+			if (!window_pane_is_floating(wp)) {
+				wp->flags &= ~(PANE_HIDDEN|PANE_DESKTOP_UNHIDE);
 				continue;
+			}
 			lcchild = wp->layout_cell;
 			TAILQ_REMOVE(&lcchild->parent->cells, lcchild, entry);
 			lcchild->parent = NULL;
@@ -805,14 +811,10 @@ layout_apply(struct window *w, struct layout_parse_ctx *pctx)
 		}
 	} else {
 		/* V2 supplies all cells, so apply its final zooms directly. */
-		TAILQ_FOREACH(wp, &w->panes, entry)
+		TAILQ_FOREACH(wp, &w->panes, entry) {
 			wp->flags &= ~PANE_ZOOMED;
-	}
-
-	/* Hidden tiled panes are in the new layout like the rest. */
-	TAILQ_FOREACH(wp, &w->panes, entry) {
-		if (!window_pane_is_floating(wp))
 			wp->flags &= ~(PANE_HIDDEN|PANE_DESKTOP_UNHIDE);
+		}
 	}
 
 	/* Destroy the old layout and swap to the new. */

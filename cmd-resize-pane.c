@@ -142,9 +142,12 @@ cmd_resize_pane_exec(struct cmd *self, struct cmdq_item *item)
 	}
 	if (args_has(args, 'H')) {
 		if (args_has(args, 't')) {
-			window_show_pane(wp);
-			if (!args_has(args, 'd'))
+			if (args_has(args, 'd'))
+				window_show_pane(wp);
+			else {
+				window_redraw_active_switch(w, wp, 1);
 				window_set_active_pane(w, wp, 1);
+			}
 		} else
 			window_show_last_hidden_pane(w, !args_has(args, 'd'));
 		return (CMD_RETURN_NORMAL);

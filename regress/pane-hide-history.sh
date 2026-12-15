@@ -133,4 +133,15 @@ run select-pane -e -t "$A"
 run resize-pane -H
 check "$A" '#{pane_hidden_flag}:#{pane_input_off}:#{pane_active}' 0:0:1
 
+# Splitting a zoomed pane replaces the layout but keeps the hide order.
+run resize-pane -Z -t "$A"
+run resize-pane -h -t "$B"
+run resize-pane -h -t "$X"
+run split-window -d -t "$A"
+run resize-pane -H
+check "$X" '#{pane_hidden_flag}:#{pane_active}' 0:1
+check "$B" '#{pane_hidden_flag}' 1
+run resize-pane -H
+check "$B" '#{pane_hidden_flag}:#{pane_active}' 0:1
+
 exit 0
