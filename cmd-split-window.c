@@ -1,4 +1,4 @@
-/* $OpenBSD: cmd-split-window.c,v 1.157 2026/12/09 12:05:03 nicm Exp $ */
+/* $OpenBSD: cmd-split-window.c,v 1.158 2026/12/15 14:44:09 nicm Exp $ */
 
 /*
  * Copyright (c) 2009 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -143,10 +143,10 @@ cmd_split_window_exec(struct cmd *self, struct cmdq_item *item)
 	if (args_has(args, 'Z'))
 		flags |= SPAWN_ZOOM;
 	if (args_has(args, 'O'))
-		flags |= SPAWN_MODAL|SPAWN_FLOATOVERZOOM;
+		flags |= SPAWN_MODAL|SPAWN_ALWAYSONTOP;
 	if (is_floating && args_has(args, 'A'))
-		flags |= SPAWN_FLOATOVERZOOM;
-	if ((w->flags & WINDOW_ZOOMED) && (flags & SPAWN_FLOATOVERZOOM))
+		flags |= SPAWN_ALWAYSONTOP;
+	if ((w->flags & WINDOW_ZOOMED) && (flags & SPAWN_ALWAYSONTOP))
 		restore_zoom = 1;
 
 	input = args_has(args, 'I');

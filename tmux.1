@@ -1,4 +1,4 @@
-.\" $OpenBSD: tmux.1,v 1.1222 2026/12/14 09:37:31 nicm Exp $
+.\" $OpenBSD: tmux.1,v 1.1223 2026/12/15 14:44:09 nicm Exp $
 .\"
 .\" Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
 .\"
@@ -14,7 +14,7 @@
 .\" IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING
 .\" OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 .\"
-.Dd $Mdocdate: December 14 2026 $
+.Dd $Mdocdate: December 15 2026 $
 .Dt TMUX 1
 .Os
 .Sh NAME
@@ -3474,7 +3474,8 @@ With
 .Ar src\-pane
 is moved into the target window as a floating pane.
 .Fl A
-keeps it visible above a zoomed pane.
+keeps the pane on top as described for
+.Ic new\-pane .
 .Fl x
 and
 .Fl y
@@ -3911,7 +3912,8 @@ sets the pane border lines for floating panes; see
 may be used when bound to a mouse drag key; the new floating pane is resized to
 follow the mouse drag.
 .Fl A
-creates a floating pane which remains visible above a zoomed pane.
+keeps the pane above ordinary floating and zoomed panes.
+Modal panes stay above it.
 .Fl O
 creates a modal pane.
 A modal pane is always the active pane and prevents interaction with any other
