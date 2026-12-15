@@ -456,7 +456,7 @@ hidden "$X" 0
 run resize-pane -H
 hidden "$B" 0
 
-# Detached restoration cannot leave focus under a fullscreen pane.
+# Detached restoration cannot leave focus under a zoomed pane.
 reset
 run resize-pane -Z -t "$B"
 run resize-pane -h -t "$B"
@@ -529,7 +529,7 @@ hidden "$B" 1
 run resize-pane -H -t "$B"
 run resize-pane -Z -t "$B"
 after=$(run list-panes -F '#{pane_id}:#{pane_height}') || exit 1
-[ "$sizes" = "$after" ] || fail "hidden zoom changed tile sizes"
+[ "$sizes" = "$after" ] || fail "hidden zoomed pane changed tile sizes"
 
 # A saved hidden position must not hide a modal pane.
 reset

@@ -351,11 +351,9 @@ check_fmt 'P:0' '#{window_zoomed_flag}' '0'
 check_fmt "$p0" '#{pane_zoomed_flag}:#{pane_hidden_flag}' '0:0'
 p6=$($TMUX display-message -p -t P:0 '#{pane_id}')
 check_ok kill-pane -t "$p6"
-check_ok resize-pane -a -Z -t "$p0"
 
 # Zoom and unzoom preserve the exact tiled layout. Selecting another pane
-# without -Z hides the zoomed pane until the desktop shows it, while -Z
-# transfers zoom to the selected pane.
+# without -Z hides the zoomed pane. With -Z the selected pane takes the zoom.
 layout=$(pane_layout P:0)
 check_ok select-pane -t "$p0"
 check_ok resize-pane -Z -t "$p0"

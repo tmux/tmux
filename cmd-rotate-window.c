@@ -73,9 +73,10 @@ cmd_rotate_window_exec(struct cmd *self, struct cmdq_item *item)
 	previous = NULL;
 	TAILQ_FOREACH(wp, &w->panes, entry) {
 		lc = wp->layout_cell;
-		if ((wp->flags & PANE_HIDDEN) ||
-		    (!layout_cell_is_tiled(lc) &&
-		    (~lc->flags & LAYOUT_CELL_ZOOMEDTILED))) {
+		if (wp->flags & PANE_HIDDEN)
+			continue;
+		if (!layout_cell_is_tiled(lc) &&
+		    (~lc->flags & LAYOUT_CELL_ZOOMEDTILED)) {
 			continue;
 		}
 		if (previous == NULL)

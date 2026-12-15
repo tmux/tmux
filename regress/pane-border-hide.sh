@@ -2,7 +2,7 @@
 
 . ./regress-common.inc
 
-# The pane-border hide button targets tiled, floating and fullscreen panes.
+# The pane-border hide button targets tiled, floating and zoomed panes.
 
 PATH=/bin:/usr/bin
 TERM=screen
@@ -51,6 +51,7 @@ click_hide()
 	set -- $position
 	seq=$(printf '\033[<0;%s;%sM\033[<0;%s;%sm' "$1" "$2" "$1" "$2")
 	$TMUX2 send-keys -l "$seq" || fail 'send mouse failed'
+	# Send each press as a single click.
 	sleep 0.4
 }
 
@@ -81,7 +82,7 @@ click_hide tile-B
 check "$B" '#{pane_hidden_flag}:#{pane_active}' 1:0
 check "$A" '#{pane_active}' 1
 
-# Floating and fullscreen panes keep their placement while hidden.
+# Floating and zoomed panes keep their placement while hidden.
 $TMUX resize-pane -Z -t "$A" || exit 1
 F=$($TMUX new-pane -PF '#{pane_id}' -x 32 -y 8 -X 10 -Y 5 'sleep 180') || exit 1
 $TMUX select-pane -t "$F" -T float-F || exit 1

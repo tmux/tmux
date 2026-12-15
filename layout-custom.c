@@ -335,17 +335,18 @@ layout_dump_visible(struct window *w, int flags)
 
 	if (zwp == NULL) {
 		/* Only copy the tree when hidden panes need filtering. */
-		TAILQ_FOREACH(wp, &w->panes, entry) {
-			if (wp->flags & PANE_HIDDEN)
-				break;
+		root = w->layout_root;
+		if (~flags & LAYOUT_CUSTOM_OLD_FORMAT) {
+			TAILQ_FOREACH(wp, &w->panes, entry) {
+				if (wp->flags & PANE_HIDDEN)
+					break;
+			}
+			if (wp != NULL)
+				root = layout_custom_copy_layout(root, 1);
 		}
-		if (wp == NULL || (flags & LAYOUT_CUSTOM_OLD_FORMAT)) {
-			out = layout_dump(w, w->layout_root, flags);
-			return (out);
-		}
-		root = layout_custom_copy_layout(w->layout_root, 1);
 		out = layout_dump(w, root, flags);
-		layout_free_cell(root, 0);
+		if (root != w->layout_root)
+			layout_free_cell(root, 0);
 		return (out);
 	}
 
@@ -522,9 +523,9 @@ layout_append_v1(struct layout_cell *lc, struct layout_string *ls)
 	return (0);
 }
 
-/* Copy visible cells, omitting floats for legacy layouts. */
+/* Copy visible cells, omitting floating panes for legacy layouts. */
 static struct layout_cell *
-layout_custom_copy_layout(struct layout_cell *lc, int floats)
+layout_custom_copy_layout(struct layout_cell *lc, int with_floating)
 {
 	struct layout_cell	*lcchild, *lcnewchild, *lconly;
 	struct layout_cell	*lcnew;
@@ -532,7 +533,7 @@ layout_custom_copy_layout(struct layout_cell *lc, int floats)
 	if (lc->type == LAYOUT_WINDOWPANE) {
 		if (lc->wp != NULL && (lc->wp->flags & PANE_HIDDEN))
 			return (NULL);
-		if (!floats && (lc->flags & LAYOUT_CELL_FLOATING))
+		if (!with_floating && (lc->flags & LAYOUT_CELL_FLOATING))
 			return (NULL);
 	}
 
@@ -550,7 +551,8 @@ layout_custom_copy_layout(struct layout_cell *lc, int floats)
 	case LAYOUT_TOPBOTTOM:
 	case LAYOUT_LEFTRIGHT:
 		TAILQ_FOREACH(lcchild, &lc->cells, entry) {
-			lcnewchild = layout_custom_copy_layout(lcchild, floats);
+			lcnewchild = layout_custom_copy_layout(lcchild,
+			    with_floating);
 			if (lcnewchild == NULL)
 				continue;
 			TAILQ_INSERT_TAIL(&lcnew->cells, lcnewchild, entry);
@@ -864,7 +866,7 @@ layout_assign_from_ctx(struct window *w, struct layout_parse_ctx *pctx)
 		if (pctx->cctxs[i].hidden) {
 			if (pctx->cctxs[i].zindex == INT_MAX)
 				lc->flags &= ~LAYOUT_CELL_FLOATING;
-			window_mark_pane_hidden(wp);
+			window_record_hidden_pane(wp);
 		}
 		wp = TAILQ_NEXT(wp, entry);
 	}
@@ -1254,7 +1256,7 @@ layout_parse_json_layout(struct json_node *node, struct layout_cell *lcparent,
 				goto fail;
 			hidden = boolean;
 
-			/* Skip hidden tiles during geometry checks. */
+			/* Exclude hidden tiled panes from size checks. */
 			if (hidden)
 				lc->flags |= LAYOUT_CELL_FLOATING;
 		}

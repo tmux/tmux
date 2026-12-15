@@ -148,7 +148,7 @@ cmd_swap_pane_exec(struct cmd *self, struct cmdq_item *item)
 	else
 		TAILQ_INSERT_AFTER(&dst_w->z_index, tmp_wp, src_wp, zentry);
 
-	/* Zoom and being hidden belong to the position, like the cell. */
+	/* Keep zoom and hidden state with the layout cell. */
 	flags = (src_wp->flags ^ dst_wp->flags) &
 	    (PANE_ZOOMED|PANE_HIDDEN|PANE_DESKTOP_UNHIDE);
 	src_wp->flags ^= flags;

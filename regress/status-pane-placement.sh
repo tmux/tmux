@@ -48,6 +48,7 @@ placement()
 mouse()
 {
 	$TMUX2 send-keys -t "$outer" -l "$1" || fail 'send-keys failed'
+	# Separate this sequence from the next double or triple click.
 	sleep 1
 	placement
 }
