@@ -1,4 +1,4 @@
-/* $OpenBSD: server-client.c,v 1.554 2026/12/14 08:16:49 nicm Exp $ */
+/* $OpenBSD: server-client.c,v 1.555 2026/12/15 11:13:33 nicm Exp $ */
 
 /*
  * Copyright (c) 2009 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -1536,7 +1536,7 @@ have_event:
 		if (wp != NULL &&
 		    wp != w->active &&
 		    options_get_number(s->options, "focus-follows-mouse")) {
-			window_redraw_active_switch(w, wp);
+			window_redraw_active_switch(w, wp, 0);
 			window_set_active_pane(w, wp, 1);
 			server_redraw_window_borders(w);
 			server_status_window(w);

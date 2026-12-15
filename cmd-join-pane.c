@@ -1,4 +1,4 @@
-/* $OpenBSD: cmd-join-pane.c,v 1.83 2026/12/15 08:02:35 nicm Exp $ */
+/* $OpenBSD: cmd-join-pane.c,v 1.84 2026/12/15 11:13:33 nicm Exp $ */
 
 /*
  * Copyright (c) 2011 George Nachman <tmux@georgester.com>
@@ -298,7 +298,7 @@ cmd_join_pane_mouse_update(struct cmdq_item *item)
 		return (CMD_RETURN_NORMAL);
 
 	w = wl->window;
-	window_redraw_active_switch(w, wp);
+	window_redraw_active_switch(w, wp, 1);
 	window_set_active_pane(w, wp, 1);
 
 	c->tty.mouse_drag_update = cmd_join_pane_mouse_move;

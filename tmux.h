@@ -1,4 +1,4 @@
-/* $OpenBSD: tmux.h,v 1.1539 2026/12/15 11:04:02 nicm Exp $ */
+/* $OpenBSD: tmux.h,v 1.1540 2026/12/15 11:13:33 nicm Exp $ */
 
 /*
  * Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -3955,7 +3955,7 @@ void		 window_fire_pane_moved(struct window_pane *, struct window *,
 void		 window_update_focus(struct window *);
 void		 window_pane_update_focus(struct window_pane *);
 void		 window_redraw_active_switch(struct window *,
-		     struct window_pane *);
+		     struct window_pane *, int);
 struct window_pane *window_add_pane(struct window *, struct window_pane *,
 		     u_int, int);
 void		 window_resize(struct window *, u_int, u_int, int, int);

@@ -1,4 +1,4 @@
-/* $OpenBSD: window-copy.c,v 1.458 2026/12/07 10:46:37 nicm Exp $ */
+/* $OpenBSD: window-copy.c,v 1.459 2026/12/15 11:13:33 nicm Exp $ */
 
 /*
  * Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -819,7 +819,7 @@ window_copy_scroll(struct window_pane *wp, int sl_mpos, u_int my,
 	struct window_mode_entry	*wme = TAILQ_FIRST(&wp->modes);
 
 	if (wme != NULL) {
-		window_redraw_active_switch(wp->window, wp);
+		window_redraw_active_switch(wp->window, wp, 1);
 		window_set_active_pane(wp->window, wp, 0);
 		window_copy_scroll1(wme, wp, sl_mpos, my, tty_oy, scroll_exit);
 	}

@@ -1,4 +1,4 @@
-/* $OpenBSD: cmd-switch-client.c,v 1.78 2026/12/07 11:04:05 nicm Exp $ */
+/* $OpenBSD: cmd-switch-client.c,v 1.79 2026/12/15 11:13:33 nicm Exp $ */
 
 /*
  * Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -153,7 +153,7 @@ cmd_switch_client_exec(struct cmd *self, struct cmdq_item *item)
 				visible = window_pane_is_visible(wp);
 			if (!visible && window_push_zoom(w, 0, Zflag))
 				server_redraw_window(w);
-			window_redraw_active_switch(w, wp);
+			window_redraw_active_switch(w, wp, 1);
 			window_set_active_pane(w, wp, 1);
 			if (!visible && window_pop_zoom(w))
 				server_redraw_window(w);
