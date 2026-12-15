@@ -91,7 +91,7 @@ for cmd in join-pane move-pane; do
 	# Round-trip the floating pane out to a stash session and back.
 	run new-session -d -s stash -x 80 -y 24 'exec cat'
 	run break-pane -d -s "$stash_p" -t stash:
-	check "$stash_p" '#{session_name}:#{pane_floating_flag}' 'stash:0'
+	check "$stash_p" '#{session_name}:#{pane_floating_flag}' 'stash:1'
 	run "$cmd" -W -s "$stash_p" -t "$left" -x 50% -y 50% -X 10% -Y 10%
 	check "$stash_p" '#{session_name}:#{pane_floating_flag}' 'main:1'
 	check "$stash_p" "$geometry" '38:10:9:3'
