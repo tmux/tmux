@@ -337,7 +337,7 @@ layout_dump_visible(struct window *w, int flags)
 	TAILQ_FOREACH(wp, &w->z_index, zentry) {
 		if (wp == zwp)
 			break;
-		if (!window_pane_is_unzoomed_float(wp) ||
+		if (!window_pane_is_floating_and_unzoomed(wp) ||
 		    !window_pane_is_visible(wp)) {
 			continue;
 		}

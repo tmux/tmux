@@ -649,7 +649,7 @@ window_pane_contains(struct window_pane *wp, u_int x, u_int y)
 		return (0);
 
 	window_pane_full_size_offset(wp, &xoff, &yoff, &sx, &sy);
-	if (!window_pane_is_unzoomed_float(wp)) {
+	if (!window_pane_is_floating_and_unzoomed(wp)) {
 		if ((int)x < xoff || x > xoff + sx)
 			return (0);
 		if ((int)y < yoff || y > yoff + sy)
@@ -822,7 +822,7 @@ window_redraw_active_switch(struct window *w, struct window_pane *wp, int raise)
 	if (w->modal != NULL && wp != w->modal)
 		return;
 	if (raise &&
-	    window_pane_is_unzoomed_float(wp) &&
+	    window_pane_is_floating_and_unzoomed(wp) &&
 	    wp != TAILQ_FIRST(&w->z_index) &&
 	    window_pane_is_visible(wp))
 		window_raise_pane(wp);
@@ -894,7 +894,7 @@ window_get_active_at(struct window *w, u_int x, u_int y)
 		 */
 		TAILQ_FOREACH(wp, &w->z_index, zentry) {
 			if (!window_pane_is_visible(wp) ||
-			    window_pane_is_unzoomed_float(wp)) {
+			    window_pane_is_floating_and_unzoomed(wp)) {
 				continue;
 			}
 
@@ -911,7 +911,7 @@ window_get_active_at(struct window *w, u_int x, u_int y)
 		if (!window_pane_is_visible(wp))
 			continue;
 		window_pane_full_size_offset(wp, &xoff, &yoff, &sx, &sy);
-		if (!window_pane_is_unzoomed_float(wp)) {
+		if (!window_pane_is_floating_and_unzoomed(wp)) {
 			/*
 			 * Tiled - to and including the right border, excluding
 			 * the bottom border. pane-border-type separate draws a
@@ -3307,7 +3307,7 @@ window_pane_get_pane_lines(struct window_pane *wp)
 {
 	struct options	*oo;
 
-	if (!window_pane_is_unzoomed_float(wp))
+	if (!window_pane_is_floating_and_unzoomed(wp))
 		oo = wp->window->options;
 	else
 		oo = wp->options;
@@ -3346,13 +3346,7 @@ window_pane_get_pane_status(struct window_pane *wp)
 	    (wp->flags & PANE_ZOOMED))
 		return (PANE_STATUS_OFF);
 
-	if (wp->flags & PANE_ZOOMED) {
-		status = options_get_number(wp->options, "pane-border-status");
-		if (status != PANE_STATUS_OFF)
-			return (PANE_STATUS_TOP);
-		return (status);
-	}
-	if (!window_pane_is_floating(wp))
+	if (!window_pane_is_floating_and_unzoomed(wp))
 		return (window_get_pane_status(wp->window));
 	if (window_pane_get_pane_lines(wp) == PANE_LINES_NONE)
 		return (PANE_STATUS_OFF);
@@ -3380,7 +3374,7 @@ window_pane_is_floating(struct window_pane *wp)
  * floating pane in the layout but fills the window like a tiled one.
  */
 int
-window_pane_is_unzoomed_float(struct window_pane *wp)
+window_pane_is_floating_and_unzoomed(struct window_pane *wp)
 {
 	if (wp->flags & PANE_ZOOMED)
 		return (0);

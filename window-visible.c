@@ -152,7 +152,7 @@ window_visible_ranges(struct window_pane *base_wp, int px, int py, u_int width,
 		if (py < tb || py > bb)
 			continue;
 
-		if (window_pane_is_unzoomed_float(wp) &&
+		if (window_pane_is_floating_and_unzoomed(wp) &&
 		    window_pane_get_pane_lines(wp) == PANE_LINES_NONE) {
 			no_border = 1;
 		} else
@@ -163,7 +163,7 @@ window_visible_ranges(struct window_pane *base_wp, int px, int py, u_int width,
 			if (py < tb || py > bb)
 				continue;
 		}
-		if (!window_pane_is_unzoomed_float(wp) &&
+		if (!window_pane_is_floating_and_unzoomed(wp) &&
 		    (py == tb || py == bb)) {
 			continue;
 		}

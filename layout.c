@@ -732,6 +732,7 @@ static void
 layout_pane_geometry(struct window *w, struct window_pane *wp,
     struct layout_cell *lc, int zoomed, int unzoomed, struct layout_geometry *g)
 {
+	struct window_mode_entry	*wme;
 	struct layout_geometry	*source = &lc->g;
 	int			 status, width, pad, reserve, tiled;
 	int			 border = 0;
@@ -746,13 +747,19 @@ layout_pane_geometry(struct window *w, struct window_pane *wp,
 			source = &lc->fg;
 	}
 	memcpy(g, source, sizeof *g);
-	if (tiled && (unzoomed || !zoomed))
-		status = window_get_pane_status(w);
-	else
+	status = window_get_pane_status(w);
+	if (zoomed && !unzoomed) {
 		status = window_pane_get_pane_status(wp);
-	if (zoomed && !unzoomed)
-		border = (status != PANE_STATUS_OFF);
-	else if (tiled && window_border_type_is_separate(w)) {
+		if (window_border_type_is_separate(w)) {
+			wme = TAILQ_FIRST(&wp->modes);
+			if (wme == NULL ||
+			    (~wme->mode->flags & WINDOW_MODE_FILL_WINDOW)) {
+				layout_reserve_border_space(2, 2, &g->xoff,
+				    &g->yoff, &g->sx, &g->sy);
+			}
+		} else
+			border = (status != PANE_STATUS_OFF);
+	} else if (tiled && window_border_type_is_separate(w)) {
 		if (unzoomed && (lc->flags & LAYOUT_CELL_ZOOMEDTILED)) {
 			/* Use the saved pane edges to count the borders. */
 			if (g->xoff + g->sx == w->sx)

@@ -40,6 +40,28 @@ wait_for_output 1 $TMUX display-message -p -t "$other" '#{pane_zoomed_flag}' ||
 got=$($TMUX display-message -p -t "$active" '#{pane_zoomed_flag}')
 [ "$got" = "0" ] || fail "active pane zoomed flag '$got', expected '0'"
 
+# A zoomed pane uses the window's tiled pane status position and borders.
+height=$($TMUX display-message -p -t "$other" '#{window_height}') || exit 1
+status_row()
+{
+	$TMUX2 capture-pane -p -t "$OUTER" | awk '/\[u\]/ {print NR}'
+}
+for type in joined separate separate-active; do
+	$TMUX set -w pane-border-type "$type" || exit 1
+	for status in top bottom off top-floating bottom-floating; do
+		$TMUX set -w pane-border-status "$status" || exit 1
+		case $status in
+		top) row=1 ;;
+		bottom) row=$height ;;
+		*) row='' ;;
+		esac
+		wait_for_output "$row" status_row ||
+		    fail "wrong zoomed status position with $type and $status"
+	done
+done
+$TMUX set -w pane-border-type joined || exit 1
+$TMUX set -w pane-border-status top || exit 1
+
 # Only the zoomed pane shows the unzoom button. A floating pane above it is not
 # zoomed so it shows the zoom button, whatever else is zoomed.
 $TMUX new-pane -d -x 40 -y 5 -X 20 -Y 3 'sleep 100' || fail "new-pane failed."
