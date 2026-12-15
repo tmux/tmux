@@ -42,8 +42,8 @@ const struct cmd_entry cmd_resize_pane_entry = {
 	.description = "Resize or zoom a pane.",
 	.alias = "resizep",
 
-	.args = { "aD::L::MR::Tt:U::x:y:Z", 0, 1, NULL },
-	.usage = "[-aMTZ] [-D lines] [-L columns] [-R columns] [-U lines] "
+	.args = { "adD::hHL::MR::Tt:U::x:y:Z", 0, 1, NULL },
+	.usage = "[-adhHMTZ] [-D lines] [-L columns] [-R columns] [-U lines] "
 		 "[-x width] [-y height] " CMD_TARGET_PANE_USAGE,
 
 	.target = { 't', CMD_FIND_PANE, 0 },
@@ -84,6 +84,25 @@ cmd_resize_pane_exec(struct cmd *self, struct cmdq_item *item)
 	if (args_has(args, 'M'))
 		return (cmd_resize_pane_mouse_update(self, item));
 
+	if (args_has(args, 'h')) {
+		window_hide_pane(wp, 1);
+		return (CMD_RETURN_NORMAL);
+	}
+	if (args_has(args, 'H')) {
+		if (!args_has(args, 't'))
+			wp = window_last_hidden_pane(w);
+		if (wp == NULL)
+			return (CMD_RETURN_NORMAL);
+		if (args_has(args, 'd')) {
+			window_unhide_pane(wp);
+			window_fix_pane_focus(w);
+		} else {
+			if (args_has(args, 't'))
+				window_redraw_active_switch(w, wp, 1);
+			window_set_active_pane(w, wp, 1);
+		}
+		return (CMD_RETURN_NORMAL);
+	}
 	if (args_has(args, 'Z')) {
 		if (args_has(args, 'a'))
 			window_unzoom(w, 1);
@@ -97,6 +116,10 @@ cmd_resize_pane_exec(struct cmd *self, struct cmdq_item *item)
 	if (wp->flags & PANE_ZOOMED) {
 		cmdq_error(item, "pane is zoomed");
 		return (CMD_RETURN_ERROR);
+	}
+	if (!window_pane_is_floating(wp) && (wp->flags & PANE_HIDDEN)) {
+		window_unhide_pane(wp);
+		window_fix_pane_focus(w);
 	}
 
 	if (args_has(args, 'x')) {

@@ -79,7 +79,8 @@
 	" 'Kill' 'X' {kill-pane}" \
 	" 'Respawn' 'R' {respawn-pane -k}" \
 	" '#{?pane_marked,Unmark,Mark}' 'm' {select-pane -m}" \
-	" '#{?pane_zoomed_flag,Unzoom,Zoom}' 'z' {resize-pane -Z}"
+	" '#{?pane_zoomed_flag,Unzoom,Zoom}' 'z' {resize-pane -Z}" \
+	" 'Hide' 'H' {resize-pane -h}"
 #define DEFAULT_MOVE_MENU \
 	" 'Centre' 'c' {move-pane -P centre}" \
 	" ''" \
@@ -104,6 +105,10 @@
 	" 'Bottom' 'b' {resize-pane -x100% -y50%; move-pane -P bottom-centre}" \
 	" 'Left' 'l' {resize-pane -x50% -y100%; move-pane -P centre-left}" \
 	" 'Right' 'r' {resize-pane -x50% -y100%; move-pane -P centre-right}"
+#define DEFAULT_STATUS_CLICK \
+	"if -Ft= '#{&&:#{==:#{mouse_status_range},pane}," \
+	"#{&&:#{pane_active},#{!:#{pane_hidden_flag}}}}' " \
+	"{ resize-pane -h -t= } { switch-client -t= }"
 
 static int key_bindings_cmp(struct key_binding *, struct key_binding *);
 RB_GENERATE_STATIC(key_bindings, key_binding, entry, key_bindings_cmp);
@@ -396,6 +401,8 @@ key_bindings_init(void)
 		"bind -N 'Kill current window' & { confirm-before -p\"kill-window #W? (y/n)\" kill-window }",
 		"bind -N 'Prompt for window index to select' \"'\" { command-prompt -pindex { select-window -t ':%%' } }",
 		"bind -N 'New floating pane' * { new-pane }",
+		"bind -N 'Hide pane' h { resize-pane -h }",
+		"bind -N 'Unhide last hidden pane' H { resize-pane -H }",
 		"bind -N 'Toggle pane between floating and tiled' @ { if -F '#{pane_floating_flag}' { join-pane } { break-pane -W } }",
 		"bind -N 'Switch client to previous session' ( { switch-client -p }",
 		"bind -N 'Switch client to next session' ) { switch-client -n }",
@@ -530,7 +537,9 @@ key_bindings_init(void)
 		"bind -n M-MouseDrag1Border { move-pane -M }",
 
 		/* Mouse button 1 down on status line. */
-		"bind -n MouseDown1Status { switch-client -t= }",
+		"bind -n MouseDown1Status { " DEFAULT_STATUS_CLICK " }",
+		"bind -n SecondClick1Status { " DEFAULT_STATUS_CLICK " }",
+		"bind -n TripleClick1Status { " DEFAULT_STATUS_CLICK " }",
 		"bind -n MouseDown1SideStatus { switch-client -t= }",
 		"bind -n C-MouseDown1Status { swap-window -t@ }",
 		"bind -n C-MouseDown1SideStatus { swap-window -t@ }",
@@ -540,6 +549,7 @@ key_bindings_init(void)
 		"bind -n DoubleClick1SideStatusBorder { set -u side-status-width }",
 
 		/* Mouse button 1 down on default pane-border-format */
+		"bind -n MouseDown1Control6 { resize-pane -h -t= }",
 		"bind -n MouseDown1Control9 { display-menu -t= -xM -yM -O -T 'Kill pane #{pane_index}?' 'Yes' 'y' { kill-pane -t= } 'No' 'n' {}}",
 		"bind -n MouseDown1Control8 { resize-pane -Z }",
 		"bind -n M-MouseDown1Control8 { move-pane -P front }",

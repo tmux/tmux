@@ -364,6 +364,10 @@ Choose the current window interactively.
 Kill the current pane.
 .It z
 Toggle zoom state of the current pane.
+.It h
+Hide the current pane.
+.It H
+Unhide the most recently hidden pane.
 .It Tab
 Choose a new window and session by fuzzy matching.
 .It {
@@ -2875,6 +2879,7 @@ off from its containing window to make it the only pane in
 .Ar dst\-window .
 A zoomed pane is first restored to its normal tiled or floating position.
 A floating pane keeps its floating size and position in the new window.
+The pane is visible in the new window even if it was hidden.
 With
 .Fl a
 or
@@ -2935,6 +2940,7 @@ If
 .Fl d
 is given, the active pane is not changed.
 The pane must not already be floating.
+A hidden pane stays hidden.
 Zoomed panes are floating and must be unzoomed first.
 .Tg capturep
 .It Xo Ic capture\-pane
@@ -4057,7 +4063,7 @@ The name is expanded as a format unless
 is given.
 .Tg resizep
 .It Xo Ic resize\-pane
-.Op Fl aMTZ
+.Op Fl adhHMTZ
 .Op Fl D Ar lines
 .Op Fl L Ar columns
 .Op Fl R Ar columns
@@ -4106,7 +4112,7 @@ With
 .Fl Z ,
 the target pane toggles between its normal position and filling the window.
 Any number of panes may be zoomed, with floating panes above or between them.
-Zooming a tiled pane gives its space to the same neighbour as closing it.
+Zooming or hiding a tile gives its space to the same neighbour as closing it.
 Applications in panes covered by a zoomed pane keep their terminal size until
 they become visible again.
 Unzooming a floating pane restores its previous size and position.
@@ -4118,6 +4124,42 @@ Zoomed panes can change stacking order but cannot be moved or resized.
 with
 .Fl Z
 unzooms every pane in the window.
+Zooming or unzooming a hidden pane leaves it hidden.
+.Pp
+.Fl h
+hides the target pane.
+If it is already hidden, this does nothing.
+Moving to the next or previous pane skips hidden panes.
+A hidden tiled pane gives its space to a neighbour.
+Hiding a pane preserves its floating or zoomed state.
+Restoring a tiled pane follows the same allocation rules as unzooming it.
+Hiding the active pane selects the visible pane at the front of the stacking
+order, if one remains.
+All panes may be hidden, leaving the window background visible.
+Key bindings remain available, but typing and pasting in the client send
+no input to the hidden panes.
+Modal panes cannot be hidden.
+Selecting a hidden pane unhides it.
+.Fl H
+unhides and selects the pane specified by
+.Fl t .
+Without
+.Fl t ,
+it restores the most recently hidden pane and makes it active.
+Repeated calls unhide panes in reverse order of hiding.
+Without a target, this does nothing if no panes are hidden.
+.Fl d
+with
+.Fl H
+preserves focus unless the active pane is hidden or covered by a zoomed pane.
+Resizing a hidden tiled pane unhides it first.
+A hidden floating pane stays hidden when resized.
+.Pp
+The default prefix bindings
+.Ql h
+and
+.Ql H
+hide the active pane and unhide the most recently hidden pane respectively.
 .Pp
 .Fl M
 begins mouse resizing (only valid if bound to a mouse key binding, see
@@ -4265,6 +4307,9 @@ spreads the current pane and any panes next to it out evenly.
 Make pane
 .Ar target\-pane
 the active pane in its window.
+Selecting a hidden pane unhides it.
+Selecting a tiled pane unzooms any panes covering it.
+Hidden zoomed panes remain hidden and zoomed.
 Selecting an ordinary floating pane brings it to the front.
 Selecting an exposed zoomed pane leaves floating panes above it in place.
 If one of
@@ -4275,8 +4320,10 @@ or
 .Fl U
 is used, respectively the pane below, to the left, to the right, or above the
 target pane is used.
+.Pp
 .Fl Z
-moves the zoom to the selected pane if another zoomed pane covers it.
+moves the zoom to the pane selected if it was covered by a zoomed pane,
+instead of unzooming the covering panes.
 .Fl l
 is the same as using the
 .Ic last\-pane
@@ -4353,6 +4400,15 @@ If
 .Fl d
 is given, the session does not make the new pane the current pane.
 A zoomed target is first restored to its normal tiled or floating position.
+Splitting a hidden pane normally unhides it.
+If the target is hidden and
+.Fl d
+is given, both panes remain hidden and focus is unchanged.
+Use
+.Fl P
+and
+.Fl F
+to print the new pane's ID for a later command.
 Splitting a floating pane creates another floating pane beside it, reducing
 their sizes if necessary to fit.
 .Fl Z
@@ -4463,7 +4519,8 @@ $ make 2>&1|tmux new\-pane \-dI &
 .Xc
 .D1 Pq alias: Ic swapp
 Swap two panes.
-Each pane takes the other pane's position, size, stacking order and zoom state.
+Each pane takes the other pane's position, size, stacking order,
+zoom state and hidden state.
 If
 .Fl U
 is used and no source pane is specified with
@@ -6435,6 +6492,15 @@ will fall back to standard ACS line drawing when UTF\-8 is not supported.
 .Op Cm off | top | bottom | top\-floating | bottom\-floating
 .Xc
 Turn pane border status lines off or set their position.
+With the default
+.Ic pane\-border\-format
+and mouse enabled, the
+.Ql [h]
+button hides the pane whose border was clicked.
+It is bound through
+.Ql MouseDown1Control6
+and may be rebound with
+.Ic bind\-key .
 If set to
 .Cm top\-floating
 or
@@ -6842,6 +6908,11 @@ section.
 .It Ic window-pane-status-format Ar string
 Set the format in which the window pane is displayed in the status line window
 pane list.
+With the default mouse bindings, clicking an inactive pane's entry selects it
+and unhides it if necessary.
+Clicking the active visible pane's entry hides it and selects the visible pane
+at the front of the stacking order.
+This works for both separate single clicks and rapid successive clicks.
 See the
 .Sx FORMATS
 and
@@ -7906,6 +7977,7 @@ The following variables are available, where appropriate:
 .It Li "pane_floating_flag" Ta "" Ta "1 if pane is floating or zoomed"
 .It Li "pane_format" Ta "" Ta "1 if format is for a pane"
 .It Li "pane_height" Ta "" Ta "Height of pane"
+.It Li "pane_hidden_flag" Ta "" Ta "1 if pane is hidden"
 .It Li "pane_id" Ta "#D" Ta "Unique pane ID"
 .It Li "pane_in_mode" Ta "" Ta "Number of modes pane is in"
 .It Li "pane_index" Ta "#P" Ta "Index of pane"
@@ -8022,7 +8094,7 @@ The following variables are available, where appropriate:
 .It Li "window_id" Ta "" Ta "Unique window ID"
 .It Li "window_index" Ta "#I" Ta "Index of window"
 .It Li "window_last_flag" Ta "" Ta "1 if window is the last used"
-.It Li "window_layout" Ta "" Ta "Window layout description, ignoring zoomed window panes"
+.It Li "window_layout" Ta "" Ta "Window layout including hidden panes"
 .It Li "window_linked" Ta "" Ta "1 if window is linked across sessions"
 .It Li "window_linked_sessions" Ta "" Ta "Number of sessions this window is linked to"
 .It Li "window_linked_sessions_list" Ta "" Ta "List of sessions this window is linked to"
@@ -8038,9 +8110,9 @@ The following variables are available, where appropriate:
 .It Li "window_silence_flag" Ta "" Ta "1 if window has silence alert"
 .It Li "window_stack_index" Ta "" Ta "Index in session most recent stack"
 .It Li "window_start_flag" Ta "" Ta "1 if window has the lowest index"
-.It Li "window_visible_layout" Ta "" Ta "Window layout description, respecting zoomed window panes"
+.It Li "window_visible_layout" Ta "" Ta "Layout of visible panes"
 .It Li "window_width" Ta "" Ta "Width of window"
-.It Li "window_zoomed_flag" Ta "" Ta "1 if any pane in the window is zoomed"
+.It Li "window_zoomed_flag" Ta "" Ta "1 if a zoomed pane is not hidden"
 .It Li "wrap_flag" Ta "" Ta "Pane wrap flag"
 .El
 .Sh STYLES
