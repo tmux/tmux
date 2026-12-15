@@ -364,8 +364,6 @@ Choose the current window interactively.
 Kill the current pane.
 .It z
 Toggle zoom state of the current pane.
-.It _
-Cycle the desktop, restoring floating panes before zoomed panes.
 .It h
 Hide the current pane.
 .It H
@@ -4065,7 +4063,7 @@ The name is expanded as a format unless
 is given.
 .Tg resizep
 .It Xo Ic resize\-pane
-.Op Fl aCdhHMTZ
+.Op Fl adhHMTZ
 .Op Fl D Ar lines
 .Op Fl L Ar columns
 .Op Fl R Ar columns
@@ -4126,6 +4124,7 @@ Zoomed panes can change stacking order but cannot be moved or resized.
 with
 .Fl Z
 unzooms every pane in the window.
+Zooming or unzooming a hidden pane leaves it hidden.
 .Pp
 .Fl h
 hides the target pane.
@@ -4148,8 +4147,6 @@ Without
 .Fl t ,
 it restores the most recently hidden pane and makes it active.
 Repeated calls unhide panes in reverse order of hiding.
-Selecting a tiled pane hides any zoomed panes covering it.
-A subsequent call can unhide them.
 Without a target, this does nothing if no panes are hidden.
 .Fl d
 with
@@ -4158,23 +4155,6 @@ preserves focus unless the active pane is hidden or covered by a zoomed pane.
 Resizing a hidden tiled pane unhides it first.
 A hidden floating pane stays hidden when resized.
 .Pp
-.Fl C
-hides floating and zoomed panes to show the tiled panes.
-The next call unhides floating panes that are not zoomed.
-The following call unhides zoomed panes.
-The cycle skips empty steps and leaves modal panes and independently
-hidden panes unchanged.
-With the default bindings, this is also done by the prefix key followed by
-.Ql _
-or by clicking the
-.Ql [_]
-button in the status line pane list.
-The button uses the
-.Ql MouseDown1Control5 ,
-.Ql SecondClick1Control5
-and
-.Ql TripleClick1Control5
-bindings.
 The default prefix bindings
 .Ql h
 and
@@ -4328,7 +4308,8 @@ Make pane
 .Ar target\-pane
 the active pane in its window.
 Selecting a hidden pane unhides it.
-Selecting a tiled pane covered by zoomed panes hides those zoomed panes.
+Selecting a tiled pane unzooms any panes covering it.
+Hidden zoomed panes remain hidden and zoomed.
 Selecting an ordinary floating pane brings it to the front.
 Selecting an exposed zoomed pane leaves floating panes above it in place.
 If one of
@@ -4342,7 +4323,7 @@ target pane is used.
 .Pp
 .Fl Z
 moves the zoom to the pane selected if it was covered by a zoomed pane,
-instead of hiding the zoomed panes.
+instead of unzooming the covering panes.
 .Fl l
 is the same as using the
 .Ic last\-pane
@@ -6932,11 +6913,6 @@ and unhides it if necessary.
 Clicking the active visible pane's entry hides it and selects the visible pane
 at the front of the stacking order.
 This works for both separate single clicks and rapid successive clicks.
-The
-.Ql [_]
-button cycles the desktop as described under
-.Ic resize\-pane
-.Fl C .
 See the
 .Sx FORMATS
 and

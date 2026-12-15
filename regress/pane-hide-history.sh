@@ -46,18 +46,15 @@ run resize-pane -H
 check "$X" '#{pane_hidden_flag}:#{pane_active}' 0:1
 run resize-pane -H
 check "$B" '#{pane_hidden_flag}:#{pane_active}' 0:1
-check "$A" '#{pane_hidden_flag}:#{pane_zoomed_flag}' 1:1
+check "$A" '#{pane_hidden_flag}:#{pane_zoomed_flag}' 0:0
 
-# The next call unhides the zoomed pane that covered the tiled pane.
+# Unzooming the covering pane did not add it to the hide history.
 run resize-pane -H
-check "$A" '#{pane_hidden_flag}:#{pane_active}' 0:1
-run resize-pane -H
-check "$A" '#{pane_active}' 1
-
-# Selecting a tiled pane hides the zoomed panes covering it.
-run select-pane -t "$B"
-check "$A" '#{pane_hidden_flag}:#{pane_zoomed_flag}' 1:1
 check "$B" '#{pane_active}' 1
+
+run resize-pane -Z -t "$A"
+run resize-pane -h -t "$A"
+run select-pane -t "$B"
 
 # Marking a hidden pane changes neither focus nor its hidden state.
 run select-pane -m -t "$A"
@@ -86,15 +83,7 @@ check "$B" '#{pane_hidden_flag}' 0
 run resize-pane -H
 check "$A" '#{pane_hidden_flag}:#{pane_active}' 0:1
 
-# Desktop restoration leaves independently hidden panes in the history.
-run resize-pane -h -t "$B"
-run resize-pane -C
-check "$X" '#{pane_hidden_flag}' 1
-run resize-pane -C
-check "$X" '#{pane_hidden_flag}' 0
-check "$B" '#{pane_hidden_flag}' 1
-run resize-pane -H
-check "$B" '#{pane_hidden_flag}:#{pane_active}' 0:1
+run select-pane -t "$B"
 
 # Detached restoration leaves focus alone and removes the pane from history.
 run resize-pane -h -t "$A"

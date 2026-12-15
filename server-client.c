@@ -1895,7 +1895,7 @@ server_client_key_callback(struct cmdq_item *item, void *data)
 		cmd_find_from_client(&fs, c, 0);
 	wp = fs.wp;
 
-	/* Keep the command target for bindings even on an empty desktop. */
+	/* Keep the command target for bindings when all panes are hidden. */
 	if (wp != NULL && !window_pane_is_visible(wp))
 		wp = NULL;
 

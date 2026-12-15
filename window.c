@@ -72,7 +72,7 @@ static struct window_pane *window_pane_create(struct window *, u_int, u_int,
 		    u_int);
 static void	window_pane_destroy(struct window_pane *);
 static void	window_pane_free(struct window_pane *);
-static void	window_hide_zoomed(struct window *);
+static int	window_unzoom_panes(struct window *, int, int);
 static void	window_pane_scrollbar_timer(int, short, void *);
 static void	window_pane_full_size_offset(struct window_pane *, int *, int *,
 		    u_int *, u_int *);
@@ -768,7 +768,7 @@ window_set_active_pane(struct window *w, struct window_pane *wp, int notify)
 			if (!window_pane_is_visible(wp))
 				return (0);
 		} else {
-			window_hide_zoomed(w);
+			window_unzoom_panes(w, 1, 0);
 			redraw = 1;
 		}
 	}
@@ -789,7 +789,7 @@ window_set_active_pane(struct window *w, struct window_pane *wp, int notify)
 
 	tty_update_window_offset(w);
 
-	/* Hiding or unhiding panes requires a full redraw. */
+	/* Unhiding or unzooming panes requires a full redraw. */
 	if (redraw)
 		server_redraw_window(w);
 	else {
@@ -1100,48 +1100,23 @@ window_hide_pane(struct window_pane *wp, int refocus)
 	server_redraw_window(w);
 }
 
-/* Hide zoomed panes to expose the selected tiled pane. */
-static void
-window_hide_zoomed(struct window *w)
-{
-	struct window_pane	*wp;
-
-	TAILQ_FOREACH(wp, &w->panes, entry) {
-		if ((wp->flags & PANE_ZOOMED) && (~wp->flags & PANE_HIDDEN)) {
-			window_record_hidden_pane(wp);
-			wp->flags |= PANE_DESKTOPUNHIDE;
-		}
-	}
-	redraw_invalidate_scene(w);
-	events_fire_window("window-layout-changed", w);
-}
-
-/* Restore a hidden pane to the layout before updating the window. */
+/* Unhide a pane without selecting or raising it. */
 void
-window_restore_pane_layout(struct window_pane *wp)
+window_unhide_pane(struct window_pane *wp)
 {
 	struct window		*w = wp->window;
 	struct layout_cell	*lc = wp->layout_cell;
 	int			 tiled;
 
+	if (~wp->flags & PANE_HIDDEN)
+		return;
 	tiled = !window_pane_is_floating(wp);
 	if (tiled)
 		lc->flags |= LAYOUT_CELL_FLOATING;
-	wp->flags &= ~(PANE_HIDDEN|PANE_DESKTOPUNHIDE);
+	wp->flags &= ~PANE_HIDDEN;
 	lc->hidden_point = 0;
 	if (tiled)
 		layout_insert_tiled_cell(w, lc);
-}
-
-/* Unhide a pane without selecting or raising it. */
-void
-window_unhide_pane(struct window_pane *wp)
-{
-	struct window	*w = wp->window;
-
-	if (~wp->flags & PANE_HIDDEN)
-		return;
-	window_restore_pane_layout(wp);
 	layout_fix_offsets(w);
 	layout_fix_panes(w, NULL);
 
@@ -1308,11 +1283,12 @@ window_notify_zoom(struct window *w, int was_zoomed)
 
 /* Reconcile focus and geometry after restoring panes. */
 static void
-window_unzoom_finish(struct window *w, int notify)
+window_unzoom_finish(struct window *w, int notify, int was_zoomed)
 {
 	window_reconcile_panes(w, NULL);
 	if (notify) {
-		window_notify_zoom(w, 1);
+		if (was_zoomed)
+			window_notify_zoom(w, 1);
 		events_fire_window("window-layout-changed", w);
 	}
 }
@@ -1364,8 +1340,6 @@ window_zoom(struct window_pane *wp)
 
 	if ((wp->flags & PANE_ZOOMED) || wp->layout_cell == NULL)
 		return (-1);
-	if (wp->flags & PANE_HIDDEN)
-		window_unhide_pane(wp);
 	was_zoomed = (window_zoomed_pane(w) != NULL);
 	window_zoom_place(wp);
 	window_zoom_finish(wp, was_zoomed);
@@ -1381,37 +1355,58 @@ window_unzoom_pane(struct window_pane *wp, int notify)
 	if ((~wp->flags & PANE_ZOOMED) || wp->layout_cell == NULL)
 		return (-1);
 	window_unzoom_one(wp, 0);
-	window_unzoom_finish(w, notify);
+	window_unzoom_finish(w, notify, !(wp->flags & PANE_HIDDEN));
 	return (0);
 }
 
-/* Unzoom every pane without changing the relative order of ordinary floats. */
-int
-window_unzoom(struct window *w, int notify)
+/* Leave hidden panes zoomed when selecting a covered tile. */
+static int
+window_unzoom_panes(struct window *w, int notify, int all)
 {
 	struct window_pane	*wp, *next;
 	struct layout_cell	**cells;
 	u_int			 i, n;
-	int			 changed = 0;
+	int			 changed = 0, ordered = 1, was_zoomed;
 
+	was_zoomed = (window_zoomed_pane(w) != NULL);
 	cells = layout_zoomed_tiled_cells(w, &n);
-	for (i = 0; i < n; i++)
-		window_unzoom_one(cells[i]->wp, 1);
+	for (i = 0; i < n; i++) {
+		wp = cells[i]->wp;
+		if (!all && (wp->flags & PANE_HIDDEN)) {
+			/* Restore older tiles around this hidden zoom. */
+			ordered = 0;
+			continue;
+		}
+		window_unzoom_one(wp, ordered);
+		changed = 1;
+	}
 	free(cells);
 
 	TAILQ_FOREACH_SAFE(wp, &w->z_index, zentry, next) {
-		if (wp->flags & PANE_ZOOMED) {
-			window_unzoom_one(wp, 1);
-			changed = 1;
-		}
+		if (~wp->flags & PANE_ZOOMED)
+			continue;
+		if (!all && (wp->flags & PANE_HIDDEN))
+			continue;
+		window_unzoom_one(wp, 1);
+		changed = 1;
 	}
-	if (!changed && n == 0)
+	if (!changed)
 		return (-1);
 
 	/* A caller replacing the layout reconciles its final geometry. */
 	if (notify)
-		window_unzoom_finish(w, 1);
+		window_unzoom_finish(w, 1, was_zoomed);
 	return (0);
+}
+
+/* Unzoom every pane, including hidden panes. */
+int
+window_unzoom(struct window *w, int notify)
+{
+	int	result;
+
+	result = window_unzoom_panes(w, notify, 1);
+	return (result);
 }
 
 /* Get the first fullscreen pane in stacking order. */

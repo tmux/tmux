@@ -1447,7 +1447,6 @@ struct window_pane {
 #define PANE_VISIBLE 0x2000000
 #define PANE_RESIZEDEFERRED 0x4000000
 #define PANE_HIDDEN 0x8000000
-#define PANE_DESKTOPUNHIDE 0x10000000 /* hidden by desktop cycle */
 
 	u_int		 visible_scenes;
 	uint64_t	 visible_scene_generation;
@@ -3985,7 +3984,6 @@ enum zindex_class window_pane_zindex_class(struct window_pane *);
 struct window_pane *window_pane_zindex_adjacent(struct window_pane *, int);
 void		 window_record_hidden_pane(struct window_pane *);
 void		 window_hide_pane(struct window_pane *, int);
-void		 window_restore_pane_layout(struct window_pane *);
 void		 window_unhide_pane(struct window_pane *);
 struct window_pane *window_last_hidden_pane(struct window *);
 void		 window_raise_pane(struct window_pane *);

@@ -1,7 +1,6 @@
 #!/bin/sh
 
-# The cursor must not be drawn for a hidden active pane, for example in the
-# middle of an empty desktop after "show desktop" with every other pane hidden.
+# Hide the cursor when all panes are hidden.
 
 . ./regress-common.inc
 
@@ -51,7 +50,8 @@ OUTER=$($TMUX2 list-panes -F '#{pane_id}' | head -1)
 $TMUX resize-pane -Z -t "$a" || fail "zoom failed"
 $TMUX select-pane -t "$f" || fail "select failed"
 cursor 1
-$TMUX resize-pane -C || fail "show desktop failed"
+$TMUX resize-pane -h -t "$f" || fail "hide failed"
+$TMUX resize-pane -h -t "$a" || fail "hide failed"
 $TMUX resize-pane -h -t "$b" || fail "hide failed"
 for p in "$a" "$b" "$f"; do
 	[ "$($TMUX display-message -p -t "$p" '#{pane_hidden_flag}')" = 1 ] ||
