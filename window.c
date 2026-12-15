@@ -1,4 +1,4 @@
-/* $OpenBSD: window.c,v 1.404 2026/12/14 09:37:31 nicm Exp $ */
+/* $OpenBSD: window.c,v 1.405 2026/12/15 11:13:33 nicm Exp $ */
 
 /*
  * Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -804,13 +804,22 @@ window_pane_get_palette(struct window_pane *wp, int c)
 }
 
 void
-window_redraw_active_switch(struct window *w, struct window_pane *wp)
+window_redraw_active_switch(struct window *w, struct window_pane *wp, int raise)
 {
 	struct grid_cell	*gc1, *gc2;
 	int			 c1, c2;
 
 	if (w->modal != NULL && wp != w->modal)
 		return;
+	if (raise &&
+	    window_pane_is_floating(wp) &&
+	    wp != TAILQ_FIRST(&w->z_index)) {
+		TAILQ_REMOVE(&w->z_index, wp, zentry);
+		TAILQ_INSERT_HEAD(&w->z_index, wp, zentry);
+		redraw_invalidate_scene(w);
+		window_redraw_floating_pane(wp, wp->xoff, wp->yoff, wp->sx,
+		    wp->sy);
+	}
 	if (wp == w->active)
 		return;
 
@@ -839,14 +848,6 @@ window_redraw_active_switch(struct window *w, struct window_pane *wp)
 		}
 		if (wp == w->active)
 			break;
-
-		/* If the pane is floating, move to the front. */
-		if (window_pane_is_floating(wp)) {
-			TAILQ_REMOVE(&w->z_index, wp, zentry);
-			TAILQ_INSERT_HEAD(&w->z_index, wp, zentry);
-			wp->flags |= PANE_REDRAW;
-			redraw_invalidate_scene(w);
-		}
 
 		wp = w->active;
 		if (wp == NULL)

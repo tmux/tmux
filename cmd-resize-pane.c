@@ -1,4 +1,4 @@
-/* $OpenBSD: cmd-resize-pane.c,v 1.76 2026/12/10 12:19:46 nicm Exp $ */
+/* $OpenBSD: cmd-resize-pane.c,v 1.77 2026/12/15 11:13:33 nicm Exp $ */
 
 /*
  * Copyright (c) 2009 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -215,7 +215,7 @@ cmd_resize_pane_mouse_update(__unused struct cmd *self, struct cmdq_item *item)
 		return (CMD_RETURN_NORMAL);
 	}
 
-	window_redraw_active_switch(w, wp);
+	window_redraw_active_switch(w, wp, 1);
 	window_set_active_pane(w, wp, 1);
 
 	c->tty.mouse_drag_update = cmd_resize_pane_mouse_resize_move_floating;
