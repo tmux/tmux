@@ -1,4 +1,4 @@
-/* $OpenBSD: window-copy.c,v 1.458 2026/12/07 10:46:37 nicm Exp $ */
+/* $OpenBSD: window-copy.c,v 1.459 2026/12/15 11:13:33 nicm Exp $ */
 
 /*
  * Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>

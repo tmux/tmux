@@ -1,4 +1,4 @@
-/* $OpenBSD: cmd-attach-session.c,v 1.94 2026/10/15 07:25:07 nicm Exp $ */
+/* $OpenBSD: cmd-attach-session.c,v 1.95 2026/12/15 11:13:33 nicm Exp $ */
 
 /*
  * Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>

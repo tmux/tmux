@@ -1,4 +1,4 @@
-/* $OpenBSD: cmd-switch-client.c,v 1.78 2026/12/07 11:04:05 nicm Exp $ */
+/* $OpenBSD: cmd-switch-client.c,v 1.79 2026/12/15 11:13:33 nicm Exp $ */
 
 /*
  * Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>

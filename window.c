@@ -1,4 +1,4 @@
-/* $OpenBSD: window.c,v 1.404 2026/12/14 09:37:31 nicm Exp $ */
+/* $OpenBSD: window.c,v 1.405 2026/12/15 11:13:33 nicm Exp $ */
 
 /*
  * Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>

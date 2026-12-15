@@ -1,4 +1,4 @@
-/* $OpenBSD: tmux.h,v 1.1539 2026/12/15 11:04:02 nicm Exp $ */
+/* $OpenBSD: tmux.h,v 1.1540 2026/12/15 11:13:33 nicm Exp $ */
 
 /*
  * Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
