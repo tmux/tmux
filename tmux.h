@@ -1,4 +1,4 @@
-/* $OpenBSD: tmux.h,v 1.1538 2026/12/15 08:07:44 nicm Exp $ */
+/* $OpenBSD: tmux.h,v 1.1539 2026/12/15 11:04:02 nicm Exp $ */
 
 /*
  * Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -1681,6 +1681,13 @@ struct layout_geometry {
 	int	yoff;
 };
 
+/* Saved geometry and generation. */
+struct layout_saved {
+	struct layout_geometry	 g;
+	u_int			 generation;
+	u_int			 previous;
+};
+
 /* Layout cells queue. */
 TAILQ_HEAD(layout_cells, layout_cell);
 
@@ -1695,6 +1702,8 @@ struct layout_cell {
 
 	struct layout_geometry	 g;
 	struct layout_geometry	 fg; /* saved floating pane */
+	struct layout_saved	 saved;
+	u_int			 generation;
 
 	struct window_pane	*wp;
 	struct layout_cells	 cells;
@@ -4115,7 +4124,7 @@ int		 layout_floating_args_parse(struct cmdq_item *, struct args *,
 int		 layout_split_floating_cell(struct layout_cell *,
 		     struct window *, struct layout_geometry *, enum pane_lines,
 		     int, char **);
-int		 layout_remove_tile(struct window *, struct layout_cell *);
+void		 layout_remove_tile(struct window *, struct layout_cell *);
 int		 layout_insert_tile(struct window *, struct layout_cell *);
 
 /* layout-custom.c */

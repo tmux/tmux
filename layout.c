@@ -1,4 +1,4 @@
-/* $OpenBSD: layout.c,v 1.113 2026/12/15 08:07:44 nicm Exp $ */
+/* $OpenBSD: layout.c,v 1.114 2026/12/15 11:04:02 nicm Exp $ */
 
 /*
  * Copyright (c) 2009 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -79,6 +79,7 @@ layout_create_cell(struct layout_cell *lcparent)
 
 	layout_geometry_init(&lc->g);
 	layout_geometry_init(&lc->fg);
+	layout_geometry_init(&lc->saved.g);
 
 	return (lc);
 }
@@ -101,7 +102,8 @@ layout_free_cell(struct layout_cell *lc, int only_nodes)
 			if (!only_nodes || lcchild->type != LAYOUT_WINDOWPANE) {
 				TAILQ_REMOVE(&lc->cells, lcchild, entry);
 				layout_free_cell(lcchild, only_nodes);
-			}
+			} else
+				lcchild->saved.g.sx = UINT_MAX;
 			lcchild = lcnext;
 		}
 		break;
@@ -199,6 +201,19 @@ layout_search_by_border(struct layout_cell *lc, u_int x, u_int y)
 void
 layout_set_size(struct layout_cell *lc, u_int sx, u_int sy, int xoff, int yoff)
 {
+	struct layout_cell	*parent = lc->parent;
+	int			 sx_changed, sy_changed;
+
+	sx_changed = lc->g.sx != sx;
+	sy_changed = lc->g.sy != sy;
+	if ((lc->type == LAYOUT_LEFTRIGHT && sx_changed) ||
+	    (lc->type == LAYOUT_TOPBOTTOM && sy_changed))
+		lc->generation++;
+	if (parent != NULL &&
+	    ((parent->type == LAYOUT_LEFTRIGHT && sx_changed) ||
+	    (parent->type == LAYOUT_TOPBOTTOM && sy_changed)) &&
+	    (layout_cell_is_tiled(lc) || layout_cell_has_tiled_child(lc)))
+		parent->generation++;
 	lc->g.sx = sx;
 	lc->g.sy = sy;
 
@@ -525,9 +540,9 @@ static void
 layout_set_cell_size(struct layout_cell *lc, enum layout_type type, u_int size)
 {
 	if (type == LAYOUT_LEFTRIGHT)
-		lc->g.sx = size;
+		layout_set_size(lc, size, lc->g.sy, lc->g.xoff, lc->g.yoff);
 	else
-		lc->g.sy = size;
+		layout_set_size(lc, lc->g.sx, size, lc->g.xoff, lc->g.yoff);
 }
 
 /* Find the child with the most space above its minimum. */
@@ -883,6 +898,14 @@ layout_resize_adjust(struct window *w, struct layout_cell *lc,
 	struct layout_cell	*lcchild;
 	int			 changed;
 
+	/* Track size changes along the split. */
+	if (change != 0) {
+		if (lc->type == type)
+			lc->generation++;
+		if (lc->parent != NULL && lc->parent->type == type)
+			lc->parent->generation++;
+	}
+
 	/* Adjust the cell size. */
 	if (type == LAYOUT_LEFTRIGHT)
 		lc->g.sx += change;
@@ -1006,6 +1029,8 @@ layout_destroy_cell(struct window *w, struct layout_cell *lc,
 		return;
 	}
 
+	if (layout_cell_is_tiled(lc) || layout_cell_has_tiled_child(lc))
+		lcparent->generation++;
 	if (!layout_cell_is_tiled(lc)) {
 		TAILQ_REMOVE(&lcparent->cells, lc, entry);
 		layout_free_cell(lc, 0);
@@ -1035,6 +1060,7 @@ out:
 	if (lc != NULL && TAILQ_NEXT(lc, entry) == NULL) {
 		TAILQ_REMOVE(&lcparent->cells, lc, entry);
 
+		lc->saved.g.sx = UINT_MAX;
 		lc->parent = lcparent->parent;
 		if (lc->parent == NULL) {
 			if (layout_cell_is_tiled(lc)) {
@@ -1526,6 +1552,8 @@ layout_resize_child_cells(struct window *w, struct layout_cell *lc)
 	if (lc->type == LAYOUT_WINDOWPANE)
 		return;
 
+	lc->generation++;
+
 	/* What is the current size used? */
 	count = 0;
 	prev = 0;
@@ -1539,6 +1567,8 @@ layout_resize_child_cells(struct window *w, struct layout_cell *lc)
 		else if (lc->type == LAYOUT_TOPBOTTOM)
 			prev += lcchild->g.sy;
 	}
+	if (count == 0)
+		return;
 	prev += (count - 1);
 
 	/* And how much is available? */
@@ -1595,6 +1625,9 @@ layout_replace_with_node(struct window *w, struct layout_cell *lc,
 		TAILQ_REPLACE(&lc->parent->cells, lc, lcparent, entry);
 
 	/* Insert the old cell. */
+	if (lc->parent != NULL)
+		lc->parent->generation++;
+	lc->saved.g.sx = UINT_MAX;
 	lc->parent = lcparent;
 	TAILQ_INSERT_HEAD(&lcparent->cells, lc, entry);
 
@@ -2299,106 +2332,100 @@ layout_split_floating_cell(struct layout_cell *lc, struct window *w,
 	return (0);
 }
 
-/*
- * Removes a cell from the tiled layout by giving the cell's space to the
- * nearest neighbour.
- */
-int
+/* Save the cell's tiled size and give its space to the nearest neighbour. */
+void
 layout_remove_tile(struct window *w, struct layout_cell *lc)
 {
-	struct layout_cell	*lcneighbour, *lcparent;
+	struct layout_cell	*neighbour, *parent = lc->parent;
 	enum layout_type	 type;
+	u_int			 generation = lc->generation;
 	int			 change;
 
 	if (lc->flags & LAYOUT_CELL_FLOATING)
-		return (-1);
-
-	lcneighbour = layout_cell_get_neighbour(lc);
-	if (lcneighbour == NULL) {
-		if (lc->parent != NULL)
-			layout_remove_tile(w, lc->parent);
-	} else if ((lcparent = lcneighbour->parent) != NULL) {
-		type = lcparent->type;
-		/*
-		 * Adding the size of the layout cell plus its border to the
-		 * neighbour.
-		 */
+		return;
+	memcpy(&lc->saved.g, &lc->g, sizeof lc->saved.g);
+	if (parent != NULL)
+		lc->saved.previous = parent->generation;
+	neighbour = layout_cell_get_neighbour(lc);
+	if (neighbour == NULL) {
+		if (parent != NULL)
+			layout_remove_tile(w, parent);
+	} else {
+		type = parent->type;
 		if (type == LAYOUT_TOPBOTTOM)
 			change = lc->g.sy + 1;
 		else
 			change = lc->g.sx + 1;
-		layout_resize_adjust(w, lcneighbour, type, change);
+		layout_resize_adjust(w, neighbour, type, change);
 	}
-
-	/*
-	 * Zeroing out the cell geometry until the cell is retiled unless this
-	 * is the top level node.
-	 */
-	if (lc->parent != NULL)
+	if (parent != NULL) {
 		layout_set_size(lc, 0, 0, 0, 0);
-	return (0);
+		lc->generation = generation;
+		lc->saved.generation = parent->generation;
+	}
 }
 
-/*
- * Inserts a cell back into the tiled layout by taking half the space from its
- * nearest neighbour.
- */
+/* Restore a tiled cell, or split its neighbour if the layout changed. */
 int
 layout_insert_tile(struct window *w, struct layout_cell *lc)
 {
-	struct layout_cell	*lcneighbour, *lctiled, *lcparent;
+	struct layout_cell	*parent = lc->parent, *neighbour, *tiled;
+	struct layout_geometry	*saved = &lc->saved.g;
 	enum layout_type	 type;
-	u_int			 size1, size2, saved_size;
-
-	if (lc == NULL)
-		fatalx("layout cell cannot be null when tiling");
+	u_int			 size, other, old, minimum;
+	u_int			 generation = lc->generation;
+	int			 changed = 0;
 
 	if (layout_cell_is_tiled(lc))
 		return (-1);
 
-	lcparent = lc->parent;
-	if (lcparent == NULL) {
-		/* Only pane in the layout. */
+	if (parent == NULL) {
 		layout_set_size(lc, w->sx, w->sy, 0, 0);
+		saved->sx = UINT_MAX;
 		return (0);
 	}
+	type = parent->type;
 
-	type = lcparent->type;
-	lcneighbour = layout_cell_get_neighbour(lc);
-	if (lcneighbour == NULL) {
-		/*
-		 * This will become the only visible cell in the parent.
-		 * Tile the parent, then set the child's 'split' size.
-		 */
-		layout_insert_tile(w, lcparent);
-		if (type == LAYOUT_LEFTRIGHT)
-			size1 = lcparent->g.sx;
-		else
-			size1 = lcparent->g.sy;
-		layout_resize_set_size(w, lc, type, size1);
-	} else {
-		/*
-		 * If the neighbour is a node, a tiled child in the subtree of
-		 * the neighbour is needed to check for space.
-		 */
-		lctiled = layout_cell_get_first_tiled(lcneighbour);
-		if (!layout_split_check_space(w, lctiled->wp, lcneighbour, type))
+	if (saved->sx == UINT_MAX || lc->saved.generation != parent->generation)
+		changed = 1;
+	neighbour = layout_cell_get_neighbour(lc);
+	if (neighbour == NULL) {
+		if (layout_insert_tile(w, parent) != 0)
 			return (-1);
-		layout_split_sizes(w, lcneighbour, -1, 0, type, &size1, &size2,
-		    &saved_size);
-		layout_resize_set_size(w, lc, type, size1);
-		layout_resize_set_size(w, lcneighbour, type, size2);
-	}
-
-	/* Setting opposite of the 'split' size to that of the parent. */
-	if (lcparent->type == LAYOUT_LEFTRIGHT) {
-		size1 = lcparent->g.sy;
-		type = LAYOUT_TOPBOTTOM;
+		layout_set_size(lc, parent->g.sx, parent->g.sy, 0, 0);
 	} else {
-		size1 = lcparent->g.sx;
-		type = LAYOUT_LEFTRIGHT;
+		tiled = layout_cell_get_first_tiled(neighbour);
+		if (!layout_split_check_space(w, tiled->wp, neighbour, type))
+			return (-1);
+		if (type == LAYOUT_LEFTRIGHT)
+			size = saved->sx;
+		else
+			size = saved->sy;
+		minimum = layout_pane_minimum_size(w, lc, w->layout_root, type);
+		if (changed ||
+		    size < minimum ||
+		    size >= layout_resize_check(w, neighbour, type)) {
+			layout_split_sizes(w, neighbour, -1, 0, type, &size,
+			    &other, &old);
+			layout_resize_set_size(w, neighbour, type, other);
+			changed = 1;
+		} else {
+			layout_resize_adjust(w, neighbour, type,
+			    -(int)(size + 1));
+		}
+		if (type == LAYOUT_LEFTRIGHT)
+			layout_set_size(lc, size, parent->g.sy, 0, 0);
+		else
+			layout_set_size(lc, parent->g.sx, size, 0, 0);
 	}
-	layout_resize_set_size(w, lc, type, size1);
-
+	if (changed)
+		parent->generation++;
+	else {
+		if ((lc->type == LAYOUT_LEFTRIGHT && lc->g.sx == saved->sx) ||
+		    (lc->type == LAYOUT_TOPBOTTOM && lc->g.sy == saved->sy))
+			lc->generation = generation;
+		parent->generation = lc->saved.previous;
+	}
+	lc->saved.g.sx = UINT_MAX;
 	return (0);
 }
