@@ -1,4 +1,4 @@
-/* $OpenBSD: layout.c,v 1.112 2026/12/14 17:11:48 nicm Exp $ */
+/* $OpenBSD: layout.c,v 1.113 2026/12/15 08:07:44 nicm Exp $ */
 
 /*
  * Copyright (c) 2009 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -1774,9 +1774,6 @@ layout_split_pane(struct window *w, struct layout_cell *lc,
 	int			 full_size = (flags & SPAWN_FULLSIZE);
 	int			 before = (flags & SPAWN_BEFORE);
 
-	if (full_size)
-		lc = w->layout_root;
-
 	/* Copy the old cell size. */
 	sx = lc->g.sx;
 	sy = lc->g.sy;
@@ -2107,6 +2104,8 @@ layout_get_tiled_cell(struct cmdq_item *item, struct args *args,
 		return (NULL);
 	}
 
+	if (flags & SPAWN_FULLSIZE)
+		target = w->layout_root;
 	lc = layout_split_pane(w, target, wp, type, size, flags);
 	if (lc == NULL)
 		*cause = xstrdup("no space for a new pane");

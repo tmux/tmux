@@ -1,4 +1,4 @@
-/* $OpenBSD: cmd-select-pane.c,v 1.80 2026/12/02 15:08:43 nicm Exp $ */
+/* $OpenBSD: cmd-select-pane.c,v 1.81 2026/12/15 08:03:24 nicm Exp $ */
 
 /*
  * Copyright (c) 2009 Nicholas Marriott <nicholas.marriott@gmail.com>

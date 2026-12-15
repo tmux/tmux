@@ -1,4 +1,4 @@
-/* $OpenBSD: cmd-join-pane.c,v 1.82 2026/12/11 08:56:41 nicm Exp $ */
+/* $OpenBSD: cmd-join-pane.c,v 1.83 2026/12/15 08:02:35 nicm Exp $ */
 
 /*
  * Copyright (c) 2011 George Nachman <tmux@georgester.com>
@@ -211,17 +211,12 @@ cmd_join_pane_place(struct cmdq_item *item, struct window_pane *wp,
 		}
 	}
 
-	/* Raising or lowering an already positioned pane needs no redraw. */
-	if (xoff == lc->g.xoff &&
-	    yoff == lc->g.yoff &&
-	    previous == TAILQ_PREV(wp, window_panes_zindex, zentry)) {
-		return (CMD_RETURN_NORMAL);
-	}
 	if (xoff != lc->g.xoff || yoff != lc->g.yoff) {
 		lc->g.xoff = xoff;
 		lc->g.yoff = yoff;
 		layout_fix_panes(w, NULL);
-	}
+	} else if (previous == TAILQ_PREV(wp, window_panes_zindex, zentry))
+		return (CMD_RETURN_NORMAL);
 	window_fix_pane_focus(w);
 	redraw_invalidate_scene(w);
 	events_fire_window("window-layout-changed", w);

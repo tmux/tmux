@@ -114,6 +114,16 @@ check_change "$other" 1 set -g pane-scrollbars on
 check_change "$main" 2 resize-pane -t notify:main.0 -R 1
 check_change "$main" 1 split-window -dh -t notify:main.0 'cat'
 
+# Moving a floating pane only notifies when its position or stacking changes.
+check_change "$other" 1 new-pane -d -t notify:other -x 20 -y 8 -X 5 -Y 3 'cat'
+check_change "$other" 1 new-pane -d -t notify:other 'cat'
+for position in top-left front; do
+	check_change "$other" 1 move-pane -t notify:other.1 -P "$position"
+	check_change none 0 move-pane -t notify:other.1 -P "$position"
+done
+check_change "$other" 1 move-pane -t notify:other.1 -z 1
+check_change none 0 move-pane -t notify:other.1 -z 1
+
 # Resizing covered content leaves the fullscreen view unchanged. A single
 # remaining tiled pane keeps its allocation. Adjacent panes may redistribute.
 for nested in no yes; do
