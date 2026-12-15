@@ -255,8 +255,9 @@ spawn_pane(struct spawn_context *sc, char **cause)
 	char			  path[PATH_MAX];
 	const char		 *cmd, *tmp, *home = find_home();
 	const char		 *actual_cwd = NULL;
-	int			  argc, was_zoomed = 0, xoff, yoff;
-	u_int			  idx, sx, sy;
+	struct layout_geometry	  g;
+	int			  argc, was_zoomed = 0;
+	u_int			  idx;
 	struct termios		  now;
 	u_int			  hlimit;
 	struct winsize		  ws;
@@ -364,11 +365,11 @@ spawn_pane(struct spawn_context *sc, char **cause)
 				/* Size only the new pane before forking. */
 				layout_make_leaf(sc->lc, new_wp);
 				if (~sc->flags & SPAWN_ZOOM) {
-					layout_get_pane_geometry(new_wp, 0,
-					    &xoff, &yoff, &sx, &sy);
-					screen_resize(&new_wp->base, sx, sy, 0);
-					new_wp->sx = sx;
-					new_wp->sy = sy;
+					layout_get_pane_geometry(new_wp, 0, &g);
+					screen_resize(&new_wp->base, g.sx, g.sy,
+					    0);
+					new_wp->sx = g.sx;
+					new_wp->sy = g.sy;
 				}
 			} else if (sc->flags & SPAWN_ZOOM)
 				layout_assign_pane(sc->lc, new_wp, 1);

@@ -1,4 +1,4 @@
-/* $OpenBSD: format.c,v 1.445 2026/12/14 10:22:04 nicm Exp $ */
+/* $OpenBSD: format.c,v 1.446 2026/12/14 17:11:48 nicm Exp $ */
 
 /*
  * Copyright (c) 2011 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -2831,28 +2831,22 @@ format_cb_pane_tty(struct format_tree *ft)
 static void *
 format_cb_pane_unzoomed_height(struct format_tree *ft)
 {
-	struct window_pane	*wp = ft->wp;
-	int			 xoff, yoff;
-	u_int			 sx, sy;
+	struct layout_geometry	g;
 
-	if (wp == NULL || wp->layout_cell == NULL)
+	if (ft->wp == NULL || !layout_get_pane_geometry(ft->wp, 1, &g))
 		return (NULL);
-	layout_get_pane_geometry(wp, 1, &xoff, &yoff, &sx, &sy);
-	return (format_printf("%u", sy));
+	return (format_printf("%u", g.sy));
 }
 
 /* Callback for pane_unzoomed_width. */
 static void *
 format_cb_pane_unzoomed_width(struct format_tree *ft)
 {
-	struct window_pane	*wp = ft->wp;
-	int			 xoff, yoff;
-	u_int			 sx, sy;
+	struct layout_geometry	g;
 
-	if (wp == NULL || wp->layout_cell == NULL)
+	if (ft->wp == NULL || !layout_get_pane_geometry(ft->wp, 1, &g))
 		return (NULL);
-	layout_get_pane_geometry(wp, 1, &xoff, &yoff, &sx, &sy);
-	return (format_printf("%u", sx));
+	return (format_printf("%u", g.sx));
 }
 
 /* Callback for pane_visible. */

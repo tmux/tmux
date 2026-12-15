@@ -1,4 +1,4 @@
-/* $OpenBSD: layout.c,v 1.111 2026/12/14 09:10:54 nicm Exp $ */
+/* $OpenBSD: layout.c,v 1.112 2026/12/14 17:11:48 nicm Exp $ */
 
 /*
  * Copyright (c) 2009 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -721,41 +721,38 @@ layout_apply_borders(struct window *w, struct layout_cell *root,
 /* Calculate content geometry for a live or proposed cell. */
 static void
 layout_pane_geometry(struct window *w, struct window_pane *wp,
-    struct layout_cell *lc, int zoomed, int layout, int *xoff, int *yoff,
-    u_int *sx, u_int *sy)
+    struct layout_cell *lc, int zoomed, int unzoomed, struct layout_geometry *g)
 {
-	struct layout_geometry	*g = &lc->g;
-	int			 status, sb_w, sb_pad, reserve, tiled;
+	struct layout_geometry	*source = &lc->g;
+	int			 status, width, pad, reserve, tiled;
 	int			 border = 0;
 
 	tiled = !(lc->flags & LAYOUT_CELL_FLOATING);
-	if (layout && zoomed) {
+	if (unzoomed && zoomed) {
 		if (lc->flags & LAYOUT_CELL_ZOOMEDTILED) {
-			g = &lc->saved.g;
+			source = &lc->saved.g;
 			tiled = 1;
 		} else
-			g = &lc->fg;
+			source = &lc->fg;
 	}
-	if (tiled && (layout || !zoomed))
+	memcpy(g, source, sizeof *g);
+	if (tiled && (unzoomed || !zoomed))
 		status = window_get_pane_status(w);
 	else
 		status = window_pane_get_pane_status(wp);
-	*xoff = g->xoff;
-	*yoff = g->yoff;
-	*sx = g->sx;
-	*sy = g->sy;
-	if (zoomed && !layout)
+	if (zoomed && !unzoomed)
 		border = (status != PANE_STATUS_OFF);
 	else if (tiled && window_border_type_is_separate(w)) {
-		if (layout && (lc->flags & LAYOUT_CELL_ZOOMEDTILED)) {
+		if (unzoomed && (lc->flags & LAYOUT_CELL_ZOOMEDTILED)) {
 			/* The live cell is fullscreen; use its saved edges. */
 			layout_inset_borders(1 + (g->xoff + g->sx == w->sx),
-			    1 + (g->yoff + g->sy == w->sy), xoff, yoff, sx, sy);
+			    1 + (g->yoff + g->sy == w->sy), &g->xoff, &g->yoff,
+			    &g->sx, &g->sy);
 		} else {
-			layout_apply_borders(w, w->layout_root, lc, xoff, yoff,
-			    sx, sy);
+			layout_apply_borders(w, w->layout_root, lc, &g->xoff,
+			    &g->yoff, &g->sx, &g->sy);
 		}
-	} else if (layout && (lc->flags & LAYOUT_CELL_ZOOMEDTILED)) {
+	} else if (unzoomed && (lc->flags & LAYOUT_CELL_ZOOMEDTILED)) {
 		if (status == PANE_STATUS_TOP)
 			border = (g->yoff == 0);
 		else if (status == PANE_STATUS_BOTTOM)
@@ -766,49 +763,47 @@ layout_pane_geometry(struct window *w, struct window_pane *wp,
 	}
 	if (border) {
 		if (status == PANE_STATUS_TOP)
-			(*yoff)++;
-		if (*sy > 1)
-			(*sy)--;
+			g->yoff++;
+		if (g->sy > 1)
+			g->sy--;
 	}
 
 	/*
 	 * The layout ignores anything a mode does to the scrollbars while the
 	 * window is zoomed.
 	 */
-	if ((layout && zoomed) || w != wp->window) {
-		reserve = (!SCREEN_IS_ALTERNATE(&wp->base) &&
-		    w->sb == PANE_SCROLLBARS_ALWAYS);
+	if ((unzoomed && zoomed) || w != wp->window) {
+		if (w->sb == PANE_SCROLLBARS_ALWAYS)
+			reserve = !SCREEN_IS_ALTERNATE(&wp->base);
+		else
+			reserve = 0;
 	} else
 		reserve = window_pane_scrollbar_reserve(wp);
 	if (reserve) {
-		sb_w = wp->scrollbar_style.width;
-		sb_pad = wp->scrollbar_style.pad;
-		if (sb_w < 1)
-			sb_w = 1;
-		if (sb_pad < 0)
-			sb_pad = 0;
-		if (w->sb_pos == PANE_SCROLLBARS_LEFT) {
-			if ((int)*sx - sb_w - sb_pad < PANE_MINIMUM) {
-				*xoff += (int)*sx - PANE_MINIMUM;
-				*sx = PANE_MINIMUM;
-			} else {
-				*sx -= sb_w + sb_pad;
-				*xoff += sb_w + sb_pad;
-			}
-		} else if ((int)*sx - sb_w - sb_pad < PANE_MINIMUM)
-			*sx = PANE_MINIMUM;
-		else
-			*sx -= sb_w + sb_pad;
+		width = wp->scrollbar_style.width;
+		pad = wp->scrollbar_style.pad;
+		if (width < 1)
+			width = 1;
+		if (pad > 0)
+			width += pad;
+		if ((int)g->sx - width < PANE_MINIMUM)
+			width = (int)g->sx - PANE_MINIMUM;
+		g->sx -= width;
+		if (w->sb_pos == PANE_SCROLLBARS_LEFT)
+			g->xoff += width;
 	}
 }
 
-/* Get live pane geometry, optionally using the placement before fullscreen. */
-void
-layout_get_pane_geometry(struct window_pane *wp, int layout, int *xoff,
-    int *yoff, u_int *sx, u_int *sy)
+/* Get the pane content rectangle in the live or unzoomed layout. */
+int
+layout_get_pane_geometry(struct window_pane *wp, int unzoomed,
+    struct layout_geometry *g)
 {
+	if (wp->layout_cell == NULL)
+		return (0);
 	layout_pane_geometry(wp->window, wp, wp->layout_cell,
-	    wp->flags & PANE_ZOOMED, layout, xoff, yoff, sx, sy);
+	    wp->flags & PANE_ZOOMED, unzoomed, g);
+	return (1);
 }
 
 /* Update pane offsets and sizes based on their cells. */
@@ -816,8 +811,9 @@ int
 layout_fix_panes(struct window *w, struct window_pane *skip)
 {
 	struct window_pane	*wp;
-	int			 old_xoff, old_yoff, xoff, yoff, changed = 0;
-	u_int			 old_sx, old_sy, sx, sy;
+	struct layout_geometry	 g;
+	int			 old_xoff, old_yoff, changed = 0;
+	u_int			 old_sx, old_sy;
 
 	TAILQ_FOREACH(wp, &w->panes, entry) {
 		if (wp->layout_cell == NULL || wp == skip)
@@ -831,11 +827,10 @@ layout_fix_panes(struct window *w, struct window_pane *skip)
 		old_sx = wp->sx;
 		old_sy = wp->sy;
 
-		layout_get_pane_geometry(wp, 0, &xoff, &yoff, &sx, &sy);
-		wp->xoff = xoff;
-		wp->yoff = yoff;
-
-		window_pane_resize(wp, sx, sy);
+		layout_get_pane_geometry(wp, 0, &g);
+		wp->xoff = g.xoff;
+		wp->yoff = g.yoff;
+		window_pane_resize(wp, g.sx, g.sy);
 
 		if (wp->xoff != old_xoff ||
 		    wp->yoff != old_yoff ||
@@ -2062,8 +2057,7 @@ layout_get_tiled_cell(struct cmdq_item *item, struct args *args,
     struct window *w, struct window_pane *wp, int flags, char **cause)
 {
 	struct layout_cell	*lc, *target;
-	int			 xoff, yoff;
-	u_int			 sx, sy;
+	struct layout_geometry	 g;
 	enum layout_type	 type = LAYOUT_TOPBOTTOM;
 	u_int			 curval;
 	int			 size = -1;
@@ -2090,12 +2084,11 @@ layout_get_tiled_cell(struct cmdq_item *item, struct args *args,
 			else
 				curval = wp->sx;
 		} else {
-			layout_pane_geometry(w, wp, target, 0, 0, &xoff, &yoff,
-			    &sx, &sy);
+			layout_pane_geometry(w, wp, target, 0, 0, &g);
 			if (type == LAYOUT_TOPBOTTOM)
-				curval = sy;
+				curval = g.sy;
 			else
-				curval = sx;
+				curval = g.sx;
 		}
 	}
 

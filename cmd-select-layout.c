@@ -1,4 +1,4 @@
-/* $OpenBSD: cmd-select-layout.c,v 1.46 2026/10/09 13:12:14 nicm Exp $ */
+/* $OpenBSD: cmd-select-layout.c,v 1.47 2026/12/14 17:10:56 nicm Exp $ */
 
 /*
  * Copyright (c) 2009 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -80,10 +80,11 @@ cmd_select_layout_exec(struct cmd *self, struct cmdq_item *item)
 	struct winlink		*wl = target->wl;
 	struct window		*w = wl->window;
 	struct window_pane	*wp = target->wp;
+	struct layout_parse_ctx	*pctx = NULL;
 	const char		*layoutname;
-	char			*oldlayout, *cause = NULL;
+	char			*cause = NULL;
 	int			 next, previous, spread, layout = -1;
-	int			 preset, unzoomed = 0, flags = 0;
+	int			 unzoomed = 0, flags = 0;
 
 	next = (cmd_get_entry(self) == &cmd_next_layout_entry);
 	if (args_has(args, 'n'))
@@ -105,20 +106,29 @@ cmd_select_layout_exec(struct cmd *self, struct cmdq_item *item)
 	else
 		layoutname = NULL;
 
-	if (!next && !previous && !spread && !args_has(args, 'o')) {
-		if (layoutname == NULL)
-			layout = w->lastlayout;
-		else
-			layout = layout_set_lookup(layoutname);
+	if (!next && !previous && !spread) {
+		if (!args_has(args, 'o')) {
+			if (layoutname == NULL)
+				layout = w->lastlayout;
+			else
+				layout = layout_set_lookup(layoutname);
+		}
+		if (layout == -1 && layoutname != NULL) {
+			pctx = layout_parse(w, layoutname, &cause);
+			if (pctx == NULL) {
+				cmdq_error(item, "%s: %s", cause, layoutname);
+				free(cause);
+				return (CMD_RETURN_ERROR);
+			}
+		}
 	}
 
-	preset = next || previous || layout != -1;
-	if (preset || spread)
+	if (next || previous || spread || layout != -1)
 		unzoomed = (window_unzoom(w, 0) == 0);
-	else if (layoutname == NULL)
+	else if (pctx == NULL)
 		server_unzoom_window(w);
-	oldlayout = layout_dump_window(w, flags);
-
+	free(w->old_layout);
+	w->old_layout = layout_dump_window(w, flags);
 	if (next)
 		layout_set_next(w);
 	else if (previous)
@@ -127,18 +137,11 @@ cmd_select_layout_exec(struct cmd *self, struct cmdq_item *item)
 		layout_spread_out(wp);
 	else if (layout != -1)
 		layout_set_select(w, layout);
-	else if (layoutname != NULL &&
-	    layout_parse(w, layoutname, &cause) != 0) {
-		cmdq_error(item, "%s: %s", cause, layoutname);
-		free(cause);
-		free(oldlayout);
-		return (CMD_RETURN_ERROR);
-	}
-
-	free(w->old_layout);
-	w->old_layout = oldlayout;
-	if (!preset && !spread && layoutname == NULL)
+	else if (pctx != NULL)
+		layout_apply(w, pctx);
+	else
 		return (CMD_RETURN_NORMAL);
+
 	if (unzoomed) {
 		window_reconcile_panes(w, NULL);
 		window_notify_zoom(w, 1);
