@@ -463,6 +463,7 @@ int		 utf8proc_wctomb(char *, int);
 #ifdef NEED_FUZZING
 /* tmux.c */
 #define main __weak main
+#define fnmatch(pattern, string, flags) (FNM_NOMATCH)
 #define regcomp(preg, pattern, cflags) (0)
 #define regexec(preg, string, nmatch, pmatch, eflags) (REG_NOMATCH)
 #define regfree(preg) ((void)0)
