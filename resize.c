@@ -1,4 +1,4 @@
-/* $OpenBSD: resize.c,v 1.62 2026/10/16 07:59:06 nicm Exp $ */
+/* $OpenBSD: resize.c,v 1.63 2026/12/15 12:54:35 nicm Exp $ */
 
 /*
  * Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -64,10 +64,13 @@ resize_window(struct window *w, u_int sx, u_int sy, int xpixel, int ypixel)
 	layout_resize(w, sx, sy);
 
 	/* Resize the window, it can be no smaller than the layout. */
-	if (sx < w->layout_root->g.sx)
-		sx = w->layout_root->g.sx;
-	if (sy < w->layout_root->g.sy)
-		sy = w->layout_root->g.sy;
+	if (layout_cell_is_tiled(w->layout_root) ||
+	    layout_cell_has_tiled_child(w->layout_root)) {
+		if (sx < w->layout_root->g.sx)
+			sx = w->layout_root->g.sx;
+		if (sy < w->layout_root->g.sy)
+			sy = w->layout_root->g.sy;
+	}
 	window_resize(w, sx, sy, xpixel, ypixel);
 	log_debug("%s: @%u resized to %ux%u; layout %ux%u", __func__, w->id,
 	    sx, sy, w->layout_root->g.sx, w->layout_root->g.sy);

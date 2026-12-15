@@ -1,4 +1,4 @@
-/* $OpenBSD: layout.c,v 1.114 2026/12/15 11:04:02 nicm Exp $ */
+/* $OpenBSD: layout.c,v 1.115 2026/12/15 12:54:35 nicm Exp $ */
 
 /*
  * Copyright (c) 2009 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -1157,7 +1157,9 @@ layout_resize(struct window *w, u_int sx, u_int sy)
 	 * out proportionately - this should leave the layout fitting the new
 	 * window size.
 	 */
-	if (lc->type == LAYOUT_WINDOWPANE && (lc->flags & LAYOUT_CELL_FLOATING)) {
+	if (!layout_cell_is_tiled(lc) && !layout_cell_has_tiled_child(lc)) {
+		if (lc->type != LAYOUT_WINDOWPANE)
+			layout_set_size(lc, sx, sy, 0, 0);
 		layout_clamp_floating_panes(w, sx, sy);
 		layout_fix_panes(w, NULL);
 		return;
