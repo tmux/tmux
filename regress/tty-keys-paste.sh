@@ -90,6 +90,17 @@ expected=$expected'^[[200~a'
 assert_output "$expected"
 sleep 6
 send_raw a
-assert_output "${expected}A"
+expected=${expected}A
+assert_output "$expected"
+
+# An Escape left at the end of a paste is flushed as pasted text, so a key
+# typed after the paste times out uses its own binding.
+$INNER bind-key -n x send-keys -l X || exit 1
+$INNER bind-key -n M-x send-keys -l M || exit 1
+send_raw "$(printf '\033[200~a\033')"
+sleep 6
+send_raw x
+expected=$expected'^[[200~a^[X'
+assert_output "$expected"
 
 exit 0

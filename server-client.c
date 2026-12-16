@@ -1701,6 +1701,11 @@ server_client_paste(struct window_pane *wp, struct key_event *event)
 	char	*cp, *end, ch;
 	size_t	 i;
 
+	/* The start and end markers are written as they are. */
+	if (KEYC_IS_PASTE(event->key)) {
+		window_pane_paste(wp, event->key, event->buf, event->len);
+		return;
+	}
 	cp = end = xreallocarray(NULL, event->len + 1, 4);
 	for (i = 0; i < event->len; i++) {
 		ch = event->buf[i];
@@ -1711,6 +1716,61 @@ server_client_paste(struct window_pane *wp, struct key_event *event)
 	}
 	window_pane_paste(wp, event->key, cp, end - cp);
 	free(cp);
+}
+
+/* Deliver a key to the pane selected by the paste start, if any. */
+static void
+server_client_paste_deliver(struct client *c, struct key_event *event)
+{
+	struct session		*s = c->session;
+	struct window_pane	*wp;
+
+	switch (c->paste_target) {
+	case CLIENT_PASTE_POPUP:
+	case CLIENT_PASTE_PANE:
+		wp = s->curw->window->active;
+		if (wp != NULL && (~wp->flags & PANE_EXITED))
+			server_client_paste(wp, event);
+		break;
+	case CLIENT_PASTE_NONE:
+		break;
+	}
+	if ((event->key & ~KEYC_MASK_FLAGS) == KEYC_PASTE_END)
+		c->paste_target = CLIENT_PASTE_NONE;
+}
+
+/* Cancel the prefix and deliver the first key of a paste. */
+static int
+server_client_paste_start(struct client *c, struct key_event *event,
+    enum client_paste_target target)
+{
+	if (!server_client_is_default_key_table(c, c->keytable) ||
+	    (c->flags & CLIENT_REPEAT)) {
+		server_client_set_key_table(c, NULL);
+		c->flags &= ~CLIENT_REPEAT;
+		evtimer_del(&c->repeat_timer);
+		server_status_client(c);
+	}
+	c->paste_target = target;
+	server_client_paste_deliver(c, event);
+	return (0);
+}
+
+/*
+ * An end marker outside a paste bypasses bindings and prompts. Send it only to
+ * the active pane, which receives it if it has bracketed paste on.
+ */
+static void
+server_client_paste_unmatched(struct client *c)
+{
+	struct window_pane	*wp = c->session->curw->window->active;
+
+	if (wp != NULL &&
+	    (~c->flags & CLIENT_READONLY) &&
+	    (~wp->flags & PANE_EXITED)) {
+		window_pane_paste(wp, KEYC_PASTE_END, BRACKET_PASTE_END,
+		    sizeof BRACKET_PASTE_END - 1);
+	}
 }
 
 /* Is this fast enough to probably be a paste? */
@@ -1851,9 +1911,15 @@ server_client_key_callback(struct cmdq_item *item, void *data)
 
 	/* Write paste keys. */
 	if (key & KEYC_PASTE) {
-		wp = wl->window->active;
-		if (wp != NULL && (~c->flags & CLIENT_READONLY))
-			server_client_paste(wp, event);
+		if ((key & ~KEYC_MASK_FLAGS) == KEYC_PASTE_START) {
+			server_client_paste_start(c, event,
+			    CLIENT_PASTE_PANE);
+		} else
+			server_client_paste_deliver(c, event);
+		goto out;
+	}
+	if ((key & ~KEYC_MASK_FLAGS) == KEYC_PASTE_END) {
+		server_client_paste_unmatched(c);
 		goto out;
 	}
 
@@ -2143,6 +2209,8 @@ server_client_handle_key0(struct client *c, struct key_event *event,
 	struct window_pane	*wp;
 	key_code		 key = (event->key & ~KEYC_MASK_FLAGS);
 	enum key_event_delivery	 d = event->delivered;
+	int			 paste = !!(event->key & KEYC_PASTE);
+	int			 end = !paste && key == KEYC_PASTE_END;
 
 	/* A consumed key only needs to be freed by the callback. */
 	if (check && d == KEY_EVENT_CONSUMED)
@@ -2162,12 +2230,31 @@ server_client_handle_key0(struct client *c, struct key_event *event,
 	}
 
 	/*
+	 * The rest of a paste goes where its start went. Keys for a pane are
+	 * written by the callback, in order behind the start.
+	 */
+	if (paste) {
+		if (c->flags & CLIENT_READONLY)
+			return (0);
+		if (key != KEYC_PASTE_START) {
+			if (c->paste_target == CLIENT_PASTE_PANE) {
+				if (check)
+					return (1);
+				goto queue;
+			}
+			server_client_paste_deliver(c, event);
+			return (0);
+		}
+	}
+
+	/*
 	 * Dead panes waiting for a key, modal cancel keys, panes capturing all
 	 * keys and the command prompt are special cases. The queue might be
 	 * blocked so they need to be processed immediately rather than queued.
+	 * An end marker outside a paste goes only to a pane.
 	 */
 	if (~c->flags & CLIENT_READONLY) {
-		if (c->message_string != NULL &&
+		if (!paste && !end && c->message_string != NULL &&
 		    (key != KEYC_MOUSE ||
 		    !server_client_is_mouse_move(&event->m))) {
 			if (c->message_ignore_keys)
@@ -2176,9 +2263,9 @@ server_client_handle_key0(struct client *c, struct key_event *event,
 		}
 
 		wp = s->curw->window->active;
-		if (server_client_handle_dead_key(wp, key))
+		if (!paste && server_client_handle_dead_key(wp, key))
 			return (0);
-		if ((~event->key & KEYC_PASTE) &&
+		if (!paste &&
 		    wp != NULL &&
 		    wp == wp->window->modal &&
 		    (wp->flags & PANE_CLOSEONCANCEL) &&
@@ -2190,11 +2277,12 @@ server_client_handle_key0(struct client *c, struct key_event *event,
 		    (wp->flags & PANE_CAPTUREALLKEYS) &&
 		    (~wp->flags & PANE_EXITED) &&
 		    TAILQ_EMPTY(&wp->modes) &&
-		    ((event->key & KEYC_PASTE) ||
-		    !KEYC_IS_MOUSE(key) ||
-		    wp->wait_item != NULL)) {
-			if (event->key & KEYC_PASTE) {
-				server_client_paste(wp, event);
+		    (!KEYC_IS_MOUSE(key) || wp->wait_item != NULL)) {
+			if (paste)
+				return (server_client_paste_start(c, event,
+				    CLIENT_PASTE_POPUP));
+			if (end) {
+				server_client_paste_unmatched(c);
 				return (0);
 			}
 			key = event->key;
@@ -2210,9 +2298,21 @@ server_client_handle_key0(struct client *c, struct key_event *event,
 			return (0);
 		}
 
+		if (s->curw->window->menu != NULL && (paste || end)) {
+			if (paste)
+				return (server_client_paste_start(c, event,
+				    CLIENT_PASTE_NONE));
+			return (0);
+		}
 		if (server_client_handle_menu_key(c, event))
 			return (0);
-		if (d == KEY_EVENT_NOT_OFFERED && c->prompt != NULL) {
+		if ((paste || d == KEY_EVENT_NOT_OFFERED) &&
+		    c->prompt != NULL) {
+			if (paste)
+				return (server_client_paste_start(c, event,
+				    CLIENT_PASTE_NONE));
+			if (end)
+				return (0);
 			switch (status_prompt_key(c, event->key, &event->m)) {
 			case PROMPT_KEY_HANDLED:
 			case PROMPT_KEY_CLOSE:
@@ -2231,10 +2331,15 @@ server_client_handle_key0(struct client *c, struct key_event *event,
 					break;
 			}
 		}
-		if (d == KEY_EVENT_NOT_OFFERED &&
+		if ((paste || d == KEY_EVENT_NOT_OFFERED) &&
 		    wp != NULL &&
 		    window_pane_has_prompt(wp) &&
 		    window_pane_is_visible(wp)) {
+			if (paste)
+				return (server_client_paste_start(c, event,
+				    CLIENT_PASTE_NONE));
+			if (end)
+				return (0);
 			switch (window_pane_prompt_key(wp, c, event->key,
 			    &event->m)) {
 			case PROMPT_KEY_HANDLED:
@@ -2250,7 +2355,10 @@ server_client_handle_key0(struct client *c, struct key_event *event,
 	}
 	if (check)
 		return (1);
+	if (paste)
+		c->paste_target = CLIENT_PASTE_PANE;
 
+queue:
 	/*
 	 * Queue after earlier commands. Mark injected keys too, so waiting
 	 * prompts can consume them.
