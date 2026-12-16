@@ -1,4 +1,4 @@
-/* $OpenBSD: input.c,v 1.304 2026/12/14 09:37:31 nicm Exp $ */
+/* $OpenBSD: input.c,v 1.305 2026/12/15 22:45:11 nicm Exp $ */
 
 /*
  * Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -68,7 +68,7 @@ struct input_request {
 	enum input_end_type		 end;
 
 	int				 idx;
-	void				*data;
+	char				*reply;
 
 	TAILQ_ENTRY(input_request)	 entry;
 	TAILQ_ENTRY(input_request)	 centry;
@@ -1245,7 +1245,7 @@ input_queue_reply(struct input_ctx *ictx, char *reply)
 		return;
 	if (!TAILQ_EMPTY(&ictx->requests)) {
 		ir = input_make_request(ictx, INPUT_REQUEST_QUEUE);
-		ir->data = reply;
+		ir->reply = reply;
 	} else {
 		input_send_reply(ictx, reply);
 		free(reply);
@@ -4004,14 +4004,18 @@ input_request_timer_callback(__unused int fd, __unused short events, void *arg)
 	uint64_t		 t = get_timer();
 
 	TAILQ_FOREACH_SAFE(ir, &ictx->requests, entry, ir1) {
-		if (ir->t >= t - INPUT_REQUEST_TIMEOUT)
+		if (ir->reply != NULL) {
+			input_send_reply(ictx, ir->reply);
+			input_free_request(ir);
 			continue;
-		if (ir->type == INPUT_REQUEST_QUEUE)
-			input_send_reply(ir->ictx, ir->data);
-		input_free_request(ir);
-	}
-	if (ictx->request_count != 0)
+		}
+		if (t - ir->t >= INPUT_REQUEST_TIMEOUT) {
+			input_free_request(ir);
+			continue;
+		}
 		input_start_request_timer(ictx);
+		break;
+	}
 }
 
 /* Start the request timer. */
@@ -4020,7 +4024,8 @@ input_start_request_timer(struct input_ctx *ictx)
 {
 	struct timeval	tv = { .tv_sec = 0, .tv_usec = 100000 };
 
-	event_add(&ictx->request_timer, &tv);
+	if (!evtimer_pending(&ictx->request_timer, NULL))
+		evtimer_add(&ictx->request_timer, &tv);
 }
 
 /* Create a request. */
@@ -4029,13 +4034,14 @@ input_make_request(struct input_ctx *ictx, enum input_request_type type)
 {
 	struct input_request	*ir;
 
-	ir = xcalloc (1, sizeof *ir);
+	ir = xcalloc(1, sizeof *ir);
 	ir->type = type;
 	ir->ictx = ictx;
-	ir->t = get_timer();
-
-	if (++ictx->request_count == 1)
+	ictx->request_count++;
+	if (type != INPUT_REQUEST_QUEUE) {
+		ir->t = get_timer();
 		input_start_request_timer(ictx);
+	}
 	TAILQ_INSERT_TAIL(&ictx->requests, ir, entry);
 
 	return (ir);
@@ -4050,10 +4056,11 @@ input_free_request(struct input_request *ir)
 	if (ir->c != NULL)
 		TAILQ_REMOVE(&ir->c->input_requests, ir, centry);
 
-	ictx->request_count--;
+	if (--ictx->request_count == 0)
+		event_del(&ictx->request_timer);
 	TAILQ_REMOVE(&ictx->requests, ir, entry);
 
-	free(ir->data);
+	free(ir->reply);
 	free(ir);
 }
 
@@ -4108,42 +4115,47 @@ input_add_request(struct input_ctx *ictx, enum input_request_type type, int idx)
 }
 
 /* Handle a palette reply. */
-static void
+static char *
 input_request_palette_reply(struct input_request *ir, void *data)
 {
 	struct input_request_palette_data	*pd = data;
-	char					*reply;
 
-	reply = input_osc_colour_format(4, pd->idx, pd->c, ir->end);
-	if (reply != NULL) {
-		input_send_reply(ir->ictx, reply);
-		free(reply);
-	}
+	return (input_osc_colour_format(4, pd->idx, pd->c, ir->end));
 }
 
 /* Handle a clipboard reply. */
-static void
+static char *
 input_request_clipboard_reply(struct input_request *ir, void *data)
 {
 	struct input_request_clipboard_data	*cd = data;
 	int					 state;
-	char					*copy, *reply;
+	char					*copy;
 
 	state = options_get_number(global_options, "get-clipboard");
 	if (state == 0 || state == 1)
-		return;
+		return (NULL);
 	if (state == 3 && cd->len != 0) {
 		copy = xmalloc(cd->len);
 		memcpy(copy, cd->buf, cd->len);
 		paste_add(NULL, copy, cd->len);
 	}
 	if (input_get_event(ir->ictx) == NULL)
-		return;
+		return (NULL);
 
-	reply = input_clipboard_format(cd->buf, cd->len, ir->end, cd->clip);
-	if (reply != NULL) {
-		input_send_reply(ir->ictx, reply);
-		free(reply);
+	return (input_clipboard_format(cd->buf, cd->len, ir->end, cd->clip));
+}
+
+/* Flush leading ready replies up to the next pending request. */
+static void
+input_flush_queue(struct input_ctx *ictx)
+{
+	struct input_request	*ir, *ir1;
+
+	TAILQ_FOREACH_SAFE(ir, &ictx->requests, entry, ir1) {
+		if (ir->reply == NULL)
+			break;
+		input_send_reply(ictx, ir->reply);
+		input_free_request(ir);
 	}
 }
 
@@ -4153,43 +4165,35 @@ input_request_reply(struct client *c, enum input_request_type type, void *data)
 {
 	struct input_request			*ir, *ir1, *found = NULL;
 	struct input_request_palette_data	*pd = data;
-	int					 complete = 0;
+	struct input_ctx			*ictx;
+	char					*reply = NULL;
 
 	TAILQ_FOREACH_SAFE(ir, &c->input_requests, centry, ir1) {
-		if (ir->type != type) {
-			input_free_request(ir);
-			continue;
-		}
-		if (type == INPUT_REQUEST_PALETTE) {
-			if (pd->idx != ir->idx) {
-				input_free_request(ir);
-				continue;
-			}
+		if (ir->type == type &&
+		    (type != INPUT_REQUEST_PALETTE || pd->idx == ir->idx)) {
 			found = ir;
 			break;
 		}
-		if (type == INPUT_REQUEST_CLIPBOARD) {
-			found = ir;
-			break;
-		}
+		ictx = ir->ictx;
+		input_free_request(ir);
+		input_flush_queue(ictx);
 	}
 	if (found == NULL)
 		return;
 
-	TAILQ_FOREACH_SAFE(ir, &found->ictx->requests, entry, ir1) {
-		if (complete && ir->type != INPUT_REQUEST_QUEUE)
-			break;
-		if (ir->type == INPUT_REQUEST_QUEUE)
-			input_send_reply(ir->ictx, ir->data);
-		else if (ir == found) {
-			if (ir->type == INPUT_REQUEST_PALETTE)
-				input_request_palette_reply(ir, data);
-			else if (ir->type == INPUT_REQUEST_CLIPBOARD)
-				input_request_clipboard_reply(ir, data);
-			complete = 1;
-		}
-		input_free_request(ir);
+	ictx = found->ictx;
+	if (found->type == INPUT_REQUEST_PALETTE)
+		reply = input_request_palette_reply(found, data);
+	else if (found->type == INPUT_REQUEST_CLIPBOARD)
+		reply = input_request_clipboard_reply(found, data);
+	if (reply == NULL)
+		input_free_request(found);
+	else {
+		TAILQ_REMOVE(&found->c->input_requests, found, centry);
+		found->c = NULL;
+		found->reply = reply;
 	}
+	input_flush_queue(ictx);
 }
 
 /* Cancel pending requests for client. */
@@ -4197,9 +4201,13 @@ void
 input_cancel_requests(struct client *c)
 {
 	struct input_request	*ir, *ir1;
+	struct input_ctx	*ictx;
 
-	TAILQ_FOREACH_SAFE(ir, &c->input_requests, centry, ir1)
+	TAILQ_FOREACH_SAFE(ir, &c->input_requests, centry, ir1) {
+		ictx = ir->ictx;
 		input_free_request(ir);
+		input_flush_queue(ictx);
+	}
 }
 
 /* Report current theme. */
