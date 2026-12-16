@@ -1374,18 +1374,44 @@ options_from_string(struct options *oo, const struct options_table_entry *oe,
 }
 
 static void
-options_fit_window(struct window *w)
+options_fit_window(struct window *w, const char *name)
 {
 	struct layout_cell	*lc;
+	struct window_pane	*wp;
+	struct style		*sy;
+	char			*before = NULL, *after;
 	int			 changed;
 
+	if (window_zoomed_pane(w) != NULL)
+		before = layout_dump_window(w, 0);
+	if (strcmp(name, "pane-scrollbars") == 0)
+		w->sb = options_get_number(w->options, name);
+	else if (strcmp(name, "pane-scrollbars-style") == 0) {
+		TAILQ_FOREACH(wp, &w->panes, entry) {
+			sy = &wp->scrollbar_style;
+			style_set_scrollbar_style_from_option(sy, wp->options);
+		}
+	}
+
 	lc = layout_fit(w, &changed);
-	if (lc == NULL)
+	if (lc == NULL) {
+		free(before);
 		return;
+	}
 	if ((layout_cell_is_tiled(lc) || layout_cell_has_tiled_child(lc)) &&
-	    (lc->g.sx > w->sx || lc->g.sy > w->sy))
+	    (lc->g.sx > w->sx || lc->g.sy > w->sy)) {
+		free(before);
 		resize_window(w, lc->g.sx, lc->g.sy, -1, -1);
-	else if (layout_fix_panes(w, NULL) || changed)
+		return;
+	}
+	changed |= layout_fix_panes(w, NULL);
+	if (!changed && before != NULL) {
+		after = layout_dump_window(w, 0);
+		changed = (after != NULL && strcmp(before, after) != 0);
+		free(after);
+	}
+	free(before);
+	if (changed)
 		events_fire_window("window-layout-changed", w);
 }
 
@@ -1495,33 +1521,23 @@ options_push_changes(struct options *oo, const char *name)
 		RB_FOREACH(wp, window_pane_tree, &all_window_panes)
 			colour_palette_from_option(&wp->palette, wp->options);
 	}
-	if (strcmp(name, "pane-border-status") == 0 ||
-	    strcmp(name, "pane-scrollbars") == 0 ||
-	    strcmp(name, "pane-scrollbars-position") == 0 ||
+	if (strcmp(name, "pane-scrollbars") == 0 ||
+	    strcmp(name, "pane-scrollbars-style") == 0 ||
 	    strcmp(name, "pane-border-type") == 0) {
+		RB_FOREACH(w, windows, &windows)
+			options_fit_window(w, name);
+	} else if (strcmp(name, "pane-border-status") == 0 ||
+	    strcmp(name, "pane-scrollbars-position") == 0) {
 		RB_FOREACH(w, windows, &windows) {
-			w->sb = options_get_number(w->options,
-			    "pane-scrollbars");
 			w->sb_pos = options_get_number(w->options,
 			    "pane-scrollbars-position");
-			if (strcmp(name, "pane-scrollbars") == 0 ||
-			    strcmp(name, "pane-border-type") == 0)
-				options_fit_window(w);
-			else if (layout_fix_panes(w, NULL))
+			if (layout_fix_panes(w, NULL))
 				events_fire_window("window-layout-changed", w);
 		}
 	}
 	if (strcmp(name, "pane-scrollbars") == 0) {
 		RB_FOREACH(wp, window_pane_tree, &all_window_panes)
 			window_pane_scrollbar_hide(wp);
-	}
-	if (strcmp(name, "pane-scrollbars-style") == 0) {
-		RB_FOREACH(wp, window_pane_tree, &all_window_panes) {
-			style_set_scrollbar_style_from_option(
-			    &wp->scrollbar_style, wp->options);
-		}
-		RB_FOREACH(w, windows, &windows)
-			options_fit_window(w);
 	}
 	if (strcmp(name, "codepoint-widths") == 0 ||
 	    strcmp(name, "ambiguous-width") == 0 ||

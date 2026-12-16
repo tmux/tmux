@@ -124,8 +124,8 @@ done
 check_change "$other" 1 move-pane -t notify:other.1 -z 1
 check_change none 0 move-pane -t notify:other.1 -z 1
 
-# Resizing covered content leaves the zoomed view unchanged. A single
-# remaining tiled pane keeps its allocation. Adjacent panes may redistribute.
+# Fitting hidden panes while zoomed may redistribute only the saved layout.
+# Notify even when the window and the visible pane keep their existing size.
 for nested in no yes; do
 	$TMUX new-window -d -t notify: -n fit 'cat' || exit 1
 	fit=$($TMUX display -p -t notify:fit '#{window_id}') || exit 1
@@ -144,33 +144,16 @@ for nested in no yes; do
 	    resize-pane -Z -t notify:fit.0 || exit 1
 	saved_before=$($TMUX display -p -t notify:fit '#{window_layout}')
 	visible=$($TMUX display -p -t notify:fit '#{window_visible_layout}')
-	if [ "$nested" = yes ]; then
-		notify_window=$fit
-		count=1
-	else
-		notify_window=none
-		count=0
-	fi
-	check_change "$notify_window" "$count" set -p -t notify:fit.$hidden \
+	check_change "$fit" 1 set -p -t notify:fit.$hidden \
 	    pane-scrollbars-style 'width=8,pad=0'
 	saved_after=$($TMUX display -p -t notify:fit '#{window_layout}')
-	if [ "$nested" = yes ]; then
-		[ "$saved_after" != "$saved_before" ] ||
-		    fail "covered tiled panes did not refit"
-	else
-		[ "$saved_after" = "$saved_before" ] ||
-		    fail "lone covered tiled pane moved"
-	fi
+	[ "$saved_after" != "$saved_before" ] || fail "saved layout did not change"
 	[ "$($TMUX display -p -t notify:fit '#{window_visible_layout}')" = "$visible" ] ||
 		fail "fitting saved layout changed visible layout"
 	[ "$($TMUX display -p -t notify:fit '#{window_width}x#{window_height}')" = 20x10 ] ||
 		fail "fitting saved layout resized window"
-	if [ "$nested" = yes ]; then
-		last_layout=$(awk '/^%layout-change / { layout = $3 }
-		    END { print layout }' "$OUT")
-		[ "$last_layout" = "$saved_after" ] ||
-		    fail "notification has stale saved layout"
-	fi
+	last_layout=$(awk '/^%layout-change / { layout = $3 } END { print layout }' "$OUT")
+	[ "$last_layout" = "$saved_after" ] || fail "notification has stale saved layout"
 	check_change none 0 set -p -t notify:fit.$hidden \
 	    pane-scrollbars-style 'width=8,pad=0'
 	check_change none 0 set -p -t notify:fit.$hidden \
