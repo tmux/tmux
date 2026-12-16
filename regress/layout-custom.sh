@@ -755,7 +755,14 @@ for flags in '' A mixed; do
 		during=$(raw_layout L:zoom)
 		must_equal 'Legacy layout while zoomed' \
 		    "$(v1_layout L:zoom)" "$legacy"
-		must_contain 'Zoom marker' "$during" '"Z":true'
+		must_contain 'Zoomed pane position' "$during" '"Z":'
+		if [ "$pane" != 0 ]; then
+			must_contain 'Zoomed floating pane order' "$during" '"o":0'
+		fi
+		underlying=$(printf '%s' "$during" |
+		    sed 's/,"Z":[0-9]*//g; s/,"o":[0-9]*//g')
+		must_equal 'Underlying v2 layout while zoomed' \
+		    "$underlying" "$before"
 		must_equal 'Zoom after dumping layout' \
 		    "$($TMUX display-message -p -t L:zoom '#{window_zoomed_flag}')" 1
 		must_differ 'Visible layout while zoomed' \
@@ -845,6 +852,12 @@ check_fail select-layout -t "$target" invalid-layout
 invalid='{"V":2,"L":{"t":"p","w":80,"h":24,"x":0,"y":0,"i":0}}'
 check_fail select-layout -t "$target" "$invalid"
 must_equal 'Zoomed layout after a rejected layout' \
+    "$(raw_layout "$target")" "$saved"
+duplicate=$(printf '%s' "$saved" | sed 's/"Z":[0-9]*/"Z":0/g')
+check_fail select-layout -t "$target" "$duplicate"
+outside=$(printf '%s' "$saved" | sed 's/"Z":0/"Z":99/')
+check_fail select-layout -t "$target" "$outside"
+must_equal 'Invalid zoom positions leave the stack intact' \
     "$(raw_layout "$target")" "$saved"
 must_equal 'No zoom transition after rejection' \
     "$($TMUX show -gv @zoom-event)" none
@@ -1115,6 +1128,19 @@ wait_for "$NEWOUT" "%layout-change $wid $v2now $v2now " ||
 	fail 'No v2 %layout-change for the client with new-layouts'
 wait_for "$OLDOUT" "%layout-change $wid $v1now $v1now " ||
 	fail 'No v1 %layout-change for the client without new-layouts'
+
+# A new-layouts client can ignore the zoom fields and keep its two tiled panes.
+check_ok select-pane -t "$q0"
+before=$(raw_layout L:two)
+check_ok resize-pane -Z -t "$q0"
+during=$(raw_layout L:two)
+visible=$($TMUX display -p -t L:two '#{window_visible_layout}')
+wait_for "$NEWOUT" "%layout-change $wid $during $visible " ||
+	fail 'Missing v2 zoom notification'
+must_contain 'Frontmost zoomed pane' "$during" '"Z":0'
+underlying=$(printf '%s' "$during" | sed 's/,"Z":0,"o":[0-9]*//')
+must_equal 'Control client underlying split' "$underlying" "$before"
+check_ok resize-pane -Z -t "$q0"
 
 # How many notifications one layout change produces, which differs by format
 # on purpose. cmd_select_layout_exec() fires window-layout-changed for any
