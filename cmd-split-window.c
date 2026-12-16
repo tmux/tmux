@@ -171,7 +171,7 @@ cmd_split_window_exec(struct cmd *self, struct cmdq_item *item)
 		}
 	}
 
-	/* A split of a fullscreen pane uses its normal placement. */
+	/* A split of a zoomed pane uses its normal placement. */
 	if (unzoom) {
 		layout_edit_begin(&edit, &preview, w, wp, NULL);
 		layout = &preview;

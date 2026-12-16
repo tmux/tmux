@@ -339,7 +339,7 @@ check_fmt "$p0" '#{window_zoomed_flag}:#{pane_width}x#{pane_height}' \
 check_ok resize-pane -Z -t "$p0"
 check_fmt "$p0" '#{window_zoomed_flag}' '0'
 
-# Splitting a fullscreen pane first restores its normal tiled placement.
+# Splitting a zoomed pane first restores its normal tiled placement.
 check_ok resize-pane -Z -t "$p0"
 p6=$($TMUX split-window -dPF '#{pane_id}' -v -t "$p0")
 check_fmt "$p0" '#{pane_zoomed_flag}:#{pane_floating_flag}' '0:0'

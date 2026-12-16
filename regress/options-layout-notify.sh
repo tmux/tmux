@@ -124,7 +124,7 @@ done
 check_change "$other" 1 move-pane -t notify:other.1 -z 1
 check_change none 0 move-pane -t notify:other.1 -z 1
 
-# Resizing covered content leaves the fullscreen view unchanged. A single
+# Resizing covered content leaves the zoomed view unchanged. A single
 # remaining tiled pane keeps its allocation. Adjacent panes may redistribute.
 for nested in no yes; do
 	$TMUX new-window -d -t notify: -n fit 'cat' || exit 1

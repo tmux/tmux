@@ -755,7 +755,7 @@ for flags in '' A mixed; do
 		during=$(raw_layout L:zoom)
 		must_equal 'Legacy layout while zoomed' \
 		    "$(v1_layout L:zoom)" "$legacy"
-		must_contain 'Fullscreen marker' "$during" '"Z":true'
+		must_contain 'Zoom marker' "$during" '"Z":true'
 		must_equal 'Zoom after dumping layout' \
 		    "$($TMUX display-message -p -t L:zoom '#{window_zoomed_flag}')" 1
 		must_differ 'Visible layout while zoomed' \
@@ -777,7 +777,7 @@ for flags in '' A mixed; do
 	check_ok kill-window -t L:zoom
 done
 
-# Reload an uneven nested layout with both panes of one group fullscreen.
+# Reload an uneven nested layout with both panes of one group zoomed.
 check_ok new-window -d -t L: -n zoom-nested
 check_ok resize-window -t L:zoom-nested -x 121 -y 41
 check_ok split-window -dh -l 41 -t L:zoom-nested.0
@@ -789,16 +789,16 @@ saved=$(raw_layout L:zoom-nested)
 check_ok resize-pane -aZ -t L:zoom-nested
 check_ok select-layout -t L:zoom-nested even-horizontal
 check_ok select-layout -t L:zoom-nested "$saved"
-must_equal 'Nested fullscreen layout round trip' \
+must_equal 'Nested zoomed layout round trip' \
     "$(raw_layout L:zoom-nested)" "$saved"
-must_equal 'Legacy nested layout after reloading fullscreen' \
+must_equal 'Legacy nested layout after reloading the zoomed layout' \
     "$(v1_layout L:zoom-nested)" "$legacy"
 check_ok resize-pane -aZ -t L:zoom-nested
 must_equal 'Nested tiled allocation after unzooming' \
     "$(v1_layout L:zoom-nested)" "$legacy"
 check_ok kill-window -t L:zoom-nested
 
-# Detached windows restore layout dimensions with all tiled panes fullscreen.
+# Detached windows restore layout dimensions with all tiled panes zoomed.
 check_ok new-window -d -t L: -n zoom-size
 target=L:zoom-size
 for count in one two; do
@@ -812,7 +812,7 @@ for count in one two; do
 	check_ok set-option -w -t "$target" window-size latest
 	check_ok select-layout -t "$target" "$saved"
 	size=$($TMUX display -p -t "$target" '#{window_width}x#{window_height}')
-	must_equal 'Fullscreen layout restores window dimensions' "$size" 80x24
+	must_equal 'Zoomed layout restores window dimensions' "$size" 80x24
 	check_ok resize-pane -aZ -t "$target"
 	if [ "$count" = one ]; then
 		check_ok split-window -dh -t "$target.0"
@@ -832,10 +832,10 @@ check_ok new-pane -Ad -t "$target" -x 20 -y 8
 check_ok select-layout -t "$target" "$saved"
 must_equal 'Always-on-top after layout reload' \
     "$($TMUX display -p -t "$target.1" '#{pane_z}:#{pane_active}')" '0:0'
-must_equal 'Fullscreen remains behind always-on-top' \
+must_equal 'Zoomed pane remains behind always-on-top pane' \
     "$($TMUX display -p -t "$target.0" '#{pane_z}:#{pane_zoomed_flag}')" '1:1'
 
-# Rejecting a saved layout leaves the fullscreen stack and hooks alone.
+# Rejecting a saved layout leaves the stack of zoomed panes and hooks alone.
 check_ok resize-pane -Z -t "$target.1"
 saved=$(raw_layout "$target")
 check_ok set -g @zoom-event none
@@ -844,23 +844,23 @@ check_ok set-hook -g window-zoomed 'set -g @zoom-event zoomed'
 check_fail select-layout -t "$target" invalid-layout
 invalid='{"V":2,"L":{"t":"p","w":80,"h":24,"x":0,"y":0,"i":0}}'
 check_fail select-layout -t "$target" "$invalid"
-must_equal 'Fullscreen layout after a rejected layout' \
+must_equal 'Zoomed layout after a rejected layout' \
     "$(raw_layout "$target")" "$saved"
 must_equal 'No zoom transition after rejection' \
     "$($TMUX show -gv @zoom-event)" none
 
 # Reloading the same stack must leave the window zoomed throughout.
 check_ok select-layout -t "$target" "$saved"
-must_equal 'No zoom transition after fullscreen reload' \
+must_equal 'No zoom transition after reloading zoomed panes' \
     "$($TMUX show -gv @zoom-event)" none
 check_ok select-layout -t "$target" "$legacy"
 must_equal 'Legacy layout restores the underlying tiled pane' \
     "$(v1_layout "$target")" "$legacy"
 must_equal 'Unzooming fires the hook' "$($TMUX show -gv @zoom-event)" unzoomed
 check_ok select-layout -o -t "$target"
-must_equal 'Old layout restores fullscreen stack' \
+must_equal 'Old layout restores stack of zoomed panes' \
     "$(raw_layout "$target")" "$saved"
-must_equal 'Restoring fullscreen fires the hook' \
+must_equal 'Restoring zoom fires the hook' \
     "$($TMUX show -gv @zoom-event)" zoomed
 check_ok set-hook -gu window-unzoomed
 check_ok set-hook -gu window-zoomed

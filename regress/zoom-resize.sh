@@ -53,7 +53,7 @@ $TMUX killp -t %0
 wait_until grep -q '^resize 100 30$' "$tmp/events"
 [ "$(grep -c '^resize' "$tmp/events")" = 1 ]
 
-# Lowering a fullscreen exposes the fullscreen below at the final window size.
+# Lowering one zoomed pane exposes the next at the final window size.
 $TMUX resizep -Z -t %1
 float=$($TMUX new-pane -dPF '#{pane_id}')
 $TMUX resizep -Z -t "$float"

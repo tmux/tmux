@@ -629,7 +629,7 @@ layout_check(struct layout_cell *lc)
 	return (1);
 }
 
-/* A saved layout can have tiled positions that are all fullscreen. */
+/* A saved layout can have tiled positions that are all zoomed. */
 static int
 layout_parse_has_tiled_panes(struct layout_parse_ctx *pctx,
     struct layout_cell *lc)
@@ -1254,7 +1254,7 @@ layout_parse_json_layout(struct json_node *node, struct layout_cell *lcparent,
 		if (json_find_number(node, "o", &num, cause) != 0)
 			goto fail;
 		if (num < 1 || num == INT64_MAX) {
-			*cause = xstrdup("invalid tiled fullscreen order");
+			*cause = xstrdup("invalid tiled zoom order");
 			goto fail;
 		}
 		lc->zoom_order = num;

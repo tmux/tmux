@@ -112,7 +112,7 @@ for mode in default command empty already-zoomed; do
 	$INNER kill-pane -t "$float" || exit 1
 done
 
-# Fullscreen takes precedence over detached creation.
+# Zooming takes precedence over detached creation.
 $INNER select-pane -t "$base" || exit 1
 float=$($INNER new-pane -dZ -PF '#{pane_id}' \
     -x 80% -y 80% -X 10% -Y 10% '') || exit 1

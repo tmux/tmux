@@ -287,9 +287,9 @@ run swap-pane -d -s "$top" -t "$other"
 # A cross-window swap can cover the active pane without moving it.
 run resize-pane -Z -t "$a"
 active=$(run new-pane -P -F '#{pane_id}' -t :0) || exit 1
-checkactive :0 "$active" 'active float above fullscreen'
+checkactive :0 "$active" 'active floating pane above a zoomed pane'
 run swap-pane -dZ -s "$top" -t "$a"
 checkactive :0 "$top" 'active float covered after cross-window swap'
-check "$top" 1:1:0 'always-on-top took fullscreen position'
+check "$top" 1:1:0 'always-on-top took zoomed position'
 
 exit 0

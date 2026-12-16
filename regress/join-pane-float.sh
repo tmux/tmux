@@ -118,7 +118,7 @@ check "$stash_p" '#{window_id}:#{pane_floating_flag}' "$small_w:1"
 check "$small_p" '#{pane_width}:#{pane_height}' '2:2'
 run kill-window -t "$small_w"
 
-# Joining a float leaves fullscreen panes in place.
+# Joining a float leaves zoomed panes in place.
 run select-pane -t "$left"
 run resize-pane -Z -t "$left"
 check "$left" '#{window_zoomed_flag}:#{pane_zoomed_flag}' '1:1'

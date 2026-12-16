@@ -2577,7 +2577,7 @@ layout_find_pane_cell(struct layout_cell *lc, struct window_pane *wp)
 	return (NULL);
 }
 
-/* Sort tiled fullscreen cells with the latest removal first. */
+/* Sort tiled zoomed cells with the latest removal first. */
 static int
 layout_zoom_order_cmp(const void *a, const void *b)
 {
@@ -2590,7 +2590,7 @@ layout_zoom_order_cmp(const void *a, const void *b)
 	return (0);
 }
 
-/* Collect the fullscreen cells that must return to the tiled layout. */
+/* Collect the zoomed cells that must return to the tiled layout. */
 struct layout_cell **
 layout_zoomed_tiled_cells(struct window *w, u_int *n)
 {

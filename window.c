@@ -1131,7 +1131,7 @@ window_get_top_pane(struct window *w, struct window_pane *exclude)
 	return (wp);
 }
 
-/* Clear fullscreen state after a pane's normal cell has been installed. */
+/* Clear the zoom state after a pane's normal cell has been installed. */
 void
 window_unzoom_placement(struct window_pane *wp)
 {
@@ -1144,7 +1144,7 @@ window_unzoom_placement(struct window_pane *wp)
 	}
 }
 
-/* Restore one fullscreen pane's normal placement. */
+/* Restore one zoomed pane's normal placement. */
 static void
 window_unzoom_one(struct window_pane *wp, int ordered)
 {
@@ -1163,7 +1163,7 @@ window_unzoom_one(struct window_pane *wp, int ordered)
 	window_unzoom_placement(wp);
 }
 
-/* Focus the top pane if a fullscreen pane now covers the active one. */
+/* Focus the top pane if a zoomed pane now covers the active one. */
 void
 window_fix_pane_focus(struct window *w)
 {
@@ -1188,7 +1188,7 @@ window_reconcile_panes(struct window *w, struct window_pane *preferred)
 	redraw_invalidate_scene(w);
 }
 
-/* Report only a change in whether the window has a fullscreen pane. */
+/* Report only a change in whether the window has a zoomed pane. */
 void
 window_notify_zoom(struct window *w, int was_zoomed)
 {
@@ -1211,7 +1211,7 @@ window_unzoom_finish(struct window *w, int notify)
 	}
 }
 
-/* Prepare the fullscreen cell before updating focus and stacking. */
+/* Prepare the zoomed cell before updating focus and stacking. */
 void
 window_zoom_place(struct window_pane *wp)
 {
@@ -1248,7 +1248,7 @@ window_zoom_finish(struct window_pane *wp, int was_zoomed)
 	events_fire_window("window-layout-changed", w);
 }
 
-/* Float a pane fullscreen and focus it if it is exposed. */
+/* Zoom a pane and focus it if it is exposed. */
 int
 window_zoom(struct window_pane *wp)
 {
@@ -1305,7 +1305,7 @@ window_unzoom(struct window *w, int notify)
 	return (0);
 }
 
-/* Get the first fullscreen pane in stacking order. */
+/* Get the first zoomed pane in stacking order. */
 struct window_pane *
 window_zoomed_pane(struct window *w)
 {
@@ -1325,7 +1325,7 @@ window_zoom_move(struct window_pane *from, struct window_pane *to)
 	if (from == to || (to->flags & PANE_ZOOMED) || to->layout_cell == NULL)
 		return;
 
-	/* Keep the window fullscreen while moving the zoom to the target. */
+	/* Keep the window zoomed while moving the zoom to the target. */
 	window_unzoom_one(from, 0);
 	window_zoom_place(to);
 	window_zoom_finish(to, 1);

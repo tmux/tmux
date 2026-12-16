@@ -10,7 +10,7 @@
 #   every zoom;
 # - activating a covered float raising it, and activating a tiled pane that is
 #   not zoomed unzooming everything but leaving the floats floating;
-# - selecting a visible fullscreen pane leaving ordinary floats above it;
+# - selecting a visible zoomed pane leaving ordinary floats above it;
 # - new-pane -A staying above everything raised later;
 # - commands that only change the tiled layout leaving zooms alone, and
 #   select-layout/next-layout still unzooming;
@@ -163,7 +163,7 @@ zoomed "$A" 1
 window_zoomed "$A" 1
 run resize-pane -a -Z -t "$A"
 
-# Selecting a visible fullscreen pane leaves the ordinary floats above it.
+# Selecting a visible zoomed pane leaves the ordinary floats above it.
 reset
 run resize-pane -Z -t "$A"
 X=$(run new-pane -PF '#{pane_id}' -t "$A" -x 20 -y 8 -X 8 -Y 3 '') || exit 1
@@ -185,7 +185,7 @@ run select-pane -t "$Y"
 ahead "$X" "$Y"
 zoomed "$A" 1
 
-# One step can expose a covered fullscreen pane and restore focus to it.
+# One step can expose a covered zoomed pane and restore focus to it.
 reset
 run resize-pane -Z -t "$A"
 run resize-pane -Z -t "$B"
@@ -287,7 +287,7 @@ run resize-pane -Z -t "$A"
 run select-layout -t "$A" even-horizontal
 window_zoomed "$A" 0
 
-# Tiling a fullscreen pane first restores its normal tiled placement.
+# Tiling a zoomed pane first restores its normal tiled placement.
 reset
 run resize-pane -Z -t "$B"
 check "$B" '#{pane_floating_flag}:#{pane_zoomed_flag}' '1:1'

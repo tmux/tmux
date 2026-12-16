@@ -144,11 +144,11 @@ check "$base" '#{pane_z}' 4
 run kill-pane -t "$hidden"
 run kill-pane -t "$back"
 
-# Fullscreen panes cannot be resized. Other panes can change without unzooming.
+# Zoomed panes cannot be resized. Other panes can change without unzooming.
 run resize-pane -Z -t "$float"
 check "$float" '#{pane_zoomed_flag}:#{pane_floating_flag}' '1:1'
 $TMUX resize-pane -t "$float" -x 25 2>/dev/null &&
-    fail 'resized fullscreen pane'
+    fail 'resized zoomed pane'
 check "$float" '#{pane_zoomed_flag}:#{pane_floating_flag}:#{pane_width}' \
     '1:1:80'
 run resize-pane -Z -t "$float"

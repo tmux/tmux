@@ -145,7 +145,7 @@ for direction in -U -D; do
 	[ "$after" = "$before" ] || fail 'all-floating rotation changed state'
 done
 
-# Fullscreen positions rotate, but always-on-top follows the pane.
+# Zoomed positions rotate, but always-on-top follows the pane.
 stop_server $TMUX || exit 1
 run new-session -d -x 80 -y 24
 run split-window -dh

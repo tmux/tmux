@@ -609,7 +609,7 @@ complete:
 		return (new_wp);
 
 	/*
-	 * A prepared split can replace its target's fullscreen placement.
+	 * A prepared split can replace its target's zoomed placement.
 	 * Install the replacement before anything can expose the tiled panes.
 	 */
 	if (sc->edit != NULL && (sc->flags & SPAWN_ZOOM)) {

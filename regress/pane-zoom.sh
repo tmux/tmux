@@ -1,6 +1,6 @@
 #!/bin/sh
 
-# Fullscreen panes release tiled space and share the floating stacking order.
+# Zoomed panes release tiled space and share the floating stacking order.
 
 . ./regress-common.inc
 
@@ -45,7 +45,7 @@ reset()
 	C=$(run split-window -hdPF '#{pane_id}' -t "$B" -l 8) || exit 1
 }
 
-# Floating and fullscreen both retain an unchanged, uneven tiled allocation.
+# Floating and zooming both retain an unchanged, uneven tiled allocation.
 reset
 before=$(geometry)
 run break-pane -W -s "$C"
@@ -56,7 +56,7 @@ run resize-pane -Z -t "$C"
 check "$C" '#{pane_floating_flag}:#{pane_zoomed_flag}' '1:1'
 check "$B" '#{pane_width}' 11
 run resize-pane -Z -t "$C"
-[ "$(geometry)" = "$before" ] || fail 'fullscreen changed tiled allocation'
+[ "$(geometry)" = "$before" ] || fail 'zooming changed tiled allocation'
 
 # Ordinary floating panes do not change the tiled allocation being restored.
 run resize-pane -Z -t "$C"
@@ -71,7 +71,7 @@ run resize-pane -Z -t "$B"
 run resize-pane -Z -t "$C"
 run resize-pane -aZ
 [ "$(geometry)" = "$before" ] ||
-    fail 'fullscreen stack changed tiled allocation'
+    fail 'stack of zoomed panes changed tiled allocation'
 
 # A window with no tiled panes still follows the normal window-size policy.
 run resize-pane -Z -t "$A"
@@ -97,7 +97,7 @@ width=$(run display-message -p -t "$A" '#{pane_unzoomed_width}')
 run resize-pane -Z -t "$C"
 check "$A" '#{pane_width}' "$width"
 
-# A float can sit between fullscreen panes, then be raised above both.
+# A float can sit between zoomed panes, then be raised above both.
 run resize-pane -Z -t "$A"
 X=$(run new-pane -PF '#{pane_id}' -x 20 -y 8 '') || exit 1
 run resize-pane -Z -t "$B"
@@ -109,7 +109,7 @@ run select-pane -t "$B"
 check "$X" '#{pane_z}' 0
 check "$B" '#{pane_active}' 1
 
-# Marking a pane never changes focus or stacking, even behind fullscreen.
+# Marking a pane never changes focus or stacking, even behind a zoomed pane.
 run select-pane -m -t "$A"
 check "$A" '#{pane_marked}:#{pane_zoomed_flag}' '1:1'
 check "$B" '#{pane_active}' 1
@@ -122,12 +122,12 @@ run select-pane -m -t "$C"
 check "$C" '#{pane_marked}' 1
 check "$B" '#{pane_active}' 1
 
-# Fullscreen geometry cannot be moved or resized; splitting first restores it.
-$TMUX move-pane -X 10 -t "$B" 2>/dev/null && fail 'moved fullscreen pane'
-$TMUX resize-pane -x 20 -t "$B" 2>/dev/null && fail 'resized fullscreen pane'
+# A zoomed pane cannot be moved or resized; splitting first restores it.
+$TMUX move-pane -X 10 -t "$B" 2>/dev/null && fail 'moved zoomed pane'
+$TMUX resize-pane -x 20 -t "$B" 2>/dev/null && fail 'resized zoomed pane'
 check "$B" '#{pane_width}:#{pane_height}' '80:24'
 
-# Named stacking operations and numeric z-indices leave fullscreen intact.
+# Named stacking operations and numeric z-indices preserve zoom.
 for position in front back forward backward forward-loop backward-loop; do
 	run move-pane -t "$B" -P "$position"
 	check "$B" '#{pane_zoomed_flag}:#{pane_width}:#{pane_height}' '1:80:24'
@@ -138,9 +138,9 @@ check "$B" '#{pane_zoomed_flag}:#{pane_width}:#{pane_height}' '1:80:24'
 # A geometry position remains forbidden when an ignored -z is also supplied.
 for position in centre center bottom-right; do
 	$TMUX move-pane -t "$B" -P "$position" 2>/dev/null &&
-	    fail 'repositioned fullscreen pane'
+	    fail 'repositioned zoomed pane'
 	$TMUX move-pane -t "$B" -P "$position" -z 0 2>/dev/null &&
-	    fail '-z allowed repositioning a fullscreen pane'
+	    fail '-z allowed repositioning a zoomed pane'
 	check "$B" '#{pane_zoomed_flag}:#{pane_width}:#{pane_height}' '1:80:24'
 done
 run split-window -d -t "$B"
@@ -158,7 +158,7 @@ run resize-pane -Z -t "$C"
 run resize-pane -Z -t "$A"
 [ "$(geometry)" = "$before" ] || fail 'nested allocation was not restored'
 
-# Loading a fullscreen layout retains its tiled origin and floating rectangle.
+# Loading a zoomed layout retains its tiled origin and floating rectangle.
 reset
 run resize-pane -Z -t "$A"
 X=$(run new-pane -PF '#{pane_id}' -x 20 -y 8 '') || exit 1
@@ -219,7 +219,7 @@ run select-layout "$before"
 check "$A" '#{pane_active}' 1
 check "$X" '#{pane_z}' 0
 
-# Lowering the active fullscreen pane exposes the next one.
+# Lowering the active zoomed pane exposes the next one.
 run resize-pane -Z -t "$B"
 run move-pane -t "$B" -P back
 check "$B" '#{pane_active}' 0
@@ -255,7 +255,7 @@ run select-pane -ZL -t "$C"
 check "$B" '#{pane_active}:#{pane_zoomed_flag}' '1:1'
 check "$A" '#{pane_zoomed_flag}' 0
 
-# Reordering fullscreen panes must preserve the underlying tiled allocation.
+# Reordering zoomed panes must preserve the underlying tiled allocation.
 reset
 before=$(geometry)
 legacy=$($TMUX -C display -p '#{window_layout}' | sed '/^%/d')
@@ -264,14 +264,14 @@ for p in "$A" "$B" "$C"; do
 done
 run move-pane -t "$C" -P back
 [ "$($TMUX -C display -p '#{window_layout}' | sed '/^%/d')" = "$legacy" ] ||
-    fail 'reordering fullscreen panes changed the legacy tiled layout'
+    fail 'reordering zoomed panes changed the legacy tiled layout'
 saved=$(run display -p '#{window_layout}')
 run select-layout "$saved"
 [ "$(run display -p '#{window_layout}')" = "$saved" ] ||
-    fail 'layout reload changed reordered fullscreen panes'
+    fail 'layout reload changed reordered zoomed panes'
 run resize-pane -aZ
 [ "$(geometry)" = "$before" ] ||
-    fail 'reordering fullscreen panes changed the restored allocation'
+    fail 'reordering zoomed panes changed the restored allocation'
 
 # Individual unzooms restore the same allocation in any order.
 for order in ABC ACB BAC BCA CAB CBA; do
@@ -290,7 +290,7 @@ for order in ABC ACB BAC BCA CAB CBA; do
 	    fail "unzoom order $order changed the restored allocation"
 done
 
-# An imported removal order must leave room for another fullscreen tiled pane.
+# An imported removal order must leave room for another zoomed tiled pane.
 run resize-pane -Z -t "$A"
 saved=$(run display -p '#{window_layout}' |
     sed 's/"o":[0-9][0-9]*/"o":9223372036854775806/') || exit 1
@@ -318,7 +318,7 @@ run select-layout even-horizontal
 check "$A" '#{@resize-events}' xxx
 run set-hook -gu pane-resized
 
-# Selecting a fullscreen pane with -Z raises it without clearing other zooms.
+# Selecting a zoomed pane with -Z raises it without clearing other zooms.
 for p in "$A" "$B" "$C"; do
 	run resize-pane -Z -t "$p"
 done
@@ -329,7 +329,7 @@ for p in "$A" "$B" "$C"; do
 done
 run resize-pane -aZ
 
-# A new fullscreen pane behind an always-on-top fullscreen cannot take focus.
+# A new zoomed pane behind an always-on-top zoomed pane cannot take focus.
 X=$(run new-pane -AdPF '#{pane_id}') || exit 1
 run resize-pane -Z -t "$X"
 run resize-pane -Z -t "$A"
@@ -383,9 +383,9 @@ run split-window -dh -t %0 'sleep 100'
 run resize-pane -Z -t %0
 before=$(run display -p '#{window_layout}')
 if $TMUX split-window -dh -t %0 2>/dev/null; then
-	fail 'split of a narrow fullscreen tiled pane succeeded'
+	fail 'split of a narrow zoomed tiled pane succeeded'
 fi
 [ "$(run display -p '#{window_layout}')" = "$before" ] ||
-    fail 'split with no space changed the fullscreen layout'
+    fail 'split with no space changed the zoomed layout'
 
 exit 0
