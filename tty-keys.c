@@ -1,4 +1,4 @@
-/* $OpenBSD: tty-keys.c,v 1.231 2026/12/14 08:16:49 nicm Exp $ */
+/* $OpenBSD: tty-keys.c,v 1.232 2026/12/16 21:27:37 nicm Exp $ */
 
 /*
  * Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -27,6 +27,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <termios.h>
+#include <time.h>
 #include <unistd.h>
 
 #include "tmux.h"
