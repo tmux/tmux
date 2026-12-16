@@ -2326,8 +2326,16 @@ RB_HEAD(client_files, client_file);
 
 enum client_paste_target {
 	CLIENT_PASTE_NONE,
+	CLIENT_PASTE_STATUS,
+	CLIENT_PASTE_PANE_PROMPT,
 	CLIENT_PASTE_POPUP,
 	CLIENT_PASTE_PANE
+};
+
+struct prompt_paste {
+	uint64_t	id;
+	int		stopped;
+	int		changed;
 };
 
 /* Prompt type. */
@@ -2551,6 +2559,8 @@ struct client {
 	key_code		 last_key;
 	time_t			 paste_time;
 	enum client_paste_target paste_target;
+	struct prompt_paste	 paste_prompt;
+	u_int			 paste_prompt_pane;
 
 	int			 message_ignore_keys;
 	int			 message_ignore_styles;
@@ -3630,7 +3640,8 @@ void	 prompt_free(struct prompt *);
 void	 prompt_incremental_start(struct prompt *);
 void	 prompt_set_cursor(struct prompt *, struct screen *);
 void	 prompt_draw(struct prompt *, struct prompt_draw_data *);
-enum prompt_key_result prompt_key(struct prompt *, key_code, int *);
+enum prompt_key_result prompt_key(struct prompt *, key_code,
+	     struct prompt_paste *, int *);
 enum prompt_key_result prompt_mouse(struct prompt *, u_int, u_int, u_int,
 	     int *);
 void	 prompt_update(struct prompt *, const char *, const char *);

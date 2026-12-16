@@ -1718,7 +1718,7 @@ server_client_paste(struct window_pane *wp, struct key_event *event)
 	free(cp);
 }
 
-/* Deliver a key to the pane selected by the paste start, if any. */
+/* Deliver a key to the prompt or pane selected by the paste start. */
 static void
 server_client_paste_deliver(struct client *c, struct key_event *event)
 {
@@ -1726,6 +1726,15 @@ server_client_paste_deliver(struct client *c, struct key_event *event)
 	struct window_pane	*wp;
 
 	switch (c->paste_target) {
+	case CLIENT_PASTE_STATUS:
+		if (c->prompt != NULL)
+			status_prompt_key(c, event->key, NULL);
+		break;
+	case CLIENT_PASTE_PANE_PROMPT:
+		wp = window_pane_find_by_id(c->paste_prompt_pane);
+		if (wp != NULL)
+			window_pane_prompt_key(wp, c, event->key, NULL);
+		break;
 	case CLIENT_PASTE_POPUP:
 	case CLIENT_PASTE_PANE:
 		wp = s->curw->window->active;
@@ -1742,7 +1751,7 @@ server_client_paste_deliver(struct client *c, struct key_event *event)
 /* Cancel the prefix and deliver the first key of a paste. */
 static int
 server_client_paste_start(struct client *c, struct key_event *event,
-    enum client_paste_target target)
+    enum client_paste_target target, struct window_pane *wp)
 {
 	if (!server_client_is_default_key_table(c, c->keytable) ||
 	    (c->flags & CLIENT_REPEAT)) {
@@ -1752,6 +1761,8 @@ server_client_paste_start(struct client *c, struct key_event *event,
 		server_status_client(c);
 	}
 	c->paste_target = target;
+	if (target == CLIENT_PASTE_PANE_PROMPT)
+		c->paste_prompt_pane = wp->id;
 	server_client_paste_deliver(c, event);
 	return (0);
 }
@@ -1912,8 +1923,8 @@ server_client_key_callback(struct cmdq_item *item, void *data)
 	/* Write paste keys. */
 	if (key & KEYC_PASTE) {
 		if ((key & ~KEYC_MASK_FLAGS) == KEYC_PASTE_START) {
-			server_client_paste_start(c, event,
-			    CLIENT_PASTE_PANE);
+			server_client_paste_start(c, event, CLIENT_PASTE_PANE,
+			    NULL);
 		} else
 			server_client_paste_deliver(c, event);
 		goto out;
@@ -2280,7 +2291,7 @@ server_client_handle_key0(struct client *c, struct key_event *event,
 		    (!KEYC_IS_MOUSE(key) || wp->wait_item != NULL)) {
 			if (paste)
 				return (server_client_paste_start(c, event,
-				    CLIENT_PASTE_POPUP));
+				    CLIENT_PASTE_POPUP, wp));
 			if (end) {
 				server_client_paste_unmatched(c);
 				return (0);
@@ -2301,7 +2312,7 @@ server_client_handle_key0(struct client *c, struct key_event *event,
 		if (s->curw->window->menu != NULL && (paste || end)) {
 			if (paste)
 				return (server_client_paste_start(c, event,
-				    CLIENT_PASTE_NONE));
+				    CLIENT_PASTE_NONE, NULL));
 			return (0);
 		}
 		if (server_client_handle_menu_key(c, event))
@@ -2310,7 +2321,7 @@ server_client_handle_key0(struct client *c, struct key_event *event,
 		    c->prompt != NULL) {
 			if (paste)
 				return (server_client_paste_start(c, event,
-				    CLIENT_PASTE_NONE));
+				    CLIENT_PASTE_STATUS, NULL));
 			if (end)
 				return (0);
 			switch (status_prompt_key(c, event->key, &event->m)) {
@@ -2337,7 +2348,7 @@ server_client_handle_key0(struct client *c, struct key_event *event,
 		    window_pane_is_visible(wp)) {
 			if (paste)
 				return (server_client_paste_start(c, event,
-				    CLIENT_PASTE_NONE));
+				    CLIENT_PASTE_PANE_PROMPT, wp));
 			if (end)
 				return (0);
 			switch (window_pane_prompt_key(wp, c, event->key,

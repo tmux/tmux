@@ -2227,7 +2227,8 @@ window_pane_prompt_key(struct window_pane *wp, struct client *c, key_code key,
 				result = PROMPT_KEY_NOT_HANDLED;
 		}
 	} else
-		result = prompt_key(prompt, key, &redraw);
+		result = prompt_key(prompt, key,
+		    (key & KEYC_PASTE) ? &c->paste_prompt : NULL, &redraw);
 
 	wp = window_pane_find_by_id(wp_id);
 	if (wp == NULL)
