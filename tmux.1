@@ -1,4 +1,4 @@
-.\" $OpenBSD: tmux.1,v 1.1224 2026/12/16 07:57:33 nicm Exp $
+.\" $OpenBSD: tmux.1,v 1.1225 2026/12/16 09:36:39 nicm Exp $
 .\"
 .\" Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
 .\"
@@ -5747,6 +5747,8 @@ Set the format for each match shown inline in the command prompt.
 is the text common to all matches and
 .Ql #{completion_suffix}
 is the remainder of the individual match.
+.Ql #{is_selected}
+is 1 for the selected match and 0 for all others.
 For example, to show only the suffix of each match:
 .Bd -literal -offset indent
 set -g prompt-completion-format '#{q/e:completion_suffix}'
@@ -7778,6 +7780,7 @@ The following variables are available, where appropriate:
 .It Li "host_short" Ta "#h" Ta "Hostname of local host (no domain name)"
 .It Li "image_support" Ta "" Ta "1 if server has support for images"
 .It Li "insert_flag" Ta "" Ta "Pane insert flag"
+.It Li "is_selected" Ta "" Ta "1 if item is selected"
 .It Li "key_string" Ta "" Ta "String representation of the key binding"
 .It Li "key_repeat" Ta "" Ta "1 if key binding is repeatable"
 .It Li "key_note" Ta "" Ta "Note of the key binding"
