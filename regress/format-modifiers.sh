@@ -249,6 +249,87 @@ test_format "#{e|/|f:5,0}" "inf"
 assert_alive "expressions with no integer value"
 
 
+# --- Version comparisons (v) ---------------------------------------------
+
+# All six comparison operators and delimiter variants.
+test_format "#{v|==|:3.8,3.8}" "1"
+test_format "#{v|==|:3.8,3.9}" "0"
+test_format "#{v|!=|:3.8,3.9}" "1"
+test_format "#{v|!=|:3.8,3.8}" "0"
+test_format "#{v|<|:3.8,3.9}" "1"
+test_format "#{v|<|:3.9,3.8}" "0"
+test_format "#{v|<=|:3.8,3.8}" "1"
+test_format "#{v|<=|:3.9,3.8}" "0"
+test_format "#{v|>|:3.9,3.8}" "1"
+test_format "#{v|>|:3.8,3.9}" "0"
+test_format "#{v|>=|:3.8,3.8}" "1"
+test_format "#{v|>=|:3.7,3.8}" "0"
+test_format "#{v|>=:3.10,3.8}" "1"
+test_format "#{v/>=/:3.10,3.8}" "1"
+test_format "#{v/>=:3.10,3.8}" "1"
+
+# Numeric components, missing trailing parts and leading zeros.
+test_format "#{v|>|:3.10,3.8}" "1"
+test_format "#{v|<|:3.2,3.10}" "1"
+test_format "#{v|==|:3,3.0}" "1"
+test_format "#{v|==|:3.08,3.8}" "1"
+test_format "#{v|>|:3.8.1,3.8}" "1"
+test_format "#{v|<|:3.8.2,3.8.10}" "1"
+test_format "#{v|>|:4,3.10}" "1"
+
+# Letter suffixes.
+test_format "#{v|>|:3.8a,3.8}" "1"
+test_format "#{v|<|:3.8a,3.8b}" "1"
+test_format "#{v|<|:3.8a,3.9}" "1"
+test_format "#{v|==|:3.8a,3.8a}" "1"
+
+# next- and -rc pre-release ordering.
+test_format "#{v|<|:next-3.7,3.8}" "1"
+test_format "#{v|>=|:next-3.7,3.8}" "0"
+test_format "#{v|<|:next-3.7,3.7}" "1"
+test_format "#{v|>|:next-3.9,3.8}" "1"
+test_format "#{v|>|:next-3.9,3.8a}" "1"
+test_format "#{v|==|:next-3.9,next-3.9}" "1"
+test_format "#{v|<|:next-3.9,3.9-rc}" "1"
+test_format "#{v|==|:3.9-rc,3.9-rc1}" "1"
+test_format "#{v|<|:3.9-rc,3.9-rc2}" "1"
+test_format "#{v|<|:3.9-rc2,3.9-rc10}" "1"
+test_format "#{v|<|:3.9-rc10,3.9}" "1"
+test_format "#{v|<|:3.9,3.9a}" "1"
+
+# Live #{version} expansion and %if usage in configuration files.
+test_format "#{v|>=|:#{version},3.0}" "1"
+CONF="${TMPDIR:-/tmp}/fmt-v-$$"
+cat <<'EOF' >"$CONF"
+set -g @vcheck unset
+%if '#{v|>=|:#{version},3.0}'
+set -g @vcheck ok
+%endif
+%if '#{v|<|:#{version},1.0}'
+set -g @vcheck bad
+%endif
+EOF
+$TMUX source-file "$CONF" || exit 1
+rm -f "$CONF"
+test_format "#{@vcheck}" "ok"
+
+# Invalid versions, operators or syntax expand to empty without crashing.
+test_format "#{v|>=|:master,3.8}" ""
+test_format "#{v|>=|:openbsd-7.6,3.8}" ""
+test_format "#{v|>=|:next-,3.8}" ""
+test_format "#{v|>=|:3..8,3.8}" ""
+test_format "#{v|>=|:3.8.,3.8}" ""
+test_format "#{v|>=|:3.9-rcx,3.8}" ""
+test_format "#{v|>=|:next-3.9a,3.8}" ""
+test_format "#{v|>=|:3.9a-rc,3.8}" ""
+test_format "#{v|>=|:,3.8}" ""
+test_format "#{v|foo|:3.8,3.9}" ""
+test_format "#{v||:3.8,3.9}" ""
+test_format "#{v|>=|:3.8}" ""
+test_format "#{v:3.8,3.9}" ""
+assert_alive "invalid version comparisons"
+
+
 # --- ASCII and repeat ----------------------------------------------------
 
 # a: numeric value to its ASCII character.

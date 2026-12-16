@@ -7373,6 +7373,32 @@ For example,
 multiplies 5.5 by 3 for a result with four decimal places and
 .Ql #{e|%%:7,3}
 returns the modulus of 7 and 3.
+.Pp
+Version comparisons may be performed by prefixing two comma-separated
+alternatives with a
+.Ql v
+and a comparison operator:
+.Ql == ,
+.Ql != ,
+.Ql < ,
+.Ql <= ,
+.Ql >
+or
+.Ql >= .
+Versions consist of an optional
+.Ql next\-
+prefix, up to four dot-separated numbers, an optional trailing lowercase letter
+and an optional
+.Ql \-rc
+suffix with optional number.
+Pre-releases sort before releases
+.Pq Ql next\-3.9 < 3.9\-rc < 3.9\-rc2 < 3.9 < 3.9a ,
+and numeric components are compared numerically
+.Pq Ql 3.10 > 3.8 .
+An invalid version or operator evaluates to an empty string.
+For example:
+.Ql #{v|>=|:#{version},3.8} .
+.Pp
 .Ql a
 replaces a numeric argument by its ASCII equivalent, so
 .Ql #{a:98}
