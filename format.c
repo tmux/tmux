@@ -5085,6 +5085,7 @@ format_build_modifiers(struct format_expand_state *es, const char **s,
 	 *	=/a/
 	 *	s/a/b/
 	 *	s/a/b
+	 *	v|op|
 	 *	||,&&,!=,==,<=,>=
 	 */
 
@@ -5120,7 +5121,7 @@ format_build_modifiers(struct format_expand_state *es, const char **s,
 		}
 
 		/* Now try single character with arguments. */
-		if (strchr("ImCLNPSOVst=pReqWcA", cp[0]) == NULL)
+		if (strchr("ImCLNPSOVst=pReqWcAv", cp[0]) == NULL)
 			break;
 		c = cp[0];
 
@@ -6100,6 +6101,195 @@ fail:
 	return (NULL);
 }
 
+enum format_version_stage {
+	FORMAT_VERSION_NEXT,
+	FORMAT_VERSION_RC,
+	FORMAT_VERSION_RELEASE
+};
+
+struct format_version {
+	u_int				parts[4];
+	char				letter;
+	enum format_version_stage	stage;
+	u_int				rc;
+};
+
+/* Parse an unsigned decimal integer from *sp into *out. */
+static int
+format_parse_version_uint(const char **sp, u_int *out)
+{
+	const char	*s = *sp;
+	u_int		 val = 0, d;
+
+	if (!isdigit((u_char)*s))
+		return (-1);
+	while (isdigit((u_char)*s)) {
+		d = *s - '0';
+		if (val > (UINT_MAX - d) / 10)
+			return (-1);
+		val = (val * 10) + d;
+		s++;
+	}
+	*sp = s;
+	*out = val;
+	return (0);
+}
+
+/* Parse a tmux version string of the form [next-]N[.N...][a-z][-rc[N]]. */
+static int
+format_parse_version(const char *s, struct format_version *v)
+{
+	u_int	i;
+
+	if (s == NULL || *s == '\0')
+		return (-1);
+
+	memset(v, 0, sizeof *v);
+	v->stage = FORMAT_VERSION_RELEASE;
+
+	if (strncmp(s, "next-", 5) == 0) {
+		v->stage = FORMAT_VERSION_NEXT;
+		s += 5;
+	}
+
+	for (i = 0; i < nitems(v->parts); i++) {
+		if (format_parse_version_uint(&s, &v->parts[i]) != 0)
+			return (-1);
+		if (*s != '.')
+			break;
+		s++;
+		if (!isdigit((u_char)*s))
+			return (-1);
+	}
+	if (*s == '.')
+		return (-1);
+
+	if (*s >= 'a' && *s <= 'z') {
+		if (v->stage == FORMAT_VERSION_NEXT)
+			return (-1);
+		v->letter = *s++;
+	}
+
+	if (strncmp(s, "-rc", 3) == 0) {
+		if (v->stage == FORMAT_VERSION_NEXT || v->letter != '\0')
+			return (-1);
+		v->stage = FORMAT_VERSION_RC;
+		s += 3;
+		if (*s == '\0')
+			v->rc = 1;
+		else if (format_parse_version_uint(&s, &v->rc) != 0)
+			return (-1);
+	}
+
+	if (*s != '\0')
+		return (-1);
+	return (0);
+}
+
+/* Compare two parsed tmux versions, returning -1, 0, or 1. */
+static int
+format_compare_version(const struct format_version *a,
+    const struct format_version *b)
+{
+	u_int	i;
+
+	for (i = 0; i < nitems(a->parts); i++) {
+		if (a->parts[i] != b->parts[i])
+			return (a->parts[i] < b->parts[i] ? -1 : 1);
+	}
+	if (a->letter != b->letter)
+		return (a->letter < b->letter ? -1 : 1);
+	if (a->stage != b->stage)
+		return (a->stage < b->stage ? -1 : 1);
+	if (a->stage == FORMAT_VERSION_RC && a->rc != b->rc)
+		return (a->rc < b->rc ? -1 : 1);
+	return (0);
+}
+
+/* Evaluate the "v" version comparison operator. */
+static char *
+format_replace_version(struct format_modifier *vcmp,
+    struct format_expand_state *es, const char *copy)
+{
+	char			*left = NULL, *right = NULL;
+	struct format_version	 vleft, vright;
+	int			 cmp, result;
+	enum {
+		EQUAL,
+		NOT_EQUAL,
+		GREATER_THAN,
+		GREATER_THAN_EQUAL,
+		LESS_THAN,
+		LESS_THAN_EQUAL
+	} operator;
+
+	if (strcmp(vcmp->argv[0], "==") == 0)
+		operator = EQUAL;
+	else if (strcmp(vcmp->argv[0], "!=") == 0)
+		operator = NOT_EQUAL;
+	else if (strcmp(vcmp->argv[0], ">") == 0)
+		operator = GREATER_THAN;
+	else if (strcmp(vcmp->argv[0], "<") == 0)
+		operator = LESS_THAN;
+	else if (strcmp(vcmp->argv[0], ">=") == 0)
+		operator = GREATER_THAN_EQUAL;
+	else if (strcmp(vcmp->argv[0], "<=") == 0)
+		operator = LESS_THAN_EQUAL;
+	else {
+		format_log(es, "version has no valid operator: '%s'",
+		    vcmp->argv[0]);
+		goto fail;
+	}
+
+	if (format_choose(es, copy, &left, &right, 1) != 0) {
+		format_log(es, "version syntax error");
+		goto fail;
+	}
+
+	if (format_parse_version(left, &vleft) != 0) {
+		format_log(es, "version left side is invalid: %s", left);
+		goto fail;
+	}
+	if (format_parse_version(right, &vright) != 0) {
+		format_log(es, "version right side is invalid: %s", right);
+		goto fail;
+	}
+
+	format_log(es, "version left side is: %s", left);
+	format_log(es, "version right side is: %s", right);
+
+	cmp = format_compare_version(&vleft, &vright);
+	switch (operator) {
+	case EQUAL:
+		result = (cmp == 0);
+		break;
+	case NOT_EQUAL:
+		result = (cmp != 0);
+		break;
+	case GREATER_THAN:
+		result = (cmp > 0);
+		break;
+	case GREATER_THAN_EQUAL:
+		result = (cmp >= 0);
+		break;
+	case LESS_THAN:
+		result = (cmp < 0);
+		break;
+	case LESS_THAN_EQUAL:
+		result = (cmp <= 0);
+		break;
+	}
+
+	free(right);
+	free(left);
+	return (xstrdup(result ? "1" : "0"));
+
+fail:
+	free(right);
+	free(left);
+	return (NULL);
+}
+
 /* Callback for the cycle timer; redraw the status line. */
 static void
 format_cycle_callback(__unused int fd, __unused short events, void *arg)
@@ -6186,8 +6376,8 @@ format_replace(struct format_expand_state *es, const char *key, size_t keylen,
 	int				  limit = 0, width = 0;
 	int				  j, c;
 	struct format_modifier		 *list, *cmp = NULL, *search = NULL;
-	struct format_modifier		**sub = NULL, *mexp = NULL, *fm;
-	struct format_modifier		 *bool_op_n = NULL;
+	struct format_modifier		**sub = NULL, *mexp = NULL, *vcmp = NULL;
+	struct format_modifier		 *fm, *bool_op_n = NULL;
 	u_int				  cycle_count = 1;
 	u_int				  i, count, nsub = 0, nrep;
 	const char			 *loop_flags = "";
@@ -6265,6 +6455,11 @@ format_replace(struct format_expand_state *es, const char *key, size_t keylen,
 				if (fm->argc < 1 || fm->argc > 3)
 					break;
 				mexp = fm;
+				break;
+			case 'v':
+				if (fm->argc != 1)
+					break;
+				vcmp = fm;
 				break;
 			case 'l':
 				modifiers |= FORMAT_LITERAL;
@@ -6734,6 +6929,10 @@ format_replace(struct format_expand_state *es, const char *key, size_t keylen,
 		}
 	} else if (mexp != NULL) {
 		value = format_replace_expression(mexp, es, copy);
+		if (value == NULL)
+			value = xstrdup("");
+	} else if (vcmp != NULL) {
+		value = format_replace_version(vcmp, es, copy);
 		if (value == NULL)
 			value = xstrdup("");
 	} else {
