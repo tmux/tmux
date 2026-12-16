@@ -1,4 +1,4 @@
-/* $OpenBSD: window-switch.c,v 1.10 2026/11/21 12:52:38 nicm Exp $ */
+/* $OpenBSD: window-switch.c,v 1.12 2026/12/14 09:37:31 nicm Exp $ */
 
 /*
  * Copyright (c) 2026 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -48,7 +48,8 @@ static enum prompt_result window_switch_prompt_callback(void *, const char *,
 		"#{?#{!=:#{pane_title},#{host_short}},#{pane_title},}" \
 		"#[default]" \
 		"#{?pane_program_state, #{?is_selected,,#[dim]}" \
-		"#{pane_program_name} #{pane_program_state}#[default],}" \
+		"#{q/e:pane_program_name} #{pane_program_state}" \
+		"#{?pane_program_kind, (#{q/e:pane_program_kind}),}#[default],}" \
 	"," \
 		"#{session_name} " \
 		"#{?is_selected,,#[dim]}" \
@@ -556,7 +557,7 @@ window_switch_run_command(struct window_switch_modedata *data, struct client *c)
 	char				*target = NULL;
 	struct cmdq_state		*state;
 	char				*command, *error;
-	enum cmd_parse_status		 status;
+	struct cmdq_item		*qitem;
 
 	if (data->matches_size == 0)
 		return (0);
@@ -594,8 +595,8 @@ window_switch_run_command(struct window_switch_modedata *data, struct client *c)
 		state = cmdq_new_state(&fs, NULL, 0);
 		if (item->type == WINDOW_SWITCH_TYPE_INPUT)
 			cmdq_add_format(state, "switch_item", "%s", item->value);
-		status = cmd_parse_and_append(command, NULL, c, state, &error);
-		if (status == CMD_PARSE_ERROR) {
+		qitem = cmd_parse_and_append(command, NULL, c, state, &error);
+		if (qitem == NULL) {
 			if (c != NULL) {
 				*error = toupper((u_char)*error);
 				status_message_set(c, -1, 1, 0, 0, "%s", error);

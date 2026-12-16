@@ -1,4 +1,4 @@
-/* $OpenBSD: window-buffer.c,v 1.54 2026/11/21 12:52:38 nicm Exp $ */
+/* $OpenBSD: window-buffer.c,v 1.55 2026/12/08 12:46:09 nicm Exp $ */
 
 /*
  * Copyright (c) 2017 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -478,7 +478,7 @@ window_buffer_do_paste(void *modedata, void *itemdata, struct client *c,
 	struct window_buffer_itemdata	*item = itemdata;
 
 	if (paste_get_name(item->name) != NULL)
-		mode_tree_run_command(c, NULL, data->command, item->name);
+		mode_tree_run_command(c, NULL, data->command, item->name, NULL);
 }
 
 static void

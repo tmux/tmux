@@ -1,4 +1,4 @@
-/* $OpenBSD: menu.c,v 1.74 2026/10/27 08:49:17 nicm Exp $ */
+/* $OpenBSD: menu.c,v 1.75 2026/12/08 12:46:09 nicm Exp $ */
 
 /*
  * Copyright (c) 2019 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -367,7 +367,7 @@ menu_key(struct client *c, struct menu_data *md, struct key_event *event)
 	const struct menu_item		*item;
 	struct key_event		 saved_event;
 	struct cmdq_state		*state;
-	enum cmd_parse_status		 status;
+	struct cmdq_item		*qitem;
 	char				*error;
 	key_code			 key;
 	u_int				 border;
@@ -564,8 +564,8 @@ chosen:
 		event = NULL;
 	state = cmdq_new_state(&md->fs, event, 0);
 
-	status = cmd_parse_and_append(item->command, NULL, c, state, &error);
-	if (status == CMD_PARSE_ERROR) {
+	qitem = cmd_parse_and_append(item->command, NULL, c, state, &error);
+	if (qitem == NULL) {
 		cmdq_append(c, cmdq_get_error(error));
 		free(error);
 	}

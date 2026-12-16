@@ -1,4 +1,4 @@
-/* $OpenBSD: window-customize.c,v 1.38 2026/10/15 08:21:11 nicm Exp $ */
+/* $OpenBSD: window-customize.c,v 1.39 2026/12/03 06:25:16 nicm Exp $ */
 
 /*
  * Copyright (c) 2020 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -469,7 +469,7 @@ window_customize_set_option_value(struct window_customize_itemdata *item,
 	if (item->option_type == WINDOW_CUSTOMIZE_HOOKS && *name == '@')
 		hooks_add_event(name);
 
-	options_push_changes(item->name);
+	options_push_changes(oo, item->name);
 	return (0);
 }
 
@@ -1734,7 +1734,7 @@ window_customize_set_option_callback(struct client *c, void *itemdata,
 	if (item->option_type == WINDOW_CUSTOMIZE_HOOKS && *name == '@')
 		hooks_add_event(name);
 
-	options_push_changes(item->name);
+	options_push_changes(oo, item->name);
 	mode_tree_build(data->data);
 	mode_tree_draw(data->data);
 	data->wp->flags |= PANE_REDRAW;
@@ -1876,7 +1876,7 @@ window_customize_add_option_callback(struct client *c, void *itemdata,
 	options_set_string(item->oo, name, 0, "%s", value);
 	if (item->option_type == WINDOW_CUSTOMIZE_HOOKS)
 		hooks_add_event(name);
-	options_push_changes(name);
+	options_push_changes(item->oo, name);
 
 	mode_tree_build(data->data);
 	mode_tree_draw(data->data);
@@ -2207,6 +2207,7 @@ window_customize_set_option(struct client *c,
 	if (oe != NULL && oe->type == OPTIONS_TABLE_FLAG) {
 		flag = options_get_number(oo, name);
 		options_set_number(oo, name, !flag);
+		options_push_changes(oo, name);
 	} else if (oe != NULL && oe->type == OPTIONS_TABLE_CHOICE) {
 		choice = options_get_number(oo, name);
 		if (oe->choices[choice + 1] == NULL)
@@ -2214,6 +2215,7 @@ window_customize_set_option(struct client *c,
 		else
 			choice++;
 		options_set_number(oo, name, choice);
+		options_push_changes(oo, name);
 	} else {
 		text = window_customize_scope_text(scope, &fs);
 		if (*text != '\0')
@@ -2287,7 +2289,7 @@ window_customize_set_array_key_callback(struct client *c, void *itemdata,
 	free(value);
 
 	options_array_set(o, array_key, NULL, 0, NULL);
-	options_push_changes(item->name);
+	options_push_changes(item->oo, item->name);
 	mode_tree_build(data->data);
 	mode_tree_draw(data->data);
 	data->wp->flags |= PANE_REDRAW;
@@ -2352,6 +2354,7 @@ static void
 window_customize_unset_option(struct window_customize_modedata *data,
     struct window_customize_itemdata *item)
 {
+	struct options		*oo;
 	struct options_entry	*o;
 
 	if (item == NULL || !window_customize_check_item(data, item, NULL))
@@ -2363,14 +2366,16 @@ window_customize_unset_option(struct window_customize_modedata *data,
 	if (item->array_key != NULL &&
 	    item == mode_tree_get_current(data->data))
 		mode_tree_up(data->data, 0);
-	options_remove_or_default(o, item->array_key, NULL);
+	oo = options_owner(o);
+	if (options_remove_or_default(o, item->array_key, NULL) == 0)
+		options_push_changes(oo, item->name);
 }
 
 static void
 window_customize_reset_option(struct window_customize_modedata *data,
     struct window_customize_itemdata *item)
 {
-	struct options		*oo;
+	struct options		*oo, *changed = NULL;
 	struct options_entry	*o;
 
 	if (item == NULL || !window_customize_check_item(data, item, NULL))
@@ -2381,10 +2386,14 @@ window_customize_reset_option(struct window_customize_modedata *data,
 	oo = item->oo;
 	while (oo != NULL) {
 		o = options_get_only(oo, item->name);
-		if (o != NULL)
+		if (o != NULL) {
 			options_remove_or_default(o, NULL, NULL);
+			changed = oo;
+		}
 		oo = options_get_parent(oo);
 	}
+	if (changed != NULL)
+		options_push_changes(changed, item->name);
 }
 
 static enum prompt_result
@@ -2630,10 +2639,7 @@ window_customize_change_each(void *modedata, void *itemdata,
 	struct window_customize_modedata	*data = modedata;
 	struct window_customize_itemdata	*item = itemdata;
 	enum window_customize_item_type	 type = item->type;
-	char				*name = NULL;
 
-	if (type == WINDOW_CUSTOMIZE_ITEM_OPTION)
-		name = xstrdup(item->name);
 	switch (data->change) {
 	case WINDOW_CUSTOMIZE_UNSET:
 		if (type == WINDOW_CUSTOMIZE_ITEM_KEY)
@@ -2650,9 +2656,6 @@ window_customize_change_each(void *modedata, void *itemdata,
 			window_customize_reset_option(data, item);
 		break;
 	}
-	if (type == WINDOW_CUSTOMIZE_ITEM_OPTION)
-		options_push_changes(name);
-	free(name);
 }
 
 static enum prompt_result
@@ -2662,7 +2665,6 @@ window_customize_change_current_callback(__unused struct client *c,
 	struct window_customize_modedata	*data = modedata;
 	struct window_customize_itemdata	*item;
 	enum window_customize_item_type	 type;
-	char				*name = NULL;
 
 	if (s == NULL || *s == '\0' || data->dead)
 		return (PROMPT_CLOSE);
@@ -2673,8 +2675,6 @@ window_customize_change_current_callback(__unused struct client *c,
 	if (item == NULL)
 		return (PROMPT_CLOSE);
 	type = item->type;
-	if (type == WINDOW_CUSTOMIZE_ITEM_OPTION)
-		name = xstrdup(item->name);
 	switch (data->change) {
 	case WINDOW_CUSTOMIZE_UNSET:
 		if (type == WINDOW_CUSTOMIZE_ITEM_KEY)
@@ -2691,9 +2691,6 @@ window_customize_change_current_callback(__unused struct client *c,
 			window_customize_reset_option(data, item);
 		break;
 	}
-	if (type == WINDOW_CUSTOMIZE_ITEM_OPTION)
-		options_push_changes(name);
-	free(name);
 	mode_tree_build(data->data);
 	mode_tree_draw(data->data);
 	data->wp->flags |= PANE_REDRAW;
@@ -2823,17 +2820,14 @@ window_customize_key(struct window_mode_entry *wme, struct client *c,
 			window_customize_set_key(c, data, item);
 		else if (item->type == WINDOW_CUSTOMIZE_ITEM_ENVIRONMENT)
 			window_customize_set_environment(c, data, item, 0);
-		else {
+		else
 			window_customize_set_option(c, data, item, 0, 1);
-			options_push_changes(item->name);
-		}
 		mode_tree_build(data->data);
 		break;
 	case 'w':
 		if (item == NULL || item->type != WINDOW_CUSTOMIZE_ITEM_OPTION)
 			break;
 		window_customize_set_option(c, data, item, 0, 0);
-		options_push_changes(item->name);
 		mode_tree_build(data->data);
 		break;
 	case 'S':
@@ -2842,10 +2836,8 @@ window_customize_key(struct window_mode_entry *wme, struct client *c,
 			break;
 		if (item->type == WINDOW_CUSTOMIZE_ITEM_ENVIRONMENT)
 			window_customize_set_environment(c, data, item, 1);
-		else {
+		else
 			window_customize_set_option(c, data, item, 1, 0);
-			options_push_changes(item->name);
-		}
 		mode_tree_build(data->data);
 		break;
 	case 'd':

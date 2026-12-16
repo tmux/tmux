@@ -1199,6 +1199,7 @@ AC_SUBST(DEFAULT_LOCK_CMD)
 # Check for LTO support.
 lto=no
 if test "x$enable_optimizations" = xyes &&
+   test "x$enable_debug" != xyes &&
    test "x$GCC" = xyes &&
    test "x$enable_fuzzing" != xyes; then
 	AC_MSG_CHECKING([for LTO support])

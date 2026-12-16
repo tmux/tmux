@@ -189,6 +189,7 @@ active_changed(struct client *c, struct session *s, struct winlink *wl,
 	if (wl == NULL || wl == old)
 		return;
 
+	wl->window->flags |= WINDOW_UPDATEPOINTER;
 	if (options_get_number(global_options, "focus-events")) {
 		if (old != NULL)
 			window_update_focus(old->window);

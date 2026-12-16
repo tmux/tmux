@@ -1,4 +1,4 @@
-/* $OpenBSD: options.c,v 1.97 2026/11/26 10:19:48 nicm Exp $ */
+/* $OpenBSD: options.c,v 1.102 2026/12/11 15:21:45 nicm Exp $ */
 
 /*
  * Copyright (c) 2008 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -444,6 +444,19 @@ options_set_monitor_data(struct options_entry *o, void *data)
 }
 
 void
+options_free_monitors(struct options *oo)
+{
+	struct options_entry	*o;
+
+	RB_FOREACH(o, options_tree, &oo->tree) {
+		if (o->monitor_data != NULL) {
+			hooks_monitor_free(o->monitor_data);
+			o->monitor_data = NULL;
+		}
+	}
+}
+
+void
 options_hook_fired(struct options_entry *o)
 {
 	o->fire_count++;
@@ -825,13 +838,13 @@ options_match(const char *s, char **key, int *ambiguous)
 	const char				*name;
 	size_t					 namelen;
 
+	*ambiguous = 0;
+
 	parsed = options_parse(s, key);
 	if (parsed == NULL)
 		return (NULL);
-	if (*parsed == '@') {
-		*ambiguous = 0;
+	if (*parsed == '@')
 		return (parsed);
-	}
 
 	name = options_map_name(parsed);
 	namelen = strlen(name);
@@ -855,7 +868,6 @@ options_match(const char *s, char **key, int *ambiguous)
 	}
 	free(parsed);
 	if (found == NULL) {
-		*ambiguous = 0;
 		free(*key);
 		*key = NULL;
 		return (NULL);
@@ -1378,7 +1390,7 @@ options_fit_window(struct window *w)
 }
 
 void
-options_push_changes(const char *name)
+options_push_changes(struct options *oo, const char *name)
 {
 	struct client		*loop;
 	struct session		*s;
@@ -1455,8 +1467,21 @@ options_push_changes(const char *name)
 	    strcmp(name, "pane-scrollbars-style") == 0 ||
 	    strcmp(name, "pane-border-type") == 0)
 		redraw_invalidate_all_scenes();
-	if (strcmp(name, "monitor-silence") == 0)
-		alerts_reset_all();
+	if (strcmp(name, "monitor-silence") == 0) {
+		if (oo == global_w_options) {
+			RB_FOREACH(w, windows, &windows) {
+				if (options_get_only(w->options, name) == NULL)
+					alerts_reset(w);
+			}
+		} else {
+			RB_FOREACH(w, windows, &windows) {
+				if (w->options == oo) {
+					alerts_reset(w);
+					break;
+				}
+			}
+		}
+	}
 	if (strcmp(name, "window-style") == 0 ||
 	    strcmp(name, "window-active-style") == 0) {
 		RB_FOREACH(wp, window_pane_tree, &all_window_panes)
@@ -1498,8 +1523,13 @@ options_push_changes(const char *name)
 		RB_FOREACH(w, windows, &windows)
 			options_fit_window(w);
 	}
-	if (strcmp(name, "codepoint-widths") == 0)
+	if (strcmp(name, "codepoint-widths") == 0 ||
+	    strcmp(name, "ambiguous-width") == 0 ||
+	    strcmp(name, "unicode-cluster-width") == 0) {
 		utf8_update_width_cache();
+		RB_FOREACH(w, windows, &windows)
+			window_set_fill_cells(w);
+	}
 	if (strcmp(name, "input-buffer-size") == 0)
 		input_set_buffer_size(options_get_number(global_options, name));
 	if (strcmp(name, "history-limit") == 0) {

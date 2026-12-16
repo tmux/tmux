@@ -1,4 +1,4 @@
-/* $OpenBSD: tty.c,v 1.510 2026/11/28 17:20:17 nicm Exp $ */
+/* $OpenBSD: tty.c,v 1.518 2026/12/14 14:42:22 nicm Exp $ */
 
 /*
  * Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -21,6 +21,7 @@
 
 #include <netinet/in.h>
 
+#include <ctype.h>
 #include <curses.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -421,11 +422,11 @@ tty_start_tty(struct tty *tty)
 	}
 	tty_putcode(tty, TTYC_SMKX);
 
-	if (tty_acs_needed(tty)) {
+	if (tty_acs_needed(tty))
 		log_debug("%s: using capabilities for ACS", c->name);
-		tty_putcode(tty, TTYC_ENACS);
-	} else
+	else
 		log_debug("%s: using UTF-8 for ACS", c->name);
+	tty_putcode(tty, TTYC_ENACS);
 
 	tty_putcode(tty, TTYC_CNORM);
 	if (tty_term_has(tty->term, TTYC_KMOUS)) {
@@ -451,6 +452,7 @@ tty_start_tty(struct tty *tty)
 	tty->mouse_scrolling_flag = 0;
 	tty->mouse_slider_mpos = -1;
 	tty->mouse_last_pane = -1;
+	tty->mouse_last_modifiers = -1;
 }
 
 void
@@ -527,10 +529,15 @@ tty_stop_tty(struct tty *tty)
 {
 	struct client	*c = tty->client;
 	struct winsize	 ws;
+	int		 reset_pointer;
 
 	if (!(tty->flags & TTY_STARTED))
 		return;
 	tty->flags &= ~TTY_STARTED;
+
+	reset_pointer = (tty->pointer != NULL);
+	free(tty->pointer);
+	tty->pointer = NULL;
 
 	evtimer_del(&tty->start_timer);
 	evtimer_del(&tty->clipboard_timer);
@@ -577,6 +584,8 @@ tty_stop_tty(struct tty *tty)
 		tty_raw(tty, "\033[?1000l\033[?1002l\033[?1003l");
 		tty_raw(tty, "\033[?1006l\033[?1005l");
 	}
+	if (reset_pointer)
+		tty_raw(tty, tty_term_string_s(tty->term, TTYC_SPT, ""));
 	if (tty_term_has(tty->term, TTYC_DSBP))
 		tty_raw(tty, tty_term_string(tty->term, TTYC_DSBP));
 
@@ -838,6 +847,34 @@ tty_set_path(struct tty *tty, const char *title)
 	tty_putcode(tty, TTYC_FSL);
 }
 
+void
+tty_set_pointer(struct tty *tty, const char *shape)
+{
+	const char	*cp;
+
+	if (!tty_term_has(tty->term, TTYC_SPT) || *shape == '\0')
+		return;
+	for (cp = shape; *cp != '\0'; cp++) {
+		if (!isalnum((u_char)*cp) && *cp != '-' && *cp != '_')
+			return;
+	}
+	if (tty->pointer != NULL && strcmp(tty->pointer, shape) == 0)
+		return;
+	free(tty->pointer);
+	tty->pointer = xstrdup(shape);
+	tty_putcode_s(tty, TTYC_SPT, shape);
+}
+
+void
+tty_reset_pointer(struct tty *tty)
+{
+	if (tty->pointer == NULL)
+		return;
+	tty_putcode_s(tty, TTYC_SPT, "");
+	free(tty->pointer);
+	tty->pointer = NULL;
+}
+
 static void
 tty_force_cursor_colour(struct tty *tty, int c)
 {
@@ -991,6 +1028,10 @@ tty_update_mode(struct tty *tty, int mode, struct screen *s)
 			tty_puts(tty, "\033[?1000h\033[?1002h");
 		else if (mode & MODE_MOUSE_STANDARD)
 			tty_puts(tty, "\033[?1000h");
+		if ((mode & ALL_MOUSE_MODES) &&
+		    tty->pointer != NULL &&
+		    tty_term_has(term, TTYC_SPT))
+			tty_putcode_s(tty, TTYC_SPT, tty->pointer);
 	}
 	tty->mode = mode;
 }
@@ -1005,35 +1046,6 @@ tty_emulate_repeat(struct tty *tty, enum tty_code_code code,
 		while (n-- > 0)
 			tty_putcode(tty, code1);
 	}
-}
-
-static int
-tty_try_repeat(struct tty *tty, u_char c, u_int n)
-{
-	u_int	m = n, right = tty->sx;
-
-	if (n < 6 ||
-	    (tty->cell.attr & GRID_ATTR_CHARSET) ||
-	    !tty_term_has(tty->term, TTYC_REP))
-		return (0);
-
-	if ((tty->term->flags & TERM_NOAM) &&
-	    tty->cy == tty->sy - 1 &&
-	    tty->cx + n == tty->sx)
-		return (0);
-
-	if (tty_use_margin(tty) && tty->rright < right)
-		right = tty->rright + 1;
-	if (tty->cx >= right || n > right - tty->cx)
-		return (0);
-
-	if (n == right - tty->cx)
-		m--;
-	tty_putcode_ii(tty, TTYC_REP, c, m);
-	tty->cx += m;
-	if (m != n)
-		tty_putc(tty, c);
-	return (1);
 }
 
 void
@@ -1052,8 +1064,6 @@ tty_repeat_space(struct tty *tty, u_int n)
 		return;
 	}
 
-	if (tty_try_repeat(tty, ' ', n))
-		return;
 	if (*s != ' ')
 		memset(s, ' ', sizeof s);
 
@@ -1316,10 +1326,14 @@ tty_clamp_line(struct tty *tty, const struct tty_ctx *ctx, u_int px, u_int py,
 
 /* Clear a line. */
 void
-tty_clear_line(struct tty *tty, const struct grid_cell *defaults, u_int py,
-    u_int px, u_int nx, u_int bg, int wrapped)
+tty_clear_line(struct tty *tty, const struct grid_cell *gc,
+    const struct tty_style_ctx *style_ctx, u_int py, u_int px, u_int nx,
+    int wrapped)
 {
 	struct client		*c = tty->client;
+	struct grid_cell	 blank;
+	enum tty_code_code	 code;
+	int			 fg = tty->cell.fg;
 
 	log_debug("%s: %s, %u at %u,%u", __func__, c->name, nx, px, py);
 
@@ -1327,31 +1341,56 @@ tty_clear_line(struct tty *tty, const struct grid_cell *defaults, u_int py,
 	if (nx == 0)
 		return;
 
-	/* If genuine BCE is available, can try escape sequences. */
-	if (!wrapped && nx >= 10 && !tty_fake_bce(tty, defaults, bg)) {
+	/* Check if can use an erase sequence. */
+	if (wrapped ||
+	    nx < 10 ||
+	    tty_fake_bce(tty, style_ctx->defaults, gc->bg))
+		goto spaces;
+	if (px + nx >= tty->sx && tty_term_has(tty->term, TTYC_EL)) {
 		/* Off the end of the line, use EL if available. */
-		if (px + nx >= tty->sx && tty_term_has(tty->term, TTYC_EL)) {
-			tty_cursor(tty, px, py);
-			tty_putcode(tty, TTYC_EL);
-			return;
-		}
-
-		/* At the start of the line. Use EL1. */
-		if (px == 0 && tty_term_has(tty->term, TTYC_EL1)) {
-			tty_cursor(tty, px + nx - 1, py);
-			tty_putcode(tty, TTYC_EL1);
-			return;
-		}
-
+		code = TTYC_EL;
+	} else if (px == 0 && tty_term_has(tty->term, TTYC_EL1)) {
+		/* At the start of the line, use EL1. */
+		code = TTYC_EL1;
+	} else if (tty_term_has(tty->term, TTYC_ECH)) {
 		/* Section of line. Use ECH if possible. */
-		if (tty_term_has(tty->term, TTYC_ECH)) {
-			tty_cursor(tty, px, py);
-			tty_putcode_i(tty, TTYC_ECH, nx);
-			return;
-		}
-	}
+		code = TTYC_ECH;
+	} else
+		goto spaces;
 
+	/* Keep the current foreground for EL if possible. */
+	if (code == TTYC_EL &&
+	    gc->attr == 0 &&
+	    gc->link == 0 &&
+	    style_ctx->dim == 0 &&
+	    colour_palette_get(style_ctx->palette, fg) == -1 &&
+	    tty_term_flag(tty->term, TTYC_BCE) &&
+	    tty_term_has(tty->term, TTYC_SETAB)) {
+		memcpy(&blank, gc, sizeof blank);
+		blank.fg = fg;
+		tty_attributes(tty, &blank, style_ctx);
+	} else
+		tty_attributes(tty, gc, style_ctx);
+
+	/*
+	 * Can't use erase sequences if there are attributes since they keep
+	 * only background.
+	 */
+	if (tty->cell.attr != 0 || tty->cell.link != 0)
+		goto spaces;
+
+	if (code == TTYC_EL1)
+		px += nx - 1;
+	tty_cursor(tty, px, py);
+	if (code == TTYC_ECH)
+		tty_putcode_i(tty, code, nx);
+	else
+		tty_putcode(tty, code);
+	return;
+
+spaces:
 	/* Couldn't use an escape sequence, use spaces. */
+	tty_attributes(tty, gc, style_ctx);
 	if (px != 0 || !wrapped)
 		tty_cursor(tty, px, py);
 	tty_repeat_space(tty, nx);
@@ -1363,12 +1402,16 @@ tty_clear_pane_line(struct tty *tty, const struct tty_ctx *ctx, u_int py,
     u_int px, u_int nx, u_int bg)
 {
 	struct client		*c = tty->client;
+	struct grid_cell	 gc;
 	u_int			 l, x, rx, ry;
 
 	log_debug("%s: %s, %u at %u,%u", __func__, c->name, nx, px, py);
 
-	if (tty_clamp_line(tty, ctx, px, py, nx, &l, &x, &rx, &ry))
-		tty_clear_line(tty, &ctx->defaults, ry, x, rx, bg, 0);
+	if (tty_clamp_line(tty, ctx, px, py, nx, &l, &x, &rx, &ry)) {
+		memcpy(&gc, &grid_default_cell, sizeof gc);
+		gc.bg = bg;
+		tty_clear_line(tty, &gc, &ctx->style_ctx, ry, x, rx, 0);
+	}
 }
 
 /* Clamp area position to visible part of pane. */
@@ -1444,6 +1487,7 @@ tty_clear_area(struct tty *tty, const struct tty_ctx *ctx, u_int py,
 {
 	struct client		*c = tty->client;
 	const struct grid_cell	*defaults = &ctx->defaults;
+	struct grid_cell	 gc;
 	u_int			 yy;
 	char			 tmp[64];
 
@@ -1506,8 +1550,10 @@ tty_clear_area(struct tty *tty, const struct tty_ctx *ctx, u_int py,
 	}
 
 	/* Couldn't use an escape sequence, loop over the lines. */
+	memcpy(&gc, &grid_default_cell, sizeof gc);
+	gc.bg = bg;
 	for (yy = py; yy < py + ny; yy++)
-		tty_clear_line(tty, defaults, yy, px, nx, bg, 0);
+		tty_clear_line(tty, &gc, &ctx->style_ctx, yy, px, nx, 0);
 }
 
 /* Clear an area in a pane. */
@@ -1570,7 +1616,7 @@ tty_check_codeset(struct tty *tty, const struct grid_cell *gc)
 
 	/* See if this can be mapped to an ACS character. */
 	c = tty_acs_reverse_get(tty, gc->data.data, gc->data.size);
-	if (c != -1) {
+	if (c != -1 && gc->data.width == 1) {
 		utf8_set(&new.data, c);
 		new.attr |= GRID_ATTR_CHARSET;
 		return (&new);
@@ -1699,8 +1745,6 @@ tty_cmd_deletecharacter(struct tty *tty, const struct tty_ctx *ctx)
 void
 tty_cmd_clearcharacter(struct tty *tty, const struct tty_ctx *ctx)
 {
-	tty_default_attributes(tty, ctx->bg, &ctx->style_ctx);
-
 	tty_clear_pane_line(tty, ctx, ctx->ocy, ctx->ocx, ctx->n, ctx->bg);
 }
 
@@ -1755,8 +1799,6 @@ tty_cmd_deleteline(struct tty *tty, const struct tty_ctx *ctx)
 void
 tty_cmd_clearline(struct tty *tty, const struct tty_ctx *ctx)
 {
-	tty_default_attributes(tty, ctx->bg, &ctx->style_ctx);
-
 	tty_clear_pane_line(tty, ctx, ctx->ocy, 0, ctx->sx, ctx->bg);
 }
 
@@ -1765,16 +1807,12 @@ tty_cmd_clearendofline(struct tty *tty, const struct tty_ctx *ctx)
 {
 	u_int	nx = ctx->sx - ctx->ocx;
 
-	tty_default_attributes(tty, ctx->bg, &ctx->style_ctx);
-
 	tty_clear_pane_line(tty, ctx, ctx->ocy, ctx->ocx, nx, ctx->bg);
 }
 
 void
 tty_cmd_clearstartofline(struct tty *tty, const struct tty_ctx *ctx)
 {
-	tty_default_attributes(tty, ctx->bg, &ctx->style_ctx);
-
 	tty_clear_pane_line(tty, ctx, ctx->ocy, 0, ctx->ocx + 1, ctx->bg);
 }
 
@@ -2039,13 +2077,13 @@ tty_cmd_cell(struct tty *tty, const struct tty_ctx *ctx)
 
 	tty_margin_off(tty);
 	if (ctx->flags & TTY_CTX_CELL_INVALIDATE)
-		tty_invalidate(tty);
+		tty->cx = tty->cy = UINT_MAX;
 	tty_cursor_pane_unless_wrap(tty, ctx, ctx->ocx, ctx->ocy);
 
 	tty_cell(tty, ctx->cell, &ctx->style_ctx);
 
 	if (ctx->flags & TTY_CTX_CELL_INVALIDATE)
-		tty_invalidate(tty);
+		tty->cx = tty->cy = UINT_MAX;
 }
 
 void
@@ -2720,7 +2758,9 @@ tty_attributes(struct tty *tty, const struct grid_cell *gc,
 		tty_putcode(tty, TTYC_SMXX);
 	if (changed & GRID_ATTR_OVERLINE)
 		tty_putcode(tty, TTYC_SMOL);
-	if ((changed & GRID_ATTR_CHARSET) && tty_acs_needed(tty))
+	if ((changed & GRID_ATTR_CHARSET) &&
+	    tty_acs_needed(tty) &&
+	    tty_term_has(term, TTYC_ACSC))
 		tty_putcode(tty, TTYC_SMACS);
 
 	/* Set hyperlink if any. */
@@ -3042,7 +3082,7 @@ tty_colours_us(struct tty *tty, const struct grid_cell *gc)
 		if ((~c & COLOUR_FLAG_256) && (c >= 90 && c <= 97))
 			c -= 82;
 		tty_putcode_i(tty, TTYC_SETULC1, c & ~COLOUR_FLAG_256);
-		return;
+		goto save;
 	}
 
 	/*
@@ -3224,8 +3264,10 @@ tty_set_program_status(struct tty *tty, const struct window_pane *wp)
 			encoded = xmalloc(size);
 			b64_ntop(wp->program_message, len, encoded, size);
 		}
-		xasprintf(&frame, "\033]7501;state=%s%s%s%s%s\033\\",
+		xasprintf(&frame, "\033]7501;state=%s%s%s%s%s%s%s\033\\",
 		    wp->program_state,
+		    wp->program_kind == NULL ? "" : ":kind=",
+		    wp->program_kind == NULL ? "" : wp->program_kind,
 		    wp->program_name == NULL ? "" : ":app=",
 		    wp->program_name == NULL ? "" : wp->program_name,
 		    wp->program_message == NULL ? "" : ":msg=",

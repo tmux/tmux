@@ -153,11 +153,13 @@ sed -n 1p $TMP | grep -Fq "LONGTAIL" && \
 $TMUX2 send -X cancel || exit 1
 $TMUX resizew -x80 -y24 || exit 1
 $TMUX2 refresh -t"$CLIENT" -c || exit 1
-$TMUX2 new-window "cat ../tmux.c; exec sleep 100" || exit 1
+$TMUX2 new-window "printf '%34s\\tmarker\\n' start; exec sleep 100" || exit 1
 sleep 1
-$TMUX2 splitw -hd 'exec sleep 100' || exit 1
+# With 37 columns on the left, the six-column tab wraps to the next line.
+$TMUX2 splitw -hd -l 42 'exec sleep 100' || exit 1
 sleep 1
 $TMUX capturep -pS0 -E- >$BEFORE || exit 1
+grep -Eq '^ {6}marker' $BEFORE || fail "tab padding was not displayed"
 $TMUX2 copy-mode -H -t:.0 || exit 1
 sleep 1
 $TMUX capturep -pS0 -E- >$AFTER || exit 1

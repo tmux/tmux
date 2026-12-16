@@ -1,4 +1,4 @@
-/* $OpenBSD: mode-tree.c,v 1.106 2026/10/23 12:18:58 nicm Exp $ */
+/* $OpenBSD: mode-tree.c,v 1.107 2026/12/08 12:46:09 nicm Exp $ */
 
 /*
  * Copyright (c) 2017 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -1832,26 +1832,34 @@ mode_tree_key(struct mode_tree_data *mtd, struct client *c, key_code *key,
 	return (0);
 }
 
-void
+struct cmdq_item *
 mode_tree_run_command(struct client *c, struct cmd_find_state *fs,
-    const char *template, const char *name)
+    const char *template, const char *name, struct cmdq_item *after)
 {
 	struct cmdq_state	*state;
-	char			*command, *error;
-	enum cmd_parse_status	 status;
+	struct cmdq_item	*item;
+	char			*cmd, *error;
 
-	command = cmd_template_replace(template, name, 1);
-	if (command != NULL && *command != '\0') {
-		state = cmdq_new_state(fs, NULL, 0);
-		status = cmd_parse_and_append(command, NULL, c, state, &error);
-		if (status == CMD_PARSE_ERROR) {
-			if (c != NULL) {
-				*error = toupper((u_char)*error);
-				status_message_set(c, -1, 1, 0, 0, "%s", error);
-			}
-			free(error);
-		}
-		cmdq_free_state(state);
+	if (name == NULL)
+		return (NULL);
+	cmd = cmd_template_replace(template, name, 1);
+	if (*cmd == '\0') {
+		free(cmd);
+		return (NULL);
 	}
-	free(command);
+	state = cmdq_new_state(fs, NULL, 0);
+	if (after == NULL)
+		item = cmd_parse_and_append(cmd, NULL, c, state, &error);
+	else
+		item = cmd_parse_and_insert(cmd, NULL, after, state, &error);
+	cmdq_free_state(state);
+	free(cmd);
+	if (item == NULL) {
+		if (c != NULL) {
+			*error = toupper((u_char)*error);
+			status_message_set(c, -1, 1, 0, 0, "%s", error);
+		}
+		free(error);
+	}
+	return (item);
 }

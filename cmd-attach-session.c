@@ -1,4 +1,4 @@
-/* $OpenBSD: cmd-attach-session.c,v 1.94 2026/10/15 07:25:07 nicm Exp $ */
+/* $OpenBSD: cmd-attach-session.c,v 1.95 2026/12/15 11:13:33 nicm Exp $ */
 
 /*
  * Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -106,7 +106,7 @@ cmd_attach_session(struct cmdq_item *item, const char *tflag, int dflag,
 
 	if (wl != NULL) {
 		if (wp != NULL) {
-			window_redraw_active_switch(wp->window, wp);
+			window_redraw_active_switch(wp->window, wp, 1);
 			window_set_active_pane(wp->window, wp, 1);
 		}
 		active_select_window(c, s, wl);

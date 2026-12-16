@@ -1,4 +1,4 @@
-/* $OpenBSD: cmd-break-pane.c,v 1.77 2026/10/09 13:12:14 nicm Exp $ */
+/* $OpenBSD: cmd-break-pane.c,v 1.83 2026/12/15 14:44:09 nicm Exp $ */
 
 /*
  * Copyright (c) 2009 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -19,6 +19,7 @@
 #include <sys/types.h>
 
 #include <stdlib.h>
+#include <string.h>
 
 #include "tmux.h"
 
@@ -70,12 +71,11 @@ cmd_break_pane_float(struct cmdq_item *item, struct args *args,
 		free(cause);
 		return (CMD_RETURN_ERROR);
 	}
-	layout_remove_tile(w, lc);
+	layout_remove_tiled_cell(w, lc);
+	lc->flags |= LAYOUT_CELL_FLOATING;
 	layout_set_size(lc, fg->sx, fg->sy, fg->xoff, fg->yoff);
 
-	lc->flags |= LAYOUT_CELL_FLOATING;
-	TAILQ_REMOVE(&w->z_index, wp, zentry);
-	TAILQ_INSERT_HEAD(&w->z_index, wp, zentry);
+	window_raise_pane(wp);
 
 	if (!args_has(args, 'd'))
 		window_set_active_pane(w, wp, 1);
@@ -105,7 +105,8 @@ cmd_break_pane_exec(struct cmd *self, struct cmdq_item *item)
 	struct window		*w = wl->window, *old_w = w;
 	char			*cause, *cp;
 	int			 idx = target->idx, before, old_idx = wl->idx;
-	int			 detached, local;
+	struct layout_geometry	 floating;
+	int			 is_floating, detached, local;
 	const char		*template, *name = args_get(args, 'n');
 
 	if (wp == w->modal) {
@@ -169,6 +170,10 @@ cmd_break_pane_exec(struct cmd *self, struct cmdq_item *item)
 		return (CMD_RETURN_ERROR);
 	}
 
+	is_floating = window_pane_is_floating(wp);
+	if (is_floating)
+		memcpy(&floating, &wp->layout_cell->g, sizeof floating);
+
 	TAILQ_REMOVE(&w->panes, wp, entry);
 	TAILQ_REMOVE(&w->z_index, wp, zentry);
 	server_client_remove_pane(wp);
@@ -188,7 +193,7 @@ cmd_break_pane_exec(struct cmd *self, struct cmdq_item *item)
 	if (name == NULL)
 		w->name = default_window_name(w);
 	else {
-		w->name = clean_name(name, 0);
+		w->name = clean_name(name, CLEAN_NOSLASH);
 		options_set_number(w->options, "automatic-rename", 0);
 	}
 	window_set_fill_cells(w);
@@ -198,6 +203,11 @@ cmd_break_pane_exec(struct cmd *self, struct cmdq_item *item)
 	wl = session_attach(dst_s, w, idx, &cause); /* can't fail */
 
 	layout_init(w, wp);
+	if (is_floating) {
+		wp->layout_cell->flags |= LAYOUT_CELL_FLOATING;
+		memcpy(&wp->layout_cell->g, &floating, sizeof floating);
+		layout_fix_panes(w, NULL);
+	}
 	wp->flags |= PANE_CHANGED;
 	colour_palette_from_option(&wp->palette, wp->options);
 

@@ -1,4 +1,4 @@
-/* $OpenBSD: server-fn.c,v 1.157 2026/11/22 15:03:42 nicm Exp $ */
+/* $OpenBSD: server-fn.c,v 1.158 2026/12/15 14:44:09 nicm Exp $ */
 
 /*
  * Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -223,7 +223,7 @@ server_kill_pane(struct window_pane *wp)
 		server_kill_window(w, 1);
 		recalculate_sizes();
 	} else {
-		window_push_zoom(w, 0, wp->flags & PANE_FLOATOVERZOOM);
+		window_push_zoom(w, 0, wp->flags & PANE_ALWAYSONTOP);
 		server_client_remove_pane(wp);
 		layout_close_pane(wp);
 		window_remove_pane(w, wp);
@@ -425,7 +425,7 @@ server_destroy_pane(struct window_pane *wp, int notify)
 	if (notify)
 		server_fire_pane_exit("pane-exited", wp);
 
-	window_push_zoom(w, 0, wp->flags & PANE_FLOATOVERZOOM);
+	window_push_zoom(w, 0, wp->flags & PANE_ALWAYSONTOP);
 	server_client_remove_pane(wp);
 	layout_close_pane(wp);
 	window_remove_pane(w, wp);

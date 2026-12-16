@@ -47,6 +47,7 @@ LLVMFuzzerTestOneInput(const u_char *data, size_t size)
 {
 	struct window		*w;
 	struct window_pane	*wp;
+	struct layout_parse_ctx	*pctx;
 	char			*buf, *cause = NULL, *dump;
 	u_int			 i;
 
@@ -73,7 +74,9 @@ LLVMFuzzerTestOneInput(const u_char *data, size_t size)
 			w->active = wp;
 	}
 
-	if (layout_parse(w, buf, &cause) == 0) {
+	pctx = layout_parse(w, buf, &cause);
+	if (pctx != NULL) {
+		layout_apply(w, pctx);
 		dump = layout_dump(w, w->layout_root, 1);
 		free(dump);
 	}

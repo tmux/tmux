@@ -1,4 +1,4 @@
-/* $OpenBSD: cmd-confirm-before.c,v 1.64 2026/11/30 07:58:37 nicm Exp $ */
+/* $OpenBSD: cmd-confirm-before.c,v 1.65 2026/12/04 13:17:03 nicm Exp $ */
 
 /*
  * Copyright (c) 2009 Tiago Cunha <me@tiagocunha.org>
@@ -123,6 +123,22 @@ cmd_confirm_before_exec(struct cmd *self, struct cmdq_item *item)
 	return (CMD_RETURN_WAIT);
 }
 
+static void
+cmd_confirm_before_finish(struct cmd_confirm_before_data *cdata, int retcode)
+{
+	struct cmdq_item	*item = cdata->item;
+	struct client		*c;
+
+	if (item == NULL)
+		return;
+	cdata->item = NULL;
+
+	c = cmdq_get_client(item);
+	if (c != NULL && c->session == NULL)
+		c->retval = retcode;
+	cmdq_continue(item);
+}
+
 static enum prompt_result
 cmd_confirm_before_callback(struct client *c, void *data, const char *s,
     __unused enum prompt_key_result key)
@@ -150,12 +166,7 @@ cmd_confirm_before_callback(struct client *c, void *data, const char *s,
 	}
 
 out:
-	if (item != NULL) {
-		if (cmdq_get_client(item) != NULL &&
-		    cmdq_get_client(item)->session == NULL)
-			cmdq_get_client(item)->retval = retcode;
-		cmdq_continue(item);
-	}
+	cmd_confirm_before_finish(cdata, retcode);
 	return (PROMPT_CLOSE);
 }
 
@@ -164,6 +175,7 @@ cmd_confirm_before_free(void *data)
 {
 	struct cmd_confirm_before_data	*cdata = data;
 
+	cmd_confirm_before_finish(cdata, 1);
 	cmd_list_free(cdata->cmdlist);
 	free(cdata);
 }

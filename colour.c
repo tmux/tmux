@@ -1,4 +1,4 @@
-/* $OpenBSD: colour.c,v 1.35 2026/07/06 14:29:10 nicm Exp $ */
+/* $OpenBSD: colour.c,v 1.36 2026/12/14 10:50:00 nicm Exp $ */
 
 /*
  * Copyright (c) 2008 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -297,10 +297,13 @@ colour_toescape(struct client *c, int colour, int bg)
 	static char	s[32];
 	u_char		r, g, b;
 	int		n, flags = (TERM_256COLOURS|TERM_RGBCOLOURS);
-	u_int		o = (bg ? 40 : 30);
+	u_int		o = (bg ? 40 : 30), colours = 256;
 
-	if (c != NULL && (c->tty.flags & TTY_OPENED) && c->tty.term != NULL)
+	if (c != NULL && (c->tty.flags & TTY_OPENED) && c->tty.term != NULL) {
 		flags = c->tty.term->flags;
+		if (~flags & TERM_256COLOURS)
+			colours = tty_term_number(c->tty.term, TTYC_COLORS);
+	}
 
 	if (colour & COLOUR_FLAG_THEME) {
 		n = colour & 0xff;
@@ -315,12 +318,19 @@ colour_toescape(struct client *c, int colour, int bg)
 		return (s);
 	}
 
-	if ((~flags & TERM_RGBCOLOURS) & (colour & COLOUR_FLAG_RGB)) {
+	if ((~flags & TERM_RGBCOLOURS) && (colour & COLOUR_FLAG_RGB)) {
 		colour_split_rgb(colour, &r, &g, &b);
 		colour = colour_find_rgb(r, g, b);
 	}
-	if ((~flags & TERM_256COLOURS) & (colour & COLOUR_FLAG_256))
+	if (colours < 256 && (colour & COLOUR_FLAG_256)) {
 		colour = colour_256to16(colour);
+		if (colour & 8) {
+			colour &= 7;
+			if (colours >= 16)
+				colour += 90;
+		}
+	} else if (colours < 16 && colour >= 90 && colour <= 97)
+		colour -= 90;
 
 	if (colour & COLOUR_FLAG_RGB) {
 		colour_split_rgb(colour, &r, &g, &b);

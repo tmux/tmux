@@ -186,4 +186,15 @@ send1 'display-message -p -t relative "C1_RELATIVE_INDEX #{window_index}"'
 wait_for "$OUT1" 'C1_RELATIVE_INDEX 3'
 check_server 'aw:' '#{window_name}' 'w1'
 
+# Joining and breaking a floating pane select the destination locally.
+send1 'join-pane -W -s :3 -t :0'
+send1 'display-message -p "C1_JOIN #{window_index} #{pane_floating_flag}"'
+wait_for "$OUT1" 'C1_JOIN 0 1'
+check_server 'aw:' '#{window_name}' 'w1'
+send1 'break-pane -t :3'
+send1 'display-message -p "C1_BREAK #{window_index} #{pane_floating_flag}"'
+wait_for "$OUT1" 'C1_BREAK 3 1'
+send2 'display-message -p "C2_BREAK #{window_name}"'
+wait_for "$OUT2" 'C2_BREAK w1'
+
 exit 0

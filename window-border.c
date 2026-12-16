@@ -1,4 +1,4 @@
-/* $OpenBSD: window-border.c,v 1.6 2026/11/16 14:00:11 nicm Exp $ */
+/* $OpenBSD: window-border.c,v 1.7 2026/12/09 11:35:15 nicm Exp $ */
 
 /*
  * Copyright (c) 2026 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -98,6 +98,18 @@ window_get_border_cell(struct window_pane *wp, enum pane_lines pane_lines,
     int cell_type, struct grid_cell *gc)
 {
 	u_int	idx;
+
+	if (utf8_ambiguous_is_wide()) {
+		switch (pane_lines) {
+		case PANE_LINES_DOUBLE:
+		case PANE_LINES_HEAVY:
+		case PANE_LINES_ROUNDED:
+			pane_lines = PANE_LINES_SINGLE;
+			break;
+		default:
+			break;
+		}
+	}
 
 	switch (pane_lines) {
 	case PANE_LINES_NUMBER:

@@ -223,6 +223,30 @@ test_reset_window_pane_option()
 	wait_mode 0
 }
 
+silence_after_edit_prompt()
+{
+	send s Escape
+	output_is 1 $TMUX display-message -pt cm:quiet '#{window_silence_flag}'
+}
+
+test_silence_edit_prompt()
+{
+	start_client
+
+	$TMUX new-window -d -t cm: -n quiet 'exec cat' || fail "new-window failed"
+	open_customize '#{==:#{option_name},monitor-silence}'
+	send j j Right j s
+	wait_for_text '(monitor-silence' capture || fail "edit prompt did not open"
+	send Escape
+
+	$TMUX set-option -wt cm:quiet monitor-silence 2 ||
+		fail "set monitor-silence failed"
+	wait_until silence_after_edit_prompt ||
+		fail "edit prompt starved quiet window's silence timer"
+	send q
+	wait_mode 0
+}
+
 test_environment()
 {
 	start_client
@@ -735,6 +759,7 @@ test_invalid_prompts()
 cleanup_servers
 test_user_option
 test_reset_window_pane_option
+test_silence_edit_prompt
 test_environment
 test_user_hook
 test_hook_array

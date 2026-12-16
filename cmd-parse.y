@@ -1,4 +1,4 @@
-/* $OpenBSD: cmd-parse.y,v 1.64 2026/10/27 15:36:33 nicm Exp $ */
+/* $OpenBSD: cmd-parse.y,v 1.66 2026/12/08 15:32:02 nicm Exp $ */
 
 /*
  * Copyright (c) 2019 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -1023,15 +1023,10 @@ cmd_parse_build_commands(struct cmd_parse_commands *cmds,
 	}
 	cmd_parse_log_commands(cmds, __func__);
 
-	/*
-	 * Parse each command into a command list. Create a new command list
-	 * for each line (unless the flag is set) so they get a new group (so
-	 * the queue knows which ones to remove if a command fails when
-	 * executed).
-	 */
+	/* By default, an error skips only the rest of the current line. */
 	result = cmd_list_new();
 	TAILQ_FOREACH(cmd, cmds, entry) {
-		if (((~pi->flags & CMD_PARSE_ONEGROUP) && cmd->line != line)) {
+		if ((~pi->flags & CMD_PARSE_ONESEQUENCE) && cmd->line != line) {
 			if (current != NULL) {
 				cmd_parse_print_commands(pi, current);
 				cmd_list_move(result, current);
@@ -1103,60 +1098,59 @@ cmd_parse_from_string(const char *s, struct cmd_parse_input *pi)
 	}
 
 	/*
-	 * When parsing a string, put commands in one group even if there are
+	 * When parsing a string, use one sequence even if there are
 	 * multiple lines. This means { a \n b } is identical to "a ; b" when
 	 * given as an argument to another command.
 	 */
-	pi->flags |= CMD_PARSE_ONEGROUP;
+	pi->flags |= CMD_PARSE_ONESEQUENCE;
 	return (cmd_parse_from_buffer(s, strlen(s), pi));
 }
 
-enum cmd_parse_status
+static struct cmdq_item *
+cmd_parse_to_item(const char *s, struct cmd_parse_input *pi,
+    struct cmdq_state *state, char **error)
+{
+	struct cmd_parse_result	*pr;
+	struct cmdq_item	*item = NULL;
+
+	pr = cmd_parse_from_string(s, pi);
+	switch (pr->status) {
+	case CMD_PARSE_ERROR:
+		if (error != NULL)
+			*error = pr->error;
+		else
+			free(pr->error);
+		break;
+	case CMD_PARSE_SUCCESS:
+		item = cmdq_get_command(pr->cmdlist, state);
+		cmd_list_free(pr->cmdlist);
+		break;
+	}
+	return (item);
+}
+
+struct cmdq_item *
 cmd_parse_and_insert(const char *s, struct cmd_parse_input *pi,
     struct cmdq_item *after, struct cmdq_state *state, char **error)
 {
-	struct cmd_parse_result	*pr;
 	struct cmdq_item	*item;
 
-	pr = cmd_parse_from_string(s, pi);
-	switch (pr->status) {
-	case CMD_PARSE_ERROR:
-		if (error != NULL)
-			*error = pr->error;
-		else
-			free(pr->error);
-		break;
-	case CMD_PARSE_SUCCESS:
-		item = cmdq_get_command(pr->cmdlist, state);
-		cmdq_insert_after(after, item);
-		cmd_list_free(pr->cmdlist);
-		break;
-	}
-	return (pr->status);
+	item = cmd_parse_to_item(s, pi, state, error);
+	if (item == NULL)
+		return (NULL);
+	return (cmdq_insert_after(after, item));
 }
 
-enum cmd_parse_status
+struct cmdq_item *
 cmd_parse_and_append(const char *s, struct cmd_parse_input *pi,
     struct client *c, struct cmdq_state *state, char **error)
 {
-	struct cmd_parse_result	*pr;
 	struct cmdq_item	*item;
 
-	pr = cmd_parse_from_string(s, pi);
-	switch (pr->status) {
-	case CMD_PARSE_ERROR:
-		if (error != NULL)
-			*error = pr->error;
-		else
-			free(pr->error);
-		break;
-	case CMD_PARSE_SUCCESS:
-		item = cmdq_get_command(pr->cmdlist, state);
-		cmdq_append(c, item);
-		cmd_list_free(pr->cmdlist);
-		break;
-	}
-	return (pr->status);
+	item = cmd_parse_to_item(s, pi, state, error);
+	if (item == NULL)
+		return (NULL);
+	return (cmdq_append(c, item));
 }
 
 struct cmd_parse_result *

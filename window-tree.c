@@ -1,4 +1,4 @@
-/* $OpenBSD: window-tree.c,v 1.102 2026/11/21 12:52:38 nicm Exp $ */
+/* $OpenBSD: window-tree.c,v 1.106 2026/12/16 07:57:33 nicm Exp $ */
 
 /*
  * Copyright (c) 2017 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -35,6 +35,10 @@ static void		 window_tree_key(struct window_mode_entry *,
 			     struct client *, struct session *,
 			     struct winlink *, key_code, struct mouse_event *);
 
+static void		 window_tree_created(const char *,
+			     struct event_payload *, void *);
+static enum cmd_retval	 window_tree_create_done(struct cmdq_item *, void *);
+
 #define WINDOW_TREE_DEFAULT_COMMAND "switch-client -Zt '%%'"
 
 #define WINDOW_TREE_DEFAULT_FORMAT \
@@ -42,12 +46,12 @@ static void		 window_tree_key(struct window_mode_entry *,
 		"#{?pane_marked,#[fg=thememagenta],}#{?pane_floating_flag,#[underscore],}" \
 		"#{pane_current_command}#[fg=themelightgrey]#{pane_flags}" \
 		"#{?#{&&:#{pane_title},#{!=:#{pane_title},#{host_short}}},: \"#{pane_title}\",}" \
-		"#{?pane_program_state, [#{pane_program_name} #{pane_program_state}],}" \
+		"#{?pane_program_state, [#{q/e:pane_program_name} #{pane_program_state}#{?pane_program_kind, (#{q/e:pane_program_kind}),}],}" \
 	",window_format," \
 		"#{?window_marked_flag,#[fg=thememagenta],}" \
 		"#{window_name}#[fg=themelightgrey]#{window_flags}" \
 		"#{?#{&&:#{==:#{window_panes},1},#{&&:#{pane_title},#{!=:#{pane_title},#{host_short}}}},: \"#{pane_title}\",}" \
-		"#{?pane_program_state, [#{pane_program_name} #{pane_program_state}],}" \
+		"#{?pane_program_state, [#{q/e:pane_program_name} #{pane_program_state}#{?pane_program_kind, (#{q/e:pane_program_kind}),}],}" \
 	"," \
 		"#[fg=themelightgrey]#{session_windows} windows" \
 		"#{?session_grouped, " \
@@ -124,6 +128,7 @@ struct window_tree_modedata {
 	u_int				  item_size;
 
 	const char			 *entered;
+	struct cmdq_item		 *after;
 
 	struct cmd_find_state		  fs;
 	enum window_tree_type		  type;
@@ -135,6 +140,21 @@ struct window_tree_modedata {
 	u_int				  start;
 	u_int				  end;
 	u_int				  each;
+};
+
+struct window_tree_rename {
+	struct window_tree_modedata	*data;
+	enum window_tree_type		 type;
+	char				*command;
+};
+
+struct window_tree_create {
+	struct window_tree_modedata	*data;
+	struct cmdq_item		*command;
+	struct events_sink		*created;
+	enum window_tree_type		 type;
+	int				 session;
+	int				 window;
 };
 
 static enum sort_order window_tree_order_seq[] = {
@@ -157,9 +177,9 @@ static const char *window_tree_pane_info_lines[] = {
 	"#{pane_current_command} #[fg=themelightgrey](PID #{pane_pid})#[default]",
 	"#[fg=themelightgrey]Program       #[#{E:tree-mode-border-style},acs]x#[default] "
 	"#{?pane_program_state,"
-	"#{?pane_program_name,#{pane_program_name} ,}"
-	"[#{pane_program_state}]"
-	"#{?pane_program_message,: #{pane_program_message},}"
+	"#{?pane_program_name,#{q/e:pane_program_name} ,}"
+	"[#{pane_program_state}#{?pane_program_kind, (#{q/e:pane_program_kind}),}]"
+	"#{?pane_program_message,: #{q/e:pane_program_message},}"
 	",not set}",
 	"#[fg=themelightgrey]Path          #[#{E:tree-mode-border-style},acs]x#[default] "
 	"#{pane_current_path}",
@@ -1087,6 +1107,15 @@ window_tree_sort(struct sort_criteria *sort_crit)
 
 static const char* window_tree_help_lines[] = {
 	"#[fg=themelightgrey]"
+	"          s #[#{E:tree-mode-border-style},acs]x#[default] "
+	"Create a new session",
+	"#[fg=themelightgrey]"
+	"          w #[#{E:tree-mode-border-style},acs]x#[default] "
+	"Create a new window",
+	"#[fg=themelightgrey]"
+	"          R #[#{E:tree-mode-border-style},acs]x#[default] "
+	"Rename selected item or pane title",
+	"#[fg=themelightgrey]"
 	"      Enter #[#{E:tree-mode-border-style},acs]x#[default] Choose selected item",
 	"#[fg=themelightgrey]"
 	"       S-Up #[#{E:tree-mode-border-style},acs]x#[default] Swap current and previous window",
@@ -1276,12 +1305,15 @@ window_tree_command_each(void *modedata, void *itemdata, struct client *c,
 	struct window_tree_modedata	*data = modedata;
 	struct window_tree_itemdata	*item = itemdata;
 	char				*name;
+	const char			*entered = data->entered;
 	struct cmd_find_state		 fs;
+	struct cmdq_item		*new_item;
 
 	name = window_tree_get_target(item, &fs);
-	if (name != NULL)
-		mode_tree_run_command(c, &fs, data->entered, name);
+	new_item = mode_tree_run_command(c, &fs, entered, name, data->after);
 	free(name);
+	if (new_item != NULL)
+		data->after = new_item;
 }
 
 static enum cmd_retval
@@ -1303,6 +1335,7 @@ window_tree_command_callback(struct client *c, void *modedata, const char *s,
     __unused enum prompt_key_result key)
 {
 	struct window_tree_modedata	*data = modedata;
+	struct cmdq_item		*done;
 
 	if (s == NULL || *s == '\0' || data->dead)
 		return (PROMPT_CLOSE);
@@ -1313,7 +1346,12 @@ window_tree_command_callback(struct client *c, void *modedata, const char *s,
 	data->entered = NULL;
 
 	data->references++;
-	cmdq_append(c, cmdq_get_callback(window_tree_command_done, data));
+	done = cmdq_get_callback(window_tree_command_done, data);
+	if (data->after != NULL) {
+		cmdq_insert_after(data->after, done);
+		data->after = NULL;
+	} else
+		cmdq_append(c, done);
 
 	return (PROMPT_CLOSE);
 }
@@ -1324,6 +1362,212 @@ window_tree_command_free(void *modedata)
 	struct window_tree_modedata	*data = modedata;
 
 	window_tree_destroy(data);
+}
+
+static void
+window_tree_create(struct window_tree_modedata *data, struct client *c,
+    struct window_tree_itemdata *item, key_code key)
+{
+	struct window_tree_create	*create;
+	struct session			*s;
+	struct winlink			*wl;
+	struct window_pane		*wp;
+	struct cmd_find_state		 fs, *fsp = NULL;
+	struct cmd_parse_result		*pr;
+	struct cmdq_state		*state;
+	struct cmdq_item		*after, *done;
+	enum window_tree_type		 type;
+	const char			*event;
+	char				*command;
+
+	switch (key) {
+	case 's':
+		command = xstrdup("new-session -d");
+		event = "after-new-session";
+		type = WINDOW_TREE_SESSION;
+		break;
+	case 'w':
+		window_tree_pull_item(item, &s, &wl, &wp);
+		if (wp == NULL)
+			return;
+		cmd_find_from_winlink_pane(&fs, wl, wp, 0);
+		fsp = &fs;
+		xasprintf(&command, "new-window -ad -t $%u:%d", s->id, wl->idx);
+		event = "after-new-window";
+		type = WINDOW_TREE_WINDOW;
+		break;
+	default:
+		return;
+	}
+
+	pr = cmd_parse_from_string(command, NULL);
+	if (pr->status != CMD_PARSE_SUCCESS)
+		fatalx("bad tree command: %s", command);
+	free(command);
+	state = cmdq_new_state(fsp, NULL, 0);
+	create = xcalloc(1, sizeof *create);
+	create->data = data;
+	create->command = cmdq_get_command(pr->cmdlist, state);
+	create->type = type;
+	create->session = -1;
+	create->window = -1;
+
+	/* Capture this command's result before hooks can create other items. */
+	create->created = events_add_sink(event, window_tree_created, create);
+	cmdq_free_state(state);
+	cmd_list_free(pr->cmdlist);
+
+	/* Keep the tree state alive until creation cleanup completes. */
+	data->references++;
+
+	/* Finish creation before the next queued key in tree mode. */
+	after = cmdq_running(c);
+	if (after == NULL)
+		after = cmdq_append(c, create->command);
+	else
+		after = cmdq_insert_after(after, create->command);
+
+	/* Complete cleanup even if creation fails and no event is fired. */
+	done = cmdq_get_callback(window_tree_create_done, create);
+	cmdq_insert_after(after, done);
+}
+
+static void
+window_tree_created(__unused const char *name, struct event_payload *ep,
+    void *arg)
+{
+	struct window_tree_create	*create = arg;
+	struct cmd_find_state		 fs;
+
+	if (event_payload_get_pointer(ep, "_cmdq_item") != create->command)
+		return;
+	if (!event_payload_get_target(ep, &fs))
+		return;
+	create->session = fs.s->id;
+	if (create->type == WINDOW_TREE_WINDOW)
+		create->window = fs.w->id;
+	events_remove_sink(create->created);
+	create->created = NULL;
+}
+
+static enum cmd_retval
+window_tree_create_done(__unused struct cmdq_item *item, void *arg)
+{
+	struct window_tree_create	*create = arg;
+	struct window_tree_modedata	*data = create->data;
+	struct session			*s;
+	struct window			*w;
+	struct cmd_find_state		 fs;
+
+	events_remove_sink(create->created);
+	if (!data->dead) {
+		mode_tree_build(data->data);
+		s = session_find_by_id(create->session);
+		if (s != NULL &&
+		    create->type == WINDOW_TREE_SESSION &&
+		    mode_tree_set_current(data->data, (uint64_t)s))
+			mode_tree_collapse_current(data->data);
+		if (s != NULL && create->type == WINDOW_TREE_WINDOW) {
+			mode_tree_expand(data->data, (uint64_t)s);
+			mode_tree_set_current(data->data, (uint64_t)s);
+			w = window_find_by_id(create->window);
+			if (w != NULL &&
+			    cmd_find_from_session_window(&fs, s, w, 0) == 0 &&
+			    mode_tree_set_current(data->data, (uint64_t)fs.wl))
+				mode_tree_collapse_current(data->data);
+		}
+		mode_tree_draw(data->data);
+		data->wp->flags |= PANE_REDRAW;
+	}
+	window_tree_destroy(data);
+	free(create);
+	return (CMD_RETURN_NORMAL);
+}
+
+static void
+window_tree_rename_free(void *arg)
+{
+	struct window_tree_rename	*rename = arg;
+
+	window_tree_destroy(rename->data);
+	free(rename->command);
+	free(rename);
+}
+
+static enum prompt_result
+window_tree_rename_callback(struct client *c, void *arg, const char *s,
+    __unused enum prompt_key_result key)
+{
+	struct window_tree_rename	*rename = arg;
+	struct window_tree_modedata	*data = rename->data;
+	char				*name, *command, *error;
+	struct cmdq_item		*item, *new_item;
+
+	if (s == NULL ||
+	    data->dead ||
+	    (*s == '\0' && rename->type != WINDOW_TREE_PANE)) {
+		return (PROMPT_CLOSE);
+	}
+
+	name = args_escape(s);
+	xasprintf(&command, "%s %s", rename->command, name);
+	free(name);
+	item = cmd_parse_and_append(command, NULL, c, NULL, &error);
+	free(command);
+	if (item == NULL) {
+		item = cmdq_append(c, cmdq_get_error(error));
+		free(error);
+	}
+
+	data->references++;
+	new_item = cmdq_get_callback(window_tree_command_done, data);
+	cmdq_insert_after(item, new_item);
+
+	return (PROMPT_CLOSE);
+}
+
+static void
+window_tree_rename(struct window_tree_modedata *data, struct client *c,
+    struct window_tree_itemdata *item)
+{
+	struct window_tree_rename	*rename;
+	struct session			*s;
+	struct winlink			*wl;
+	struct window_pane		*wp;
+	const char			*prompt, *input;
+	char				*command;
+
+	window_tree_pull_item(item, &s, &wl, &wp);
+	if (wp == NULL)
+		return;
+	switch (item->type) {
+	case WINDOW_TREE_SESSION:
+		prompt = "(session name) ";
+		input = s->name;
+		xasprintf(&command, "rename-session -nt $%u --", s->id);
+		break;
+	case WINDOW_TREE_WINDOW:
+		prompt = "(window name) ";
+		input = wl->window->name;
+		xasprintf(&command, "rename-window -nt @%u --", wl->window->id);
+		break;
+	case WINDOW_TREE_PANE:
+		prompt = "(pane title) ";
+		input = wp->base.title;
+		xasprintf(&command, "select-pane -nt %%%u -T", wp->id);
+		break;
+	default:
+		return;
+	}
+
+	rename = xmalloc(sizeof *rename);
+	rename->data = data;
+	rename->type = item->type;
+	rename->command = command;
+	data->references++;
+	mode_tree_set_prompt(data->data, c, prompt, input,
+	    PROMPT_TYPE_COMMAND, PROMPT_NOFORMAT,
+	    window_tree_rename_callback, window_tree_rename_free, rename);
 }
 
 static void
@@ -1488,6 +1732,13 @@ again:
 	}
 
 	switch (key) {
+	case 's':
+	case 'w':
+		window_tree_create(data, c, item, key);
+		break;
+	case 'R':
+		window_tree_rename(data, c, item);
+		break;
 	case '<':
 		data->offset--;
 		break;
@@ -1575,8 +1826,7 @@ again:
 		break;
 	case '\r':
 		name = window_tree_get_target(item, &fs);
-		if (name != NULL)
-			mode_tree_run_command(c, NULL, data->command, name);
+		mode_tree_run_command(c, NULL, data->command, name, NULL);
 		finished = 1;
 		free(name);
 		break;

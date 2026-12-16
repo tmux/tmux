@@ -1,4 +1,4 @@
-/* $OpenBSD: cmd-swap-pane.c,v 1.57 2026/10/09 13:12:14 nicm Exp $ */
+/* $OpenBSD: cmd-swap-pane.c,v 1.59 2026/12/15 14:44:09 nicm Exp $ */
 
 /*
  * Copyright (c) 2009 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -162,6 +162,13 @@ cmd_swap_pane_exec(struct cmd *self, struct cmdq_item *item)
 	dst_wp->xoff = xoff; dst_wp->yoff = yoff;
 	window_pane_resize(dst_wp, sx, sy);
 
+	/* Keep always-on-top panes above ordinary floating panes. */
+	if ((src_wp->flags ^ dst_wp->flags) & PANE_ALWAYSONTOP) {
+		window_fix_pane_zindex(src_w);
+		if (src_w != dst_w)
+			window_fix_pane_zindex(dst_w);
+	}
+
 	if (!args_has(args, 'd')) {
 		if (src_w != dst_w) {
 			window_set_active_pane(src_w, dst_wp, 1);
@@ -170,7 +177,7 @@ cmd_swap_pane_exec(struct cmd *self, struct cmdq_item *item)
 			tmp_wp = dst_wp;
 			window_set_active_pane(src_w, tmp_wp, 1);
 		}
-	} else {
+	} else if (src_w != dst_w) {
 		if (src_w->active == src_wp)
 			window_set_active_pane(src_w, dst_wp, 1);
 		if (dst_w->active == dst_wp)

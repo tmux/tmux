@@ -1,4 +1,4 @@
-/* $OpenBSD: cmd-if-shell.c,v 1.88 2026/10/09 13:12:14 nicm Exp $ */
+/* $OpenBSD: cmd-if-shell.c,v 1.89 2026/12/09 12:05:03 nicm Exp $ */
 
 /*
  * Copyright (c) 2009 Tiago Cunha <me@tiagocunha.org>
@@ -133,7 +133,7 @@ cmd_if_shell_exec(struct cmd *self, struct cmdq_item *item)
 
 	if (!wait)
 		return (CMD_RETURN_NORMAL);
-	return (CMD_RETURN_WAIT);
+	return (CMD_RETURN_WAIT_DEFER);
 }
 
 static void

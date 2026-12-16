@@ -36,12 +36,7 @@ fail()
 
 wait_for()
 {
-	i=0
-	while ! "$@"; do
-		[ "$i" -eq 50 ] && fail "timed out: $*"
-		i=$((i + 1))
-		sleep 0.1
-	done
+	wait_until "$@" || exit 1
 }
 
 option_is()
@@ -68,16 +63,11 @@ setup()
 	$TMUX new-session -d -s other 'cat'
 	$TMUX2 new-session -d -x 80 -y 25 "$TMUX attach -t s" || exit 1
 	$TMUX2 set -g status off
-	wait_for attached
+	wait_for_clients 1 $TMUX || exit 1
+	CLIENT=$($TMUX list-clients -F '#{client_name}')
 	OUTER=$($TMUX2 list-panes -F '#{pane_id}' | head -1)
 	OTHER=$($TMUX display-message -p -t other:0 '#{pane_id}')
 	PROGRAM="printf POPUP-HERE; touch '$READY'; while [ ! -e '$GATE' ]; do sleep 0.1; done"
-}
-
-attached()
-{
-	CLIENT=$($TMUX list-clients -F '#{client_name}' | head -1)
-	[ -n "$CLIENT" ]
 }
 
 leave()
@@ -131,7 +121,18 @@ for kind in binding script; do
 		$TMUX2 send-keys -t "$OUTER" C-b P
 		wait_for test -f "$READY"
 		leave "$action"
-		sleep 0.2
+		$TMUX bind X set -g @independent yes
+		$TMUX2 send-keys -t "$OUTER" C-b X
+		wait_for option_is @independent yes
+		$TMUX2 send-keys -t "$OUTER" -l 'after-switch'
+		case "$action" in
+		window) wait_for pane_contains s:1 after-switch ;;
+		session) wait_for pane_contains "$OTHER" after-switch ;;
+		esac
+		$TMUX bind -n MouseDown1Pane set -g @clicked yes
+		seq=$(printf '\033[<0;20;10M\033[<0;20;10m')
+		$TMUX2 send-keys -t "$OUTER" -l "$seq"
+		wait_for option_is @clicked yes
 		option_is @after '' || fail "$kind/$action ran its following command early"
 		[ ! -s "$OUT" ] || fail "$kind/$action finished its script early"
 		touch "$GATE"
@@ -142,13 +143,69 @@ for kind in binding script; do
 	done
 done
 
+# Two invocations of the same binding may finish in either order. The pane
+# wait is nested inside if-shell and must hold the rest of the binding.
+setup
+$TMUX bind -n F2 if-shell -F 1 'new-pane -W "read line"' '\;' \
+    set -ag @finished x
+$TMUX2 send-keys -t "$OUTER" F2
+wait_for_output 2 $TMUX display -p -t s:0 '#{window_panes}' || exit 1
+$TMUX2 send-keys -t "$OUTER" F2
+wait_for_output 3 $TMUX display -p -t s:0 '#{window_panes}' || exit 1
+option_is @finished '' || fail "a nested pane wait returned early"
+$TMUX2 send-keys -t "$OUTER" Enter
+wait_for option_is @finished x
+$TMUX2 send-keys -t "$OUTER" Enter
+wait_for option_is @finished xx
+
+# A second binding can run while if-shell waits. The selected branch must
+# still run before the next command in the first binding.
+$TMUX bind -n F2 if-shell "$TMUX wait-for condition" 'set -ag @order B' '\;' \
+    set -ag @order C
+$TMUX bind -n F3 set -ag @order A
+$TMUX2 send-keys -t "$OUTER" F2 F3
+wait_for option_is @order A
+$TMUX wait-for -S condition
+wait_for option_is @order ABC
+
+# An ordinary wait still blocks the whole queue, even if a pane exits.
+$TMUX bind -n F2 new-pane -W 'read line' '\;' set -g @resumed yes
+$TMUX bind -n F3 set -g @waiting yes '\;' wait-for release
+$TMUX2 send-keys -t "$OUTER" F2
+wait_for_output 2 $TMUX display -p -t s:0 '#{window_panes}' || exit 1
+$TMUX2 send-keys -t "$OUTER" F3
+wait_for option_is @waiting yes
+$TMUX kill-pane -t s:0
+option_is @resumed '' || fail "a deferred sequence bypassed wait-for"
+$TMUX wait-for -S release
+wait_for option_is @resumed yes
+
+# An error in the older invocation must leave the newer one runnable.
+$TMUX set-hook -g command-error 'set -g @failed yes'
+$TMUX bind -n F2 run-shell \
+    "touch '$READY'; while [ ! -f '#{@gate}' ]; do sleep 0.1; done" \
+    '\;' show -gv @permit '\;' set -g @survived yes
+$TMUX set -g @gate "$GATE"
+$TMUX2 send-keys -t "$OUTER" F2
+wait_for test -f "$READY"
+rm -f "$READY"
+$TMUX set -g @gate "$OUT"
+$TMUX2 send-keys -t "$OUTER" F2
+wait_for test -f "$READY"
+touch "$GATE"
+wait_for option_is @failed yes
+option_is @survived '' || fail "a failed sequence continued"
+$TMUX set -g @permit yes
+touch "$OUT"
+wait_for option_is @survived yes
+
 # A client showing a different session must never inherit the modal wait.
 setup
 $TMUX bind P display-popup -E "$PROGRAM"
 $TMUX2 send-keys -t "$OUTER" C-b P
 wait_for test -f "$READY"
 SECOND=$($TMUX2 new-window -PF '#{pane_id}' "$TMUX attach -t other")
-sleep 0.2
+wait_for_clients 2 $TMUX || exit 1
 $TMUX2 send-keys -t "$SECOND" -l 'other-client-text'
 wait_for pane_contains "$OTHER" other-client-text
 touch "$GATE"

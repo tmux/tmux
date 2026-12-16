@@ -676,6 +676,24 @@ check_layout_fail '{"L":{"t":"p","w":80,"h":24,"x":0,"y":0,"i":0,"I":"'"$q0"'"},
 # None of that touched the layout.
 must_equal 'Layout after failures' "$(raw_layout L:two)" "$unchanged"
 
+# A rejected layout must leave the zoom and the previous layout alone.
+check_ok select-layout -t L:two even-horizontal
+check_ok resize-pane -Z -t L:two.0
+check_ok set -g @unzoomed 0
+check_ok set-hook -g window-unzoomed 'set -g @unzoomed 1'
+check_layout_fail 'invalid-layout'
+check_layout_fail "$(v1 '80x24,0,0')"
+check_layout_fail '{"V":2,"L":{"t":"p","w":80,"h":24,"x":0,"y":0,"i":0}}'
+must_equal 'Zoom after rejected layouts' \
+    "$($TMUX display -p -t L:two.0 '#{pane_zoomed_flag}')" 1
+must_equal 'Unzoom hook after rejected layouts' "$($TMUX show -gv @unzoomed)" 0
+check_ok select-layout -o -t L:two
+must_equal 'Previous layout after rejected layouts' "$(raw_layout L:two)" \
+    "$unchanged"
+must_equal 'Unzoom hook after restoring the layout' \
+    "$($TMUX show -gv @unzoomed)" 1
+check_ok set-hook -gu window-unzoomed
+
 # ---------------------------------------------------------------------------
 # Floating panes.
 
@@ -740,6 +758,11 @@ for flags in '' A mixed; do
 		must_equal 'Round trip from zoomed layout' \
 		    "$(raw_layout L:zoom)" "$before"
 	done
+	# A legacy layout counts only tiled panes while a float is zoomed.
+	check_ok resize-pane -Z -t L:zoom.3
+	check_ok select-layout -t L:zoom "$legacy"
+	must_equal 'Legacy layout applied while zoomed' "$(v1_layout L:zoom)" \
+	    "$legacy"
 	check_ok kill-window -t L:zoom
 done
 
@@ -1016,6 +1039,17 @@ must_equal 'Notifications for a v1 layout' "$((n3 - n2))" '2'
 # one, in that notification or any other.
 grep -F '{"V":2,' "$OLDOUT" >/dev/null 2>&1 &&
 	fail 'Control client without new-layouts was sent a v2 layout'
+
+# Loading a layout keeps always-on-top panes above ordinary floating panes.
+check_ok new-window -d -t L: -n priority
+target=L:priority
+top=$($TMUX new-pane -dPF '#{pane_id}' -t "$target" -x 20 -y 8) || exit 1
+check_ok new-pane -d -t "$target" -x 20 -y 8
+saved=$(raw_layout "$target")
+check_ok move-pane -WAd -s "$top" -t "$target.0"
+check_ok select-layout -t "$target" "$saved"
+must_equal 'Always-on-top after layout reload' \
+    "$($TMUX display -p -t "$top" '#{pane_z}')" '0'
 
 if [ "$($TMUX display-message -p alive 2>&1)" != "alive" ]; then
 	echo "Server died." >&2

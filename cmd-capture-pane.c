@@ -1,4 +1,4 @@
-/* $OpenBSD: cmd-capture-pane.c,v 1.73 2026/11/23 07:39:01 nicm Exp $ */
+/* $OpenBSD: cmd-capture-pane.c,v 1.74 2026/12/14 07:58:36 nicm Exp $ */
 
 /*
  * Copyright (c) 2009 Jonathan Alvarado <radobobo@users.sourceforge.net>
@@ -58,8 +58,8 @@ const struct cmd_entry cmd_clear_history_entry = {
 	.description = "Clear a pane's history.",
 	.alias = "clearhist",
 
-	.args = { "Ht:", 0, 0, NULL },
-	.usage = "[-H] " CMD_TARGET_PANE_USAGE,
+	.args = { "Hl::t:", 0, 0, NULL },
+	.usage = "[-H] [-l [lines]] " CMD_TARGET_PANE_USAGE,
 
 	.target = { 't', CMD_FIND_PANE, 0 },
 
@@ -414,13 +414,40 @@ cmd_capture_pane_exec(struct cmd *self, struct cmdq_item *item)
 	struct args		*args = cmd_get_args(self);
 	struct client		*c = cmdq_get_client(item);
 	struct window_pane	*wp = cmdq_get_target(item)->wp;
+	struct grid		*gd = wp->base.grid;
 	char			*buf, *cause;
 	const char		*bufname;
 	size_t			 len;
+	long long		 lines = 1;
+	u_int			 sy = gd->sy, keep, start, tail;
 
 	if (cmd_get_entry(self) == &cmd_clear_history_entry) {
+		if (args_get(args, 'l') != NULL) {
+			lines = args_strtonum_and_expand(args, 'l', 0, INT_MAX,
+			    item, &cause);
+			if (cause != NULL) {
+				cmdq_error(item, "lines %s", cause);
+				free(cause);
+				return (CMD_RETURN_ERROR);
+			}
+		}
 		window_pane_reset_mode_all(wp);
-		grid_clear_history(wp->base.grid);
+		if (lines == 0) {
+			grid_view_clear(gd, 0, 0, gd->sx, sy, 8);
+			wp->base.cx = wp->base.cy = 0;
+		} else if (args_has(args, 'l')) {
+			if (lines > wp->base.cy + 1)
+				lines = wp->base.cy + 1;
+			keep = lines;
+			start = wp->base.cy + 1 - keep;
+			tail = sy - wp->base.cy - 1;
+			if (tail != 0)
+				grid_view_delete_lines(gd, sy - tail, tail, 8);
+			if (start != 0)
+				grid_view_delete_lines(gd, 0, start, 8);
+			wp->base.cy = keep - 1;
+		}
+		grid_clear_history(gd);
 		if (args_has(args, 'H'))
 			screen_reset_hyperlinks(wp->screen);
 		server_redraw_window(wp->window);

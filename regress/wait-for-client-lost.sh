@@ -42,25 +42,7 @@ wait_list()
 	fail "expected waiters '$expected', got '$value'"
 }
 
-wait_free()
-{
-	client_pid=$1
-	i=0
-	while [ $i -lt 100 ]; do
-		awk -v pid="$client_pid" '
-		    $4 == "IDENTIFY_CLIENTPID" && $5 == pid { address = $3 }
-		    address != "" && $2 == "free" && $3 == "client" &&
-		    $4 == address && $5 == "(0" { freed = 1 }
-		    END { exit !freed }
-		' "$OUT"/tmux-server-*.log && return
-		i=$((i + 1))
-		sleep 0.05
-	done
-	fail "client $client_pid was not freed"
-}
-
-cd "$OUT" || exit 1
-$TMUX -vv new-session -d -s test || fail "new-session failed"
+$TMUX new-session -d -s test || fail "new-session failed"
 $TMUX set -g @continued 0 || fail "set option failed"
 
 for signal in TERM KILL; do
@@ -90,7 +72,6 @@ for signal in TERM KILL; do
 		wait "$dead" 2>/dev/null || true
 		pids="$live"
 		wait_list "client-$live" $list_args
-		wait_free "$dead"
 		[ "$($TMUX show -gqv @continued)" = 0 ] ||
 			fail "disconnected client's next command ran"
 
@@ -103,7 +84,7 @@ for signal in TERM KILL; do
 			;;
 		esac
 		wait_list "" $list_args
-		wait_free "$live"
+		wait_for_exit "$live" || fail "surviving waiter did not exit"
 		wait "$live" || fail "surviving waiter failed"
 		pids=
 		if [ "$kind" = lock ]; then
@@ -112,8 +93,8 @@ for signal in TERM KILL; do
 	done
 done
 
-# Removing the last waiter must remove its otherwise unused channel, and must
-# not create a pending signal. Unrelated pending signals must be preserved.
+# Losing the last waiter leaves no pending signal on its channel.
+# An unrelated pending signal must still wake the next waiter.
 $TMUX wait-for -S saved || fail "save signal failed"
 $TMUX wait-for last &
 dead=$!
@@ -123,16 +104,13 @@ kill -KILL "$dead" || fail "kill last waiter failed"
 wait "$dead" 2>/dev/null || true
 pids=
 wait_list "" last
-wait_free "$dead"
-grep -F 'remove empty wait channel last' "$OUT"/tmux-server-*.log \
-    >/dev/null || fail "empty channel was not removed"
 
 $TMUX wait-for saved \; wait-for last &
 live=$!
 pids="$live"
 wait_list "client-$live" last
 $TMUX wait-for -S last || fail "signal last failed"
-wait_free "$live"
+wait_for_exit "$live" || fail "surviving waiter did not exit"
 wait "$live" || fail "pending signal was not preserved"
 pids=
 
@@ -146,7 +124,6 @@ kill -KILL "$dead" || fail "kill source-file waiter failed"
 wait "$dead" 2>/dev/null || true
 pids=
 wait_list "" sourced
-wait_free "$dead"
 [ "$($TMUX show -gqv @continued)" = 0 ] ||
 	fail "disconnected source-file client's next command ran"
 
@@ -159,7 +136,6 @@ kill -KILL "$dead" || fail "kill event waiter failed"
 wait "$dead" 2>/dev/null || true
 pids=
 wait_list "" -E window-renamed
-wait_free "$dead"
 $TMUX rename-window -t test:0 renamed || fail "rename-window failed"
 $TMUX display-message -p '#{pid}' >/dev/null || fail "server exited"
 

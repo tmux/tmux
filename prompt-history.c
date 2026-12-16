@@ -1,4 +1,4 @@
-/* $OpenBSD: prompt-history.c,v 1.2 2026/07/13 19:35:22 nicm Exp $ */
+/* $OpenBSD: prompt-history.c,v 1.3 2026/12/04 13:27:00 nicm Exp $ */
 
 /*
  * Copyright (c) 2026 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -148,6 +148,13 @@ prompt_up_history(u_int *idx, u_int type)
 
 	if (type >= PROMPT_NTYPES)
 		return (NULL);
+
+	/*
+	 * The history may have shrunk since the index was set (cleared or
+	 * limit lowered by another client), so clamp it.
+	 */
+	if (idx[type] > prompt_hsize[type])
+		idx[type] = prompt_hsize[type];
 	if (prompt_hsize[type] == 0 || idx[type] == prompt_hsize[type])
 		return (NULL);
 	idx[type]++;
@@ -160,6 +167,8 @@ prompt_down_history(u_int *idx, u_int type)
 {
 	if (type >= PROMPT_NTYPES)
 		return ("");
+	if (idx[type] > prompt_hsize[type])
+		idx[type] = prompt_hsize[type];
 	if (prompt_hsize[type] == 0 || idx[type] == 0)
 		return ("");
 	idx[type]--;

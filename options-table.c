@@ -1,4 +1,4 @@
-/* $OpenBSD: options-table.c,v 1.259 2026/11/26 08:00:21 nicm Exp $ */
+/* $OpenBSD: options-table.c,v 1.265 2026/12/11 15:21:45 nicm Exp $ */
 
 /*
  * Copyright (c) 2011 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -109,6 +109,9 @@ static const char *options_table_destroy_unattached_list[] = {
 };
 static const char *options_table_detach_on_destroy_list[] = {
 	"off", "on", "no-detached", "previous", "next", NULL
+};
+static const char *options_table_unicode_cluster_width_list[] = {
+	"1", "2", "separate", NULL
 };
 static const char *options_table_extended_keys_list[] = {
 	"off", "on", "always", NULL
@@ -348,6 +351,15 @@ const struct options_name_map options_other_names[] = {
 /* Top-level options. */
 const struct options_table_entry options_table[] = {
 	/* Server options. */
+	{ .name = "ambiguous-width",
+	  .type = OPTIONS_TABLE_NUMBER,
+	  .scope = OPTIONS_TABLE_SERVER,
+	  .minimum = 1,
+	  .maximum = 2,
+	  .default_num = 1,
+	  .text = "Width of characters with ambiguous East Asian width."
+	},
+
 	{ .name = "backspace",
 	  .type = OPTIONS_TABLE_KEY,
 	  .scope = OPTIONS_TABLE_SERVER,
@@ -826,6 +838,16 @@ const struct options_table_entry options_table[] = {
 	  .text = "Light theme colour for magenta."
 	},
 
+	{ .name = "unicode-cluster-width",
+	  .type = OPTIONS_TABLE_CHOICE,
+	  .scope = OPTIONS_TABLE_SERVER,
+	  .choices = options_table_unicode_cluster_width_list,
+	  .default_num = UNICODE_CLUSTER_SEPARATE,
+	  .text = "How to handle Unicode clusters such as Indic conjuncts: "
+		  "joined and one or two columns wide, or each character "
+		  "separately."
+	},
+
 	{ .name = "user-keys",
 	  .type = OPTIONS_TABLE_STRING,
 	  .scope = OPTIONS_TABLE_SERVER,
@@ -1050,6 +1072,14 @@ const struct options_table_entry options_table[] = {
 	  .text = "Whether the mouse is recognised and mouse key bindings are "
 		  "executed. "
 		  "Applications inside panes can use the mouse even when 'off'."
+	},
+
+	{ .name = "mouse-pointer",
+	  .type = OPTIONS_TABLE_FLAG,
+	  .scope = OPTIONS_TABLE_SESSION,
+	  .default_num = 0,
+	  .text = "Whether to change the mouse pointer shape on terminals "
+		  "that support it."
 	},
 
 	{ .name = "prefix",
@@ -1293,6 +1323,14 @@ const struct options_table_entry options_table[] = {
 		  "pane."
 	},
 
+	{ .name = "prompt-completion-format",
+	  .type = OPTIONS_TABLE_STRING,
+	  .scope = OPTIONS_TABLE_SESSION,
+	  .default_str = "#[dim]#{q/e:completion_prefix}"
+			 "#[default,bold,underscore]#{q/e:completion_suffix}",
+	  .text = "Format of each inline command prompt completion."
+	},
+
 	{ .name = "prompt-cursor-colour",
 	  .type = OPTIONS_TABLE_STRING,
 	  .scope = OPTIONS_TABLE_SESSION,
@@ -1503,7 +1541,7 @@ const struct options_table_entry options_table[] = {
 	  .type = OPTIONS_TABLE_STRING,
 	  .scope = OPTIONS_TABLE_WINDOW,
 	  .default_str = "#[align=right]"
-	                 "#{pane_unzoomed_width}x#{pane_unzoomed_height}",
+			 "#{pane_unzoomed_width}x#{pane_unzoomed_height}",
 	  .text = "Format of text shown by 'display-panes', expanded for each "
 		  "pane."
 	},
@@ -1559,6 +1597,13 @@ const struct options_table_entry options_table[] = {
 	  .flags = OPTIONS_TABLE_IS_STYLE,
 	  .separator = ",",
 	  .text = "Style of the marked line in copy mode."
+	},
+
+	{ .name = "copy-mode-pointer-shape",
+	  .type = OPTIONS_TABLE_STRING,
+	  .scope = OPTIONS_TABLE_WINDOW|OPTIONS_TABLE_PANE,
+	  .default_str = "xterm",
+	  .text = "Format of the mouse pointer shape in copy mode."
 	},
 
 	{ .name = "copy-mode-position-format",
@@ -1844,6 +1889,23 @@ const struct options_table_entry options_table[] = {
 	  .choices = options_table_pane_scrollbars_position_list,
 	  .default_num = PANE_SCROLLBARS_RIGHT,
 	  .text = "Pane scrollbar position."
+	},
+
+	{ .name = "pointer-shape",
+	  .type = OPTIONS_TABLE_STRING,
+	  .scope = OPTIONS_TABLE_WINDOW|OPTIONS_TABLE_PANE,
+	  .default_str = "#{?#{&&:#{border_side},"
+			 "#{||:#{==:#{mouse_location},Border},"
+			 "#{==:#{mouse_location},SideStatusBorder}}},"
+			 "#{?#{&&:#{pane_floating_flag},"
+			 "#{==:#{border_side},Top}},fleur,"
+			 "#{?#{||:#{==:#{border_side},Left},"
+			 "#{==:#{border_side},Right}},"
+			 "sb_h_double_arrow,sb_v_double_arrow}},"
+			 "#{?#{&&:#{==:#{mouse_location},Pane},"
+			 "#{&&:#{mouse_meta},#{pane_floating_flag}}},"
+			 "fleur,left_ptr}}",
+	  .text = "Format of the mouse pointer shape."
 	},
 
 	{ .name = "remain-on-exit",
@@ -2162,6 +2224,8 @@ const struct options_table_entry options_table[] = {
 	    "Run when a client switches to a dark theme."),
 	OPTIONS_TABLE_HOOK("command-error", "",
 	    "Run when a command fails."),
+	OPTIONS_TABLE_HOOK("key-table-changed", "",
+	    "Run when a client's key table is changed."),
 	OPTIONS_TABLE_HOOK("marked-pane-changed", "",
 	    "Run when the marked pane is set or cleared."),
 	OPTIONS_TABLE_PANE_HOOK("pane-activity", "",
@@ -2185,6 +2249,8 @@ const struct options_table_entry options_table[] = {
 	OPTIONS_TABLE_PANE_HOOK("pane-focus-out", "",
 	    "Run when the focus exits a pane, if the focus-events option is "
 	    "on."),
+	OPTIONS_TABLE_PANE_HOOK("pane-invisible", "",
+	    "Run when a pane is no longer visible on any attached client."),
 	OPTIONS_TABLE_PANE_HOOK("pane-mode-changed", "",
 	    "Run when a pane changes mode."),
 	OPTIONS_TABLE_PANE_HOOK("pane-mode-entered", "",
@@ -2206,6 +2272,8 @@ const struct options_table_entry options_table[] = {
 	    "Run when an OSC 133 shell prompt starts in a pane."),
 	OPTIONS_TABLE_PANE_HOOK("pane-title-changed", "",
 	    "Run when a pane title is changed."),
+	OPTIONS_TABLE_PANE_HOOK("pane-visible", "",
+	    "Run when a pane becomes visible on an attached client."),
 	OPTIONS_TABLE_HOOK("session-closed", "",
 	    "Run when a session is closed."),
 	OPTIONS_TABLE_HOOK("session-created", "",

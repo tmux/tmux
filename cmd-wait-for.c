@@ -1,4 +1,4 @@
-/* $OpenBSD: cmd-wait-for.c,v 1.25 2026/10/09 13:12:14 nicm Exp $ */
+/* $OpenBSD: cmd-wait-for.c,v 1.27 2026/12/09 18:20:04 nicm Exp $ */
 
 /*
  * Copyright (c) 2013 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -53,6 +53,7 @@ struct wait_event_item {
 	char				*name;
 	char				*filter;
 	int				 verbose;
+	int				 firing;
 	TAILQ_ENTRY(wait_event_item)	 entry;
 };
 static TAILQ_HEAD(, wait_event_item) wait_event_items =
@@ -232,8 +233,13 @@ cmd_wait_for_event_cb(__unused const char *name, struct event_payload *ep,
 	char			*expanded;
 	int			 flag;
 
-	if (wei->verbose)
+	if (wei->firing)
+		return;
+	if (wei->verbose) {
+		wei->firing = 1;
 		cmd_wait_for_event_print(wei, ep);
+		wei->firing = 0;
+	}
 
 	if (wei->filter != NULL) {
 		ft = format_create(cmdq_get_client(wei->item), wei->item,
@@ -297,11 +303,17 @@ static enum cmd_retval
 cmd_wait_for_event_list(struct cmdq_item *item, const char *name)
 {
 	struct wait_event_item	*wei;
+	char		       **names = NULL;
+	int			 count = 0, i;
 
 	TAILQ_FOREACH(wei, &wait_event_items, entry) {
-		if (strcmp(wei->name, name) == 0)
-			cmdq_print(item, "%s", cmd_wait_for_client_name(wei));
+		if (strcmp(wei->name, name) != 0)
+			continue;
+		cmd_append_argv(&count, &names, cmd_wait_for_client_name(wei));
 	}
+	for (i = 0; i < count; i++)
+		cmdq_print(item, "%s", names[i]);
+	cmd_free_argv(count, names);
 
 	return (CMD_RETURN_NORMAL);
 }

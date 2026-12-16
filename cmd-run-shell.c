@@ -1,4 +1,4 @@
-/* $OpenBSD: cmd-run-shell.c,v 1.97 2026/11/27 07:30:08 nicm Exp $ */
+/* $OpenBSD: cmd-run-shell.c,v 1.100 2026/12/09 12:05:03 nicm Exp $ */
 
 /*
  * Copyright (c) 2009 Tiago Cunha <me@tiagocunha.org>
@@ -21,6 +21,7 @@
 #include <sys/wait.h>
 
 #include <ctype.h>
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -45,9 +46,9 @@ const struct cmd_entry cmd_run_shell_entry = {
 	.description = "Run a shell command.",
 	.alias = "run",
 
-	.args = { "bd:Ct:Es:c:", 0, -1, cmd_run_shell_args_parse },
-	.usage = "[-bCE] [-c start-directory] [-d delay] " CMD_TARGET_PANE_USAGE
-	         " [shell-command [argument ...]]",
+	.args = { "bc:Cd:En:s:t:", 0, -1, cmd_run_shell_args_parse },
+	.usage = "[-bCE] [-c start-directory] [-d delay] [-n name] "
+		 CMD_TARGET_PANE_USAGE " [shell-command [argument ...]]",
 
 	.target = { 't', CMD_FIND_PANE, CMD_FIND_CANFAIL },
 
@@ -63,9 +64,31 @@ struct cmd_run_shell_data {
 	struct cmdq_item		*item;
 	struct session			*s;
 	int				 wp_id;
+	char				*name;
 	struct event			 timer;
 	int				 flags;
+
+	TAILQ_ENTRY(cmd_run_shell_data)	 entry;
 };
+
+static TAILQ_HEAD(, cmd_run_shell_data) cmd_run_shell_timers =
+    TAILQ_HEAD_INITIALIZER(cmd_run_shell_timers);
+
+static void
+cmd_run_shell_cancel(const char *name)
+{
+	struct cmd_run_shell_data	*cdata;
+
+	TAILQ_FOREACH(cdata, &cmd_run_shell_timers, entry) {
+		if (strcmp(cdata->name, name) != 0)
+			continue;
+		log_debug("%s: cancelling timer %s", __func__, cdata->name);
+		if (cdata->item != NULL)
+			cmdq_continue(cdata->item);
+		cmd_run_shell_free(cdata);
+		return;
+	}
+}
 
 static enum args_parse_type
 cmd_run_shell_args_parse(struct args *args, __unused u_int idx,
@@ -127,18 +150,38 @@ cmd_run_shell_exec(struct cmd *self, struct cmdq_item *item)
 	struct format_tree		*ft;
 	double				 d;
 	struct timeval			 tv;
-	char				*end, key[16];
+	char				*end, *name = NULL, key[16];
 	u_int				 i;
 	int				 wait = !args_has(args, 'b');
 
-	if ((delay = args_get(args, 'd')) != NULL) {
-		d = strtod(delay, &end);
-		if (*end != '\0') {
-			cmdq_error(item, "invalid delay time: %s", delay);
+	if (args_has(args, 'n')) {
+		name = format_single_from_target(item, args_get(args, 'n'));
+		if (*name == '\0') {
+			cmdq_error(item, "empty timer name");
+			free(name);
 			return (CMD_RETURN_ERROR);
 		}
-	} else if (args_count(args) == 0)
+	}
+
+	if ((delay = args_get(args, 'd')) != NULL) {
+		d = strtod(delay, &end);
+		if (*delay == '\0' ||
+		    *end != '\0' ||
+		    !isfinite(d) ||
+		    d < 0 ||
+		    d > INT_MAX) {
+			cmdq_error(item, "invalid delay time: %s", delay);
+			free(name);
+			return (CMD_RETURN_ERROR);
+		}
+	}
+
+	if (name != NULL)
+		cmd_run_shell_cancel(name);
+	if (delay == NULL && args_count(args) == 0) {
+		free(name);
 		return (CMD_RETURN_NORMAL);
+	}
 
 	cdata = xcalloc(1, sizeof *cdata);
 	if (!args_has(args, 'C')) {
@@ -152,7 +195,7 @@ cmd_run_shell_exec(struct cmd *self, struct cmdq_item *item)
 			cdata->cmd = format_expand(ft, cmd);
 			format_free(ft);
 		}
-	} else {
+	} else if (args_count(args) != 0) {
 		cdata->state = args_make_commands_prepare(self, item, 0, NULL,
 		    wait, 1);
 	}
@@ -184,6 +227,10 @@ cmd_run_shell_exec(struct cmd *self, struct cmdq_item *item)
 		session_add_ref(s, __func__);
 
 	evtimer_set(&cdata->timer, cmd_run_shell_timer, cdata);
+	if (name != NULL) {
+		cdata->name = name;
+		TAILQ_INSERT_TAIL(&cmd_run_shell_timers, cdata, entry);
+	}
 	if (delay != NULL) {
 		timerclear(&tv);
 		tv.tv_sec = (time_t)d;
@@ -194,7 +241,7 @@ cmd_run_shell_exec(struct cmd *self, struct cmdq_item *item)
 
 	if (!wait)
 		return (CMD_RETURN_NORMAL);
-	return (CMD_RETURN_WAIT);
+	return (CMD_RETURN_WAIT_DEFER);
 }
 
 static void
@@ -206,6 +253,12 @@ cmd_run_shell_timer(__unused int fd, __unused short events, void* arg)
 	struct cmdq_item		*item = cdata->item, *new_item;
 	struct cmd_list			*cmdlist;
 	char				*error;
+
+	if (cdata->name != NULL) {
+		TAILQ_REMOVE(&cmd_run_shell_timers, cdata, entry);
+		free(cdata->name);
+		cdata->name = NULL;
+	}
 
 	if (cdata->state == NULL) {
 		if (cmd == NULL) {
@@ -309,6 +362,10 @@ cmd_run_shell_free(void *data)
 {
 	struct cmd_run_shell_data	*cdata = data;
 
+	if (cdata->name != NULL) {
+		TAILQ_REMOVE(&cmd_run_shell_timers, cdata, entry);
+		free(cdata->name);
+	}
 	evtimer_del(&cdata->timer);
 	if (cdata->s != NULL)
 		session_remove_ref(cdata->s, __func__);

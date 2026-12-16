@@ -257,6 +257,25 @@ emit '\033[?2026h\033[1;2H\033[0mX\033[4;3H\033[7mY'
 emit '\033[0m\033[7;1H\033[2K\033[?2026l'
 check_screen attributes-sync
 
+# EL uses the active background and can keep the foreground for the next row.
+emit '\033[0m\033[2J\033[H\033[32mdefault\033[39m\033[K'
+emit '\033[2;1H\033[32;44mbasic\033[39m\033[K'
+emit '\033[3;1H\033[32;48;5;111mindexed\033[39m\033[K'
+emit '\033[4;1H\033[32;48;2;12;34;56mrgb\033[39m\033[K'
+emit '\033[5;1H\033[0mfinished'
+$OUTER pipe-pane -O -t outer:0.0 "cat >'$DIR/erase'" || exit 1
+$INNER refresh-client || exit 1
+wait_for_text finished cat "$DIR/erase" || exit 1
+$OUTER pipe-pane -t outer:0.0 || exit 1
+check_screen erase-backgrounds
+if [ "$1" = bce ]; then
+	el=$(printf '\033[K')
+	for word in default basic indexed rgb; do
+		grep -Fq "$word$el" "$DIR/erase" ||
+		    fail "unexpected attributes before EL after $word"
+	done
+fi
+
 # Editing part of a styled tab must retain the style outside the edit, both
 # in the grid and on the client, with and without synchronized output.
 for style in 4 7; do

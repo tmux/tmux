@@ -247,6 +247,13 @@ check_panes P:0 "0:$p0 1:$p3 2:$p2 3:$p1"
 check_ok swap-pane -d -D -t "$p0"
 check_panes P:0 "0:$p3 1:$p0 2:$p2 3:$p1"
 
+# With -d, the active pane stays active whichever end of the swap it is.
+check_ok select-pane -t "$p0"
+check_ok swap-pane -d -s "$p2" -t "$p0"
+check_fmt 'P:0' '#{pane_id}' "$p0"
+check_ok swap-pane -d -s "$p0" -t "$p2"
+check_fmt 'P:0' '#{pane_id}' "$p0"
+
 # Without -d the target pane becomes the active pane (it arrives at the
 # source pane's position).
 check_ok select-pane -t "$p0"
@@ -269,6 +276,19 @@ check_panes P:0 "0:$p3 1:$p0 2:$p2 3:$p1"
 check_ok select-pane -M
 check_fmt "$p3" '#{pane_marked}' '0'
 check_fmt 'P:0' '#{pane_marked_set}' '0'
+
+# Marking and unmarking a floating pane preserve focus and stacking order.
+check_ok new-window -d -t P: -n mark 'cat'
+check_ok new-pane -d -t P:mark 'cat'
+check_ok new-pane -t P:mark 'cat'
+mark_fmt='#{pane_marked}:#{pane_active}:#{pane_z}'
+check_ok select-pane -m -t P:mark.1
+check_fmt P:mark.1 "$mark_fmt" '1:0:1'
+check_fmt P:mark.2 '#{pane_active}:#{pane_z}' '1:0'
+check_ok select-pane -M -t P:mark.1
+check_fmt P:mark.1 "$mark_fmt" '0:0:1'
+check_fmt P:mark.2 '#{pane_active}:#{pane_z}' '1:0'
+check_ok kill-window -t P:mark
 
 # ---------------------------------------------------------------------------
 # resize-pane and zoom.
