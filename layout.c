@@ -2621,8 +2621,7 @@ void
 layout_unzoom_tiled_pane(struct window *w, struct layout_cell *target)
 {
 	struct layout_cell	**cells, *lc;
-	uint64_t		  order = target->zoom_order;
-	u_int			  i, n;
+	u_int			  order = target->zoom_order, i, n;
 
 	cells = layout_zoomed_tiled_cells(target->wp->window, &n);
 	for (i = 0; i < n && cells[i]->zoom_order > order; i++) {

@@ -1722,7 +1722,7 @@ struct layout_cell {
 	struct layout_geometry	 fg;
 	struct layout_saved	 saved;
 	u_int			 generation;
-	uint64_t		 zoom_order;
+	u_int			 zoom_order;
 
 	struct window_pane	*wp;
 	struct layout_cells	 cells;

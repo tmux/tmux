@@ -293,10 +293,20 @@ done
 # An imported removal order must leave room for another zoomed tiled pane.
 run resize-pane -Z -t "$A"
 saved=$(run display -p '#{window_layout}' |
-    sed 's/"o":[0-9][0-9]*/"o":9223372036854775806/') || exit 1
+    sed 's/"o":[0-9][0-9]*/"o":4294967292/') || exit 1
+invalid=$(printf '%s' "$saved" | sed 's/"o":4294967292/"o":4294967296/')
+if $TMUX select-layout "$invalid" 2>/dev/null; then
+	fail 'accepted tiled zoom order above UINT_MAX'
+fi
 run select-layout "$saved"
-run resize-pane -Z -t "$B"
+for p in "$B" "$C" "$B" "$B" "$C" "$C"; do
+	run resize-pane -Z -t "$p"
+done
 saved=$(run display -p '#{window_layout}') || exit 1
+case "$saved" in
+*'"o":3,'*) ;;
+*) fail 'tiled zoom order did not restart at the limit' ;;
+esac
 run select-layout "$saved"
 run resize-pane -aZ
 [ "$(geometry)" = "$before" ] || fail 'large order changed tiled allocation'

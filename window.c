@@ -1216,8 +1216,9 @@ void
 window_zoom_place(struct window_pane *wp)
 {
 	struct window		*w = wp->window;
-	struct layout_cell	*lc = wp->layout_cell;
+	struct layout_cell	*lc = wp->layout_cell, **cells;
 	struct window_pane	*other;
+	u_int			 i, n;
 
 	if (!window_pane_is_floating(wp)) {
 		/* Record removal order independently of z-index. */
@@ -1225,6 +1226,13 @@ window_zoom_place(struct window_pane *wp)
 		TAILQ_FOREACH(other, &w->panes, entry) {
 			if (other->layout_cell->zoom_order > lc->zoom_order)
 				lc->zoom_order = other->layout_cell->zoom_order;
+		}
+		if (lc->zoom_order == UINT_MAX) {
+			cells = layout_zoomed_tiled_cells(w, &n);
+			for (i = 0; i < n; i++)
+				cells[i]->zoom_order = n - i;
+			free(cells);
+			lc->zoom_order = n;
 		}
 		lc->zoom_order++;
 		layout_remove_tiled_cell(w, lc);

@@ -411,10 +411,8 @@ layout_append_v2(struct layout_cell *lc, struct layout_string *ls)
 		    saved->g.sy, saved->g.xoff, saved->g.yoff,
 		    saved->generation, saved->previous);
 	}
-	if (lc->flags & LAYOUT_CELL_ZOOMEDTILED) {
-		layout_string_write(ls, ",\"o\":%llu",
-		    (unsigned long long)lc->zoom_order);
-	}
+	if (lc->flags & LAYOUT_CELL_ZOOMEDTILED)
+		layout_string_write(ls, ",\"o\":%u", lc->zoom_order);
 	if (type != LAYOUT_WINDOWPANE) {
 		TAILQ_FOREACH(lcchild, &lc->cells, entry) {
 			if (lcchild->saved.g.sx != UINT_MAX) {
@@ -1253,7 +1251,7 @@ layout_parse_json_layout(struct json_node *node, struct layout_cell *lcparent,
 	    json_find(node, "o") != NULL) {
 		if (json_find_number(node, "o", &num, cause) != 0)
 			goto fail;
-		if (num < 1 || num == INT64_MAX) {
+		if (num < 1 || num > UINT_MAX) {
 			*cause = xstrdup("invalid tiled zoom order");
 			goto fail;
 		}
@@ -1348,7 +1346,7 @@ layout_parse_apply_ctx(struct window *w, struct layout_parse_ctx *pctx)
 	struct layout_parse_cell_ctx	 *cctx;
 	struct window_pane		 *wp, *wpnext, *active = NULL;
 	int				  i;
-	uint64_t			  order = 0;
+	u_int				  order = 0;
 
 	/* Leave room to record subsequent tiled departures. */
 	for (i = 0; i < pctx->size; i++) {
@@ -1356,7 +1354,7 @@ layout_parse_apply_ctx(struct window *w, struct layout_parse_ctx *pctx)
 		if (cctx->lc->zoom_order > order)
 			order = cctx->lc->zoom_order;
 	}
-	if (order > UINT_MAX) {
+	if (order > UINT_MAX - pctx->size) {
 		qsort(pctx->cctxs, pctx->size, sizeof pctx->cctxs[0],
 		    layout_parse_zoom_order_cmp);
 		order = 0;
