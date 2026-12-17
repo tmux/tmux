@@ -202,6 +202,17 @@ grid_compact_line(struct grid_line *gl)
 	struct grid_extd_entry	*gee;
 	u_int			 px, idx;
 
+	if (gl->cellalloc > gl->cellsize) {
+		if (gl->cellsize == 0) {
+			free(gl->celldata);
+			gl->celldata = NULL;
+		} else {
+			gl->celldata = xreallocarray(gl->celldata,
+			    gl->cellsize, sizeof *gl->celldata);
+		}
+		gl->cellalloc = gl->cellsize;
+	}
+
 	if (gl->extdsize == 0)
 		return;
 
@@ -425,7 +436,7 @@ grid_free_line(struct grid *gd, u_int py)
 	    grid_line_cache_used < nitems(grid_line_cache)) {
 		n = grid_line_cache_used++;
 		grid_line_cache[n].data = gl->celldata;
-		grid_line_cache[n].size = gl->cellsize;
+		grid_line_cache[n].size = gl->cellalloc;
 	} else
 		free(gl->celldata);
 
@@ -660,7 +671,7 @@ grid_allocate_cells(struct grid *gd, u_int py, u_int sx)
 	if (sx > USHRT_MAX)
 		sx = USHRT_MAX;
 
-	allocated = gl->cellsize;
+	allocated = gl->cellalloc;
 	if (gl->celldata == NULL && grid_line_cache_used != 0) {
 		n = --grid_line_cache_used;
 		gl->celldata = grid_line_cache[n].data;
@@ -669,7 +680,9 @@ grid_allocate_cells(struct grid *gd, u_int py, u_int sx)
 	if (sx > allocated) {
 		gl->celldata = xreallocarray(gl->celldata, sx,
 		    sizeof *gl->celldata);
+		allocated = sx;
 	}
+	gl->cellalloc = allocated;
 	gl->cellsize = sx;
 }
 
@@ -1530,6 +1543,7 @@ grid_duplicate_lines(struct grid *dst, u_int dy, struct grid *src, u_int sy,
 			    srcl->cellsize * sizeof *dstl->celldata);
 		} else
 			dstl->celldata = NULL;
+		dstl->cellalloc = srcl->cellsize;
 		if (srcl->extdsize != 0) {
 			dstl->extdsize = srcl->extdsize;
 			dstl->extdalloc = srcl->extdsize;

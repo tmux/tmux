@@ -1010,6 +1010,7 @@ struct grid_line {
 	u_int			 time;
 	struct osc133_data	 osc133_data;
 	u_short			 flags;
+	u_short			 cellalloc;
 #ifdef ENABLE_IMAGES
 	struct image_line	*images;
 #endif
