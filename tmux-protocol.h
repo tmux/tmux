@@ -1,4 +1,4 @@
-/* $OpenBSD: tmux-protocol.h,v 1.3 2026/08/17 07:56:56 nicm Exp $ */
+/* $OpenBSD: tmux-protocol.h,v 1.4 2026/12/17 09:36:05 nicm Exp $ */
 
 /*
  * Copyright (c) 2021 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -25,6 +25,7 @@
 /* Message types. */
 enum msgtype {
 	MSG_VERSION = 12,
+	MSG_HELLO,
 
 	MSG_IDENTIFY_FLAGS = 100,
 	MSG_IDENTIFY_TERM,

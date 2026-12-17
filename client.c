@@ -1,4 +1,4 @@
-/* $OpenBSD: client.c,v 1.171 2026/12/14 13:47:50 nicm Exp $ */
+/* $OpenBSD: client.c,v 1.172 2026/12/17 09:36:05 nicm Exp $ */
 
 /*
  * Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -644,11 +644,15 @@ client_dispatch_wait(struct imsg *imsg)
 	ssize_t		 datalen;
 	static int	 pledge_applied;
 
+	if (imsg->hdr.type == MSG_HELLO) {
+		if (imsg->hdr.len != IMSG_HEADER_SIZE)
+			fatalx("bad MSG_HELLO size");
+		return;
+	}
+
 	/*
 	 * "sendfd" is no longer required once all of the identify messages
-	 * have been sent. We know the server won't send us anything until that
-	 * point (because we don't ask it to), so we can drop "sendfd" once we
-	 * get the first message from the server.
+	 * have been sent. Drop it on the first message other than MSG_HELLO.
 	 */
 	if (!pledge_applied) {
 		if (pledge(

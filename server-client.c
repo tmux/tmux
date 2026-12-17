@@ -1,4 +1,4 @@
-/* $OpenBSD: server-client.c,v 1.556 2026/12/17 08:44:48 nicm Exp $ */
+/* $OpenBSD: server-client.c,v 1.557 2026/12/17 09:36:05 nicm Exp $ */
 
 /*
  * Copyright (c) 2009 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -212,6 +212,11 @@ server_client_create(int fd)
 	c->tty.fg = c->tty.bg = -1;
 	c->references = 1;
 	c->peer = proc_add_peer(server_proc, fd, server_client_dispatch, c);
+	if (proc_send(c->peer, MSG_HELLO, -1, NULL, 0) != 0) {
+		proc_remove_peer(c->peer);
+		free(c);
+		return (NULL);
+	}
 
 	if (gettimeofday(&c->creation_time, NULL) != 0)
 		fatal("gettimeofday failed");
@@ -3185,6 +3190,10 @@ server_client_dispatch(struct imsg *imsg, void *arg)
 	datalen = imsg->hdr.len - IMSG_HEADER_SIZE;
 
 	switch (imsg->hdr.type) {
+	case MSG_HELLO:
+		if (datalen != 0)
+			goto bad;
+		break;
 	case MSG_IDENTIFY_CLIENTPID:
 	case MSG_IDENTIFY_CWD:
 	case MSG_IDENTIFY_ENVIRON:
