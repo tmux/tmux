@@ -662,12 +662,16 @@ grid_allocate_cells(struct grid *gd, u_int py, u_int sx)
 	struct grid_line	*gl = &gd->linedata[py];
 	u_int			 allocated, n;
 
-	if (sx < gd->sx / 4)
-		sx = gd->sx / 4;
-	else if (sx < gd->sx / 2)
-		sx = gd->sx / 2;
-	else if (gd->sx > sx)
-		sx = gd->sx;
+	/*
+	 * Round up to a multiple of 16 cells so a line that grows does not
+	 * need to be reallocated each time, but most lines in the history do
+	 * not carry many unused cells.
+	 */
+	if (sx < gd->sx) {
+		sx = (sx + 15) & ~15U;
+		if (sx > gd->sx)
+			sx = gd->sx;
+	}
 	if (sx > USHRT_MAX)
 		sx = USHRT_MAX;
 
