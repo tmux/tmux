@@ -1,4 +1,4 @@
-/* $OpenBSD: cmd-split-window.c,v 1.158 2026/12/15 14:44:09 nicm Exp $ */
+/* $OpenBSD: cmd-split-window.c,v 1.159 2026/12/17 15:59:07 nicm Exp $ */
 
 /*
  * Copyright (c) 2009 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -110,6 +110,10 @@ cmd_split_window_exec(struct cmd *self, struct cmdq_item *item)
 		if (!restore_zoom)
 			window_unzoom(w, 1);
 		is_floating = window_pane_is_floating(wp);
+		if (!is_floating &&
+		    wp->saved_layout_cell != NULL &&
+		    (wp->saved_layout_cell->flags & LAYOUT_CELL_FLOATING))
+			is_floating = 1;
 		flags |= SPAWN_SPLIT;
 	}
 
