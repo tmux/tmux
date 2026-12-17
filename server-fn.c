@@ -238,19 +238,25 @@ server_kill_pane(struct window_pane *wp)
 void
 server_kill_window(struct window *w, int renumber)
 {
-	struct session	*s, *s1;
+	struct session	*s;
 	struct winlink	*wl;
 
 	window_add_ref(w, __func__);
-	RB_FOREACH_SAFE(s, sessions, &sessions, s1) {
+restart:
+	RB_FOREACH(s, sessions, &sessions) {
 		if (!session_has(s, w))
 			continue;
 
 		server_unzoom_window(w);
 		while ((wl = winlink_find_by_window(&s->windows, w)) != NULL) {
 			if (session_detach(s, wl)) {
+				/*
+				 * This destroys every session in the group,
+				 * which may include the next session, so
+				 * start again.
+				 */
 				server_destroy_session_group(s);
-				break;
+				goto restart;
 			}
 			server_redraw_session_group(s);
 		}
