@@ -379,6 +379,12 @@ cmd_wait_for_wake(__unused struct cmdq_item *item, const char *name,
 			name = cmd_wait_for_item_client_name(wi->item);
 			if (strcmp(name, client_name) != 0)
 				continue;
+			/*
+			 * The channel is still locked, so this client has not
+			 * got the lock and must not think it has.
+			 */
+			cmdq_error(wi->item, "channel %s still locked",
+			    wc->name);
 			cmdq_continue(wi->item);
 			TAILQ_REMOVE(&wc->lockers, wi, entry);
 			free(wi);
