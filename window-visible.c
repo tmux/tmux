@@ -1,4 +1,4 @@
-/* $OpenBSD: window-visible.c,v 1.7 2026/11/21 16:37:00 nicm Exp $ */
+/* $OpenBSD: window-visible.c,v 1.8 2026/12/17 10:44:34 nicm Exp $ */
 
 /*
  * Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -152,10 +152,10 @@ window_visible_ranges(struct window_pane *base_wp, int px, int py, u_int width,
 		if (py < tb || py > bb)
 			continue;
 
-		if (window_pane_is_floating(wp) &&
-		    window_pane_get_pane_lines(wp) == PANE_LINES_NONE)
+		if (window_pane_is_floating_and_unzoomed(wp) &&
+		    window_pane_get_pane_lines(wp) == PANE_LINES_NONE) {
 			no_border = 1;
-		else
+		} else
 			no_border = 0;
 		if (no_border) {
 			tb = wp->yoff;
@@ -163,8 +163,10 @@ window_visible_ranges(struct window_pane *base_wp, int px, int py, u_int width,
 			if (py < tb || py > bb)
 				continue;
 		}
-		if (!window_pane_is_floating(wp) && (py == tb || py == bb))
+		if (!window_pane_is_floating_and_unzoomed(wp) &&
+		    (py == tb || py == bb)) {
 			continue;
+		}
 
 		sb_w = wp->scrollbar_style.width + wp->scrollbar_style.pad;
 		if (window_pane_scrollbar_reserve(wp))

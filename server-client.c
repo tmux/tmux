@@ -1,4 +1,4 @@
-/* $OpenBSD: server-client.c,v 1.557 2026/12/17 09:36:05 nicm Exp $ */
+/* $OpenBSD: server-client.c,v 1.558 2026/12/17 10:44:34 nicm Exp $ */
 
 /*
  * Copyright (c) 2009 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -866,7 +866,7 @@ server_client_pane_border_side(struct window_pane *wp,
 
 	if (!window_pane_is_visible(fwp))
 		return (NULL);
-	if (window_pane_is_floating(fwp) &&
+	if (window_pane_is_floating_and_unzoomed(fwp) &&
 	    window_pane_get_pane_lines(fwp) == PANE_LINES_NONE)
 		return (NULL);
 	if (window_pane_scrollbar_reserve(fwp)) {
@@ -890,18 +890,21 @@ server_client_pane_border_side(struct window_pane *wp,
 		if (px == bdr_right)
 			return ("Right");
 		/* Also check left border. */
-		if ((window_pane_is_floating(wp) || separate) && px == bdr_left)
+		if ((window_pane_is_floating_and_unzoomed(wp) || separate) &&
+		    px == bdr_left) {
 			return ("Left");
+		}
 	}
 
 	/* Include the scrollbar in floating pane borders. */
-	if (window_pane_is_floating(fwp))
+	if (window_pane_is_floating_and_unzoomed(fwp))
 		right_limit = bdr_right;
 	else
 		right_limit = fwp->xoff + fwp->sx;
 	if (px >= bdr_left && px <= right_limit) {
 		/* Cells beside floating bottom corners also resize. */
-		if (py == bdr_bottom && window_pane_is_floating(fwp)) {
+		if (py == bdr_bottom &&
+		    window_pane_is_floating_and_unzoomed(fwp)) {
 			if (px == bdr_left + 1)
 				return ("Left");
 			if (px == bdr_right - 1)
@@ -925,12 +928,16 @@ server_client_check_mouse_in_pane(struct window_pane *wp, int px, int py,
 	struct style_range	*sr;
 	int			 pane_status, sb_w, sb_pad, separate;
 	int			 pane_status_line, sl_top, sl_bottom;
-	int			 bdr_left;
+	int			 bdr_left, has_border;
 	int			 sb_start, sb_end, sb_overlay;
 
 	pane_status = window_pane_get_pane_status(wp);
 	sb_overlay = window_pane_scrollbar_overlay(wp);
 	separate = window_border_type_is_separate(w);
+	has_border = separate;
+	if (window_pane_is_floating_and_unzoomed(wp) &&
+	    window_pane_get_pane_lines(wp) != PANE_LINES_NONE)
+		has_border = 1;
 
 	if (window_pane_scrollbar_visible(wp)) {
 		sb_w = wp->scrollbar_style.width;
@@ -1006,8 +1013,7 @@ server_client_check_mouse_in_pane(struct window_pane *wp, int px, int py,
 				return (KEYC_MOUSE_LOCATION_SCROLLBAR_SLIDER);
 			} else /* py > sl_bottom */
 				return (KEYC_MOUSE_LOCATION_SCROLLBAR_DOWN);
-		} else if ((separate || (window_pane_is_floating(wp) &&
-		    window_pane_get_pane_lines(wp) != PANE_LINES_NONE)) &&
+		} else if (has_border &&
 		    (px == bdr_left ||
 		    py == wp->yoff - 1 ||
 		    py == wp->yoff + (int)wp->sy)) {
@@ -1018,7 +1024,7 @@ server_client_check_mouse_in_pane(struct window_pane *wp, int px, int py,
 				*side = "Top";
 			else
 				*side = "Bottom";
-			if (!window_pane_is_floating(wp) &&
+			if (!window_pane_is_floating_and_unzoomed(wp) &&
 			    server_client_outer_border(w, *side, px, py))
 				*side = NULL;
 			goto border;
@@ -1042,7 +1048,7 @@ server_client_check_mouse_in_pane(struct window_pane *wp, int px, int py,
 		}
 		if (*side != NULL) {
 			/* Tiled borders on the edge cannot be dragged. */
-			if (!window_pane_is_floating(bwp) &&
+			if (!window_pane_is_floating_and_unzoomed(bwp) &&
 			    server_client_outer_border(w, *side, px, py))
 				*side = NULL;
 			goto border;
