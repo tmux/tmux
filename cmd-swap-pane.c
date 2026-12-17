@@ -1,4 +1,4 @@
-/* $OpenBSD: cmd-swap-pane.c,v 1.59 2026/12/15 14:44:09 nicm Exp $ */
+/* $OpenBSD: cmd-swap-pane.c,v 1.60 2026/12/17 10:46:27 nicm Exp $ */
 
 /*
  * Copyright (c) 2009 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -184,6 +184,10 @@ cmd_swap_pane_exec(struct cmd *self, struct cmdq_item *item)
 			window_set_active_pane(dst_w, src_wp, 1);
 	}
 	if (src_w != dst_w) {
+		if (src_w->modal_last == src_wp)
+			src_w->modal_last = NULL;
+		if (dst_w->modal_last == dst_wp)
+			dst_w->modal_last = NULL;
 		window_pane_stack_remove(&src_w->last_panes, src_wp);
 		window_pane_stack_remove(&dst_w->last_panes, dst_wp);
 		colour_palette_from_option(&src_wp->palette, src_wp->options);
