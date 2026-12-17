@@ -1,4 +1,4 @@
-/* $OpenBSD: grid.c,v 1.178 2026/12/10 11:51:43 nicm Exp $ */
+/* $OpenBSD: grid.c,v 1.179 2026/12/17 10:16:30 nicm Exp $ */
 
 /*
  * Copyright (c) 2008 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -1444,6 +1444,28 @@ grid_string_cells(struct grid *gd, u_int px, u_int py, u_int nx,
 			off += codelen;
 		}
 		memcpy(buf + off, data, size);
+		off += size;
+	}
+
+	if ((flags & GRID_STRING_EMPTY_CELLS) &&
+	    (~flags & GRID_STRING_TRIM_SPACES) &&
+	    end < px + nx) {
+		if (lastgc != NULL && (flags & GRID_STRING_WITH_SEQUENCES)) {
+			memcpy(&gc, &grid_default_cell, sizeof gc);
+			grid_string_cells_code(*lastgc, &gc, code, sizeof code,
+			    flags, s, &has_link);
+			memcpy(*lastgc, &gc, sizeof **lastgc);
+			codelen = strlen(code);
+		} else
+			codelen = 0;
+		size = px + nx - (end > px ? end : px);
+		while (len < off + codelen + size + 1) {
+			buf = xreallocarray(buf, 2, len);
+			len *= 2;
+		}
+		memcpy(buf + off, code, codelen);
+		off += codelen;
+		memset(buf + off, ' ', size);
 		off += size;
 	}
 
