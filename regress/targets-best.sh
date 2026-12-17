@@ -1,6 +1,6 @@
 #!/bin/sh
 
-# A , prefix picks the best of several windows with the same name: the
+# A ~ prefix picks the best of several windows with the same name: the
 # current window, then the most recently used, then the lowest index. Without
 # it, more than one match is an error.
 
@@ -40,25 +40,29 @@ if $TMUX select-window -t test:vim 2>/dev/null; then
 fi
 
 # No match has been used, so the lowest index.
-check test:,vim 1
+check test:~vim 1
 
 # The most recently used match.
 check test:3 3
 check test:0 0
-check test:,vim 3
+check test:~vim 3
 check test:2 2
 check test:0 0
-check test:,vim 2
+check test:~vim 2
 check test:0 0
-check test:=,vim 2
+check test:~=vim 2
 check test:0 0
-check test:,vi 2
+check test:~vi 2
 check test:0 0
-check 'test:,v*' 2
+check 'test:~v*' 2
 
 # The current window if it matches.
 check test:3 3
-check test:,vim 3
-check test:,sh 0
+check test:~vim 3
+check test:~sh 0
+
+# After =, ~ is part of the name.
+$TMUX new-window -d -t test:4 -n '~vim' || exit 1
+check test:=~vim 4
 
 exit 0

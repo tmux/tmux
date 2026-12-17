@@ -46,7 +46,7 @@ static int	cmd_find_get_pane_with_window(struct cmd_find_state *,
 		    const char *);
 
 /* Prefix to pick the best of several matching windows rather than fail. */
-#define CMD_FIND_BEST_PREFIX ','
+#define CMD_FIND_BEST_PREFIX '~'
 
 static const char *cmd_find_session_table[][2] = {
 	{ NULL, NULL }
@@ -1146,13 +1146,13 @@ cmd_find_target(struct cmd_find_state *fs, struct cmdq_item *item,
 		session++;
 		fs->flags |= CMD_FIND_EXACT_SESSION;
 	}
-	if (window != NULL && *window == '=') {
-		window++;
-		fs->flags |= CMD_FIND_EXACT_WINDOW;
-	}
 	if (window != NULL && *window == CMD_FIND_BEST_PREFIX) {
 		window++;
 		fs->flags |= CMD_FIND_BEST_WINDOW;
+	}
+	if (window != NULL && *window == '=') {
+		window++;
+		fs->flags |= CMD_FIND_EXACT_WINDOW;
 	}
 
 	/* Empty is the same as NULL. */
