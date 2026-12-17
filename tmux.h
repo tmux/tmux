@@ -2321,6 +2321,23 @@ RB_HEAD(client_files, client_file);
 /* Maximum time to be pasting. */
 #define CLIENT_PASTE_TIME_LIMIT 5
 
+#define BRACKET_PASTE_START "\033[200~"
+#define BRACKET_PASTE_END   "\033[201~"
+
+enum client_paste_target {
+	CLIENT_PASTE_NONE,
+	CLIENT_PASTE_STATUS,
+	CLIENT_PASTE_PANE_PROMPT,
+	CLIENT_PASTE_POPUP,
+	CLIENT_PASTE_PANE
+};
+
+struct prompt_paste {
+	uint64_t	id;
+	int		stopped;
+	int		changed;
+};
+
 /* Prompt type. */
 #define PROMPT_NTYPES 2
 enum prompt_type {
@@ -2541,6 +2558,9 @@ struct client {
 	struct key_table	*keytable;
 	key_code		 last_key;
 	time_t			 paste_time;
+	enum client_paste_target paste_target;
+	struct prompt_paste	 paste_prompt;
+	u_int			 paste_prompt_pane;
 
 	int			 message_ignore_keys;
 	int			 message_ignore_styles;
@@ -3620,7 +3640,8 @@ void	 prompt_free(struct prompt *);
 void	 prompt_incremental_start(struct prompt *);
 void	 prompt_set_cursor(struct prompt *, struct screen *);
 void	 prompt_draw(struct prompt *, struct prompt_draw_data *);
-enum prompt_key_result prompt_key(struct prompt *, key_code, int *);
+enum prompt_key_result prompt_key(struct prompt *, key_code,
+	     struct prompt_paste *, int *);
 enum prompt_key_result prompt_mouse(struct prompt *, u_int, u_int, u_int,
 	     int *);
 void	 prompt_update(struct prompt *, const char *, const char *);
@@ -4004,8 +4025,8 @@ void		 window_pane_reset_mode_all(struct window_pane *);
 int		 window_pane_key(struct window_pane *, struct client *,
 		     struct session *, struct winlink *, key_code,
 		     struct mouse_event *);
-void		 window_pane_paste(struct window_pane *, key_code, char *,
-		     size_t);
+void		 window_pane_paste(struct window_pane *, key_code,
+		     const char *, size_t);
 void		 window_pane_set_prompt(struct window_pane *, struct client *,
 		     struct cmd_find_state *, const char *, const char *,
 		     status_prompt_input_cb, prompt_free_cb, void *, int,

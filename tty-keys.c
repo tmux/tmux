@@ -257,10 +257,6 @@ static const struct tty_default_key_raw tty_default_raw_keys[] = {
 	{ "\033[I", KEYC_FOCUS_IN },
 	{ "\033[O", KEYC_FOCUS_OUT },
 
-	/* Paste keys. */
-	{ "\033[200~", KEYC_PASTE_START|KEYC_IMPLIED_META },
-	{ "\033[201~", KEYC_PASTE_END|KEYC_IMPLIED_META },
-
 	/* Extended keys. */
 	{ "\033[1;5Z", '\011'|KEYC_CTRL|KEYC_SHIFT },
 
@@ -662,6 +658,15 @@ tty_keys_partial_paste_end(const char *buf, size_t len)
 	return (memcmp(buf, paste_end, len) == 0);
 }
 
+/* Compare a complete or partial bracketed paste marker. */
+static int
+tty_keys_paste_match(const char *buf, size_t len, const char *marker)
+{
+	if (len > sizeof BRACKET_PASTE_END - 1)
+		len = sizeof BRACKET_PASTE_END - 1;
+	return (memcmp(buf, marker, len) == 0);
+}
+
 /*
  * Look for a terminal reply, mouse event or extended key. These sequences
  * carry their own modifiers, so none can follow an Escape as a Meta prefix.
@@ -697,6 +702,32 @@ tty_keys_reply(struct tty *tty, const char *buf, size_t len,
 	return (tty_keys_extended_key(tty, buf, len, &kp->size, &kp->key));
 }
 
+/* Look up a complete or partial multibyte character. */
+static int
+tty_keys_utf8(struct tty *tty, const char *buf, size_t len,
+    struct tty_key_parse *kp, int expired)
+{
+	struct utf8_data	 ud;
+	enum utf8_state		 more;
+	utf8_char		 uc;
+	u_int			 i;
+
+	more = utf8_open(&ud, (u_char)*buf);
+	if (more != UTF8_MORE)
+		return (-1);
+	for (i = 1; i < ud.size && i < len && more == UTF8_MORE; i++)
+		more = utf8_append(&ud, (u_char)buf[i]);
+	if (more == UTF8_MORE)
+		return (expired ? -1 : 1);
+	if (more != UTF8_DONE || utf8_from_data(&ud, &uc) != UTF8_DONE)
+		return (-1);
+	kp->size = ud.size;
+	kp->key = uc;
+	log_debug("%s: UTF-8 key %.*s %#llx", tty->client->name, (int)ud.size,
+	    ud.data, kp->key);
+	return (0);
+}
+
 /* Look up part of the next key. */
 static int
 tty_keys_next1(struct tty *tty, const char *buf, size_t len,
@@ -704,15 +735,38 @@ tty_keys_next1(struct tty *tty, const char *buf, size_t len,
 {
 	struct client		*c = tty->client;
 	struct tty_key		*tk, *tk1;
-	struct utf8_data	 ud;
-	enum utf8_state		 more;
-	utf8_char		 uc;
-	u_int			 i;
 	key_code		 key;
+	int			 paste = !!(c->flags & CLIENT_BRACKETPASTE), n;
 
 	log_debug("%s: next key is %zu (%.*s) (expired=%d)", c->name, len,
 	    (int)len, buf, expired);
 	memset(kp, 0, sizeof *kp);
+
+	/* Paste markers take precedence over user-keys. */
+	if ((!paste && tty_keys_paste_match(buf, len, BRACKET_PASTE_START)) ||
+	    tty_keys_paste_match(buf, len, BRACKET_PASTE_END)) {
+		if (len >= sizeof BRACKET_PASTE_END - 1) {
+			if (buf[4] == '0')
+				kp->key = KEYC_PASTE_START;
+			else
+				kp->key = KEYC_PASTE_END;
+			kp->size = sizeof BRACKET_PASTE_END - 1;
+			kp->flags |= TTY_KEY_PARSE_NO_META;
+			return (0);
+		}
+		if (!expired)
+			return (1);
+	}
+
+	/* In a paste only the end marker and UTF-8 need decoding. */
+	if (paste) {
+		n = tty_keys_utf8(tty, buf, len, kp, expired);
+		if (n != -1)
+			return (n);
+		kp->key = (u_char)*buf < 0x80 ? (u_char)*buf : KEYC_UNKNOWN;
+		kp->size = 1;
+		return (0);
+	}
 
 	/* Is this a terminal reply, mouse event or extended key? */
 	switch (tty_keys_reply(tty, buf, len, kp)) {
@@ -755,30 +809,7 @@ tty_keys_next1(struct tty *tty, const char *buf, size_t len,
 	if (tk != NULL && !expired)
 		return (1);
 
-	/* Is this valid UTF-8? */
-	more = utf8_open(&ud, (u_char)*buf);
-	if (more == UTF8_MORE) {
-		kp->size = ud.size;
-		if (len < ud.size) {
-			if (!expired)
-				return (1);
-			return (-1);
-		}
-		for (i = 1; i < ud.size; i++)
-			more = utf8_append(&ud, (u_char)buf[i]);
-		if (more != UTF8_DONE)
-			return (-1);
-
-		if (utf8_from_data(&ud, &uc) != UTF8_DONE)
-			return (-1);
-		kp->key = uc;
-
-		log_debug("%s: UTF-8 key %.*s %#llx", c->name, (int)ud.size,
-		    ud.data, kp->key);
-		return (0);
-	}
-
-	return (-1);
+	return (tty_keys_utf8(tty, buf, len, kp, expired));
 }
 
 /* Apply a complete terminal reply. */
@@ -809,6 +840,26 @@ tty_keys_apply(struct tty *tty, const char *buf, struct tty_key_parse *kp)
 	}
 }
 
+/* Pass a key and the bytes it came from to the client. */
+static void
+tty_keys_send(struct tty *tty, key_code key, const struct mouse_event *m,
+    const char *buf, size_t len)
+{
+	struct key_event	*event;
+
+	event = xcalloc(1, sizeof *event);
+	event->key = key;
+	if (m != NULL)
+		memcpy(&event->m, m, sizeof event->m);
+	event->buf = xmalloc(len);
+	event->len = len;
+	memcpy(event->buf, buf, len);
+	if (!server_client_handle_key(tty->client, event)) {
+		free(event->buf);
+		free(event);
+	}
+}
+
 /* Process at least one key in the buffer. Return 0 if no keys present. */
 int
 tty_keys_next(struct tty *tty)
@@ -821,7 +872,6 @@ tty_keys_next(struct tty *tty)
 	int			 delay, expired = 0, n;
 	key_code		 key, onlykey;
 	struct tty_key_parse	 kp;
-	struct key_event	*event;
 	time_t			 t;
 
 	/* Get key buffer. */
@@ -993,16 +1043,25 @@ complete_key:
 		evtimer_del(&tty->key_timer);
 	tty->flags &= ~TTY_TIMER;
 
+	/* Inside a paste, every key is text until the end marker. */
+	if (c->flags & CLIENT_BRACKETPASTE) {
+		if (kp.key == KEYC_PASTE_END)
+			c->flags &= ~CLIENT_BRACKETPASTE;
+		tty_keys_send(tty, kp.key|KEYC_PASTE, NULL, buf, kp.size);
+		goto drain;
+	}
+
 	/* Apply terminal replies and mouse state. */
 	tty_keys_apply(tty, buf, &kp);
 
 	/* Check for bracketed paste. */
-	if ((kp.key & KEYC_MASK_KEY) == KEYC_PASTE_START) {
+	if (kp.key == KEYC_PASTE_START) {
 		c->flags &= ~CLIENT_ASSUMEPASTE;
 		c->flags |= CLIENT_BRACKETPASTE;
 		c->paste_time = time(NULL);
-	} else if ((kp.key & KEYC_MASK_KEY) == KEYC_PASTE_END)
-		c->flags &= ~CLIENT_BRACKETPASTE;
+		tty_keys_send(tty, kp.key|KEYC_PASTE, NULL, buf, kp.size);
+		goto drain;
+	}
 
 	/* Check for focus events. */
 	if (kp.key == KEYC_FOCUS_OUT) {
@@ -1015,26 +1074,10 @@ complete_key:
 		window_update_focus(c->session->curw->window);
 	}
 
-	/* Fire the key. */
-	if (kp.key != KEYC_UNKNOWN) {
-		event = xcalloc(1, sizeof *event);
-		event->key = kp.key;
-		memcpy(&event->m, &kp.m, sizeof event->m);
+	if (kp.key != KEYC_UNKNOWN)
+		tty_keys_send(tty, kp.key, &kp.m, buf, kp.size);
 
-		if ((c->flags & CLIENT_BRACKETPASTE) && !KEYC_IS_PASTE(kp.key))
-			event->key |= KEYC_PASTE;
-
-		event->buf = xmalloc(kp.size);
-		event->len = kp.size;
-		memcpy (event->buf, buf, event->len);
-
-		if (!server_client_handle_key(c, event)) {
-			free(event->buf);
-			free(event);
-		}
-	}
-
-	/* Remove data from buffer. */
+drain:
 	evbuffer_drain(tty->in, kp.size);
 
 	return (1);

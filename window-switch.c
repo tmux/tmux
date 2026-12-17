@@ -713,7 +713,7 @@ window_switch_key(struct window_mode_entry *wme, struct client *c,
 	}
 
 	if (data->prompt != NULL) {
-		result = prompt_key(data->prompt, key, &redraw);
+		result = prompt_key(data->prompt, key, NULL, &redraw);
 		if (redraw) {
 			window_switch_draw_screen(wme);
 			wp->flags |= PANE_REDRAW;

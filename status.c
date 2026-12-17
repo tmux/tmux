@@ -924,7 +924,8 @@ status_prompt_key(struct client *c, key_code key, struct mouse_event *m)
 		status_message_area(c, &ax, &aw);
 		result = prompt_mouse(c->prompt, m->x, ax, aw, &redraw);
 	} else
-		result = prompt_key(c->prompt, key, &redraw);
+		result = prompt_key(c->prompt, key,
+		    (key & KEYC_PASTE) ? &c->paste_prompt : NULL, &redraw);
 	if (redraw && c->prompt != NULL)
 		c->flags |= CLIENT_REDRAWSTATUS;
 	if (c->prompt != NULL && prompt_closed(c->prompt))

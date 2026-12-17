@@ -1552,7 +1552,7 @@ mode_tree_key(struct mode_tree_data *mtd, struct client *c, key_code *key,
 					result = PROMPT_KEY_NOT_HANDLED;
 			}
 		} else
-			result = prompt_key(prompt, *key, &redraw);
+			result = prompt_key(prompt, *key, NULL, &redraw);
 		if (mtd->dead) {
 			mode_tree_remove_ref(mtd);
 			*key = KEYC_NONE;
