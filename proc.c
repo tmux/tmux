@@ -1,4 +1,4 @@
-/* $OpenBSD: proc.c,v 1.32 2026/08/04 13:16:03 claudio Exp $ */
+/* $OpenBSD: proc.c,v 1.33 2026/12/17 09:36:05 nicm Exp $ */
 
 /*
  * Copyright (c) 2015 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -57,6 +57,7 @@ struct tmuxpeer {
 	struct event	 event;
 	uid_t		 uid;
 	gid_t		 gid;
+	int		 version;
 
 	int		 flags;
 #define PEER_BAD 0x1
@@ -133,12 +134,16 @@ peer_check_version(struct tmuxpeer *peer, struct imsg *imsg)
 	int	version;
 
 	version = imsg->hdr.peerid & 0xff;
+	if (peer->version == -1) {
+		peer->version = version;
+		log_debug("peer %p protocol version %d", peer, version);
+		if (imsg->hdr.type == MSG_HELLO && version >= 8)
+			return (0);
+	}
 	if (imsg->hdr.type != MSG_VERSION && version != PROTOCOL_VERSION) {
 		log_debug("peer %p bad version %d", peer, version);
-
 		proc_send(peer, MSG_VERSION, -1, NULL, 0);
 		peer->flags |= PEER_BAD;
-
 		return (-1);
 	}
 	return (0);
@@ -301,6 +306,7 @@ proc_add_peer(struct tmuxproc *tp, int fd,
 
 	peer = xcalloc(1, sizeof *peer);
 	peer->parent = tp;
+	peer->version = -1;
 
 	peer->dispatchcb = dispatchcb;
 	peer->arg = arg;

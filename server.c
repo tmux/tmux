@@ -1,4 +1,4 @@
-/* $OpenBSD: server.c,v 1.218 2026/12/11 08:56:41 nicm Exp $ */
+/* $OpenBSD: server.c,v 1.219 2026/12/17 09:36:05 nicm Exp $ */
 
 /*
  * Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -250,6 +250,8 @@ server_start(struct tmuxproc *client, uint64_t flags, struct event_base *base,
 			exit(1);
 		}
 	}
+	if ((~flags & CLIENT_NOFORK) && c == NULL)
+		exit(1);
 
 	evtimer_set(&server_ev_tidy, server_tidy_event, NULL);
 	evtimer_add(&server_ev_tidy, &tv);
@@ -404,6 +406,8 @@ server_accept(int fd, short events, __unused void *data)
 		return;
 	}
 	c = server_client_create(newfd);
+	if (c == NULL)
+		return;
 	if (!server_acl_join(c)) {
 		c->exit_message = xstrdup("access not allowed");
 		c->retval = 1;
