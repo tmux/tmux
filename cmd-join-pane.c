@@ -1,4 +1,4 @@
-/* $OpenBSD: cmd-join-pane.c,v 1.87 2026/12/18 10:45:15 nicm Exp $ */
+/* $OpenBSD: cmd-join-pane.c,v 1.88 2026/12/18 10:49:01 nicm Exp $ */
 
 /*
  * Copyright (c) 2011 George Nachman <tmux@georgester.com>
@@ -19,7 +19,6 @@
 
 #include <sys/types.h>
 
-#include <paths.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
@@ -193,16 +192,22 @@ cmd_join_pane_place(struct cmdq_item *item, struct window_pane *wp,
 
 static enum cmd_retval
 cmd_join_pane_move(struct cmdq_item *item, struct args *args,
-    struct winlink *wl, struct window_pane *wp)
+    struct window_pane *wp)
 {
-	struct window		*w = wl->window;
+	struct window		*w = wp->window;
 	struct layout_cell	*lc = wp->layout_cell;
 	const char		*errstr, *argval;
 	const char		 flags[] = { 'U', 'D', 'L', 'R' };
 	char			*cause = NULL, flag;
 	int			 xoff = lc->g.xoff, yoff = lc->g.yoff, adjust;
 	u_int			 i;
-	enum pane_lines		 lines = window_pane_get_pane_lines(wp);
+	enum pane_lines		 lines;
+
+	if (wp->flags & PANE_ZOOMED) {
+		cmdq_error(item, "pane is zoomed");
+		return (CMD_RETURN_ERROR);
+	}
+	lines = window_pane_get_pane_lines(wp);
 
 	if (args_has(args, 'X')) {
 		xoff = args_percentage_and_expand(args, 'X', -(int)w->sx,
@@ -579,7 +584,7 @@ cmd_join_pane_exec(struct cmd *self, struct cmdq_item *item)
 				return (cmd_join_pane_place(item, dst_wp, s));
 			if ((s = args_get(args, 'z')) != NULL)
 				return (cmd_join_pane_zindex(item, dst_wp, s));
-			return (cmd_join_pane_move(item, args, dst_wl, dst_wp));
+			return (cmd_join_pane_move(item, args, dst_wp));
 		}
 	}
 
