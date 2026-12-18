@@ -1,4 +1,4 @@
-/* $OpenBSD: screen-redraw.c,v 1.177 2026/12/11 08:56:41 nicm Exp $ */
+/* $OpenBSD: screen-redraw.c,v 1.178 2026/12/17 10:44:34 nicm Exp $ */
 
 /*
  * Copyright (c) 2026 Nicholas Marriott <nicholas.marriott@gmail.com>

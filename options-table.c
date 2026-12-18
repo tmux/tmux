@@ -1,4 +1,4 @@
-/* $OpenBSD: options-table.c,v 1.265 2026/12/11 15:21:45 nicm Exp $ */
+/* $OpenBSD: options-table.c,v 1.266 2026/12/16 09:36:39 nicm Exp $ */
 
 /*
  * Copyright (c) 2011 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -1325,8 +1325,9 @@ const struct options_table_entry options_table[] = {
 	{ .name = "prompt-completion-format",
 	  .type = OPTIONS_TABLE_STRING,
 	  .scope = OPTIONS_TABLE_SESSION,
-	  .default_str = "#[dim]#{q/e:completion_prefix}"
-			 "#[default,bold,underscore]#{q/e:completion_suffix}",
+	  .default_str = "#[dim]#{?is_selected,#[reverse],}"
+			 "#{q/e:completion_prefix}#[default,bold,underscore]"
+			 "#{?is_selected,#[reverse],}#{q/e:completion_suffix}",
 	  .text = "Format of each inline command prompt completion."
 	},
 

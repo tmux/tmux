@@ -96,7 +96,7 @@ listed_names()
 	$TMUX2 capture-pane -p -t outer | awk '/^client-[0-9]+/ { print $1 }'
 }
 
-$TMUX new -d -s wf || fail "new-session failed"
+$TMUX new -d -s wf -n initial || fail "new-session failed"
 
 $TMUX wait-for wf-list &
 list_pid=$!
@@ -179,7 +179,7 @@ grep '^value=4$' "$verbose_file" >/dev/null ||
 grep '^_hook_monitor=' "$verbose_file" >/dev/null &&
 	fail "verbose wait-for -E printed private payload"
 
-$TMUX new -d -s wf2 || fail "new-session wf2 failed"
+$TMUX new -d -s wf2 -n initial || fail "new-session wf2 failed"
 
 $TMUX wait-for -E window-renamed \; wait-for -S wf-renamed &
 renamed_pid=$!

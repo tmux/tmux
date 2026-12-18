@@ -1,4 +1,4 @@
-/* $OpenBSD: window-visible.c,v 1.7 2026/11/21 16:37:00 nicm Exp $ */
+/* $OpenBSD: window-visible.c,v 1.8 2026/12/17 10:44:34 nicm Exp $ */
 
 /*
  * Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>

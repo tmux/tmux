@@ -1,4 +1,4 @@
-/* $OpenBSD: cmd-split-window.c,v 1.158 2026/12/15 14:44:09 nicm Exp $ */
+/* $OpenBSD: cmd-split-window.c,v 1.159 2026/12/17 15:59:07 nicm Exp $ */
 
 /*
  * Copyright (c) 2009 Nicholas Marriott <nicholas.marriott@gmail.com>
