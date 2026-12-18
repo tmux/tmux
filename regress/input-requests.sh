@@ -3,10 +3,10 @@
 # Verify palette and clipboard payload delivery with both OSC terminators,
 # fragmented replies and a separate Escape before the reply. Invalid payloads
 # must leave the request pending for a subsequent valid reply. Check that
-# foreground and background reports update the colours queried by a pane, and
-# that queued local replies stay ordered behind pending requests and flush
-# when requests complete, expire, are discarded, or are cancelled across one
-# or more clients.
+# foreground and background reports update the colours queried by a pane, that
+# queued local replies stay ordered behind pending requests and flush when
+# requests complete, expire, are discarded, or are cancelled across one or more
+# clients, and that palette and clipboard replies do not discard each other.
 
 PATH=/bin:/usr/bin
 TERM=screen
@@ -41,6 +41,7 @@ def attach():
     return pid, fd
 
 def read_until(fd, needle, timeout=5):
+    needles = needle if isinstance(needle, tuple) else (needle,)
     end = time.time() + timeout
     data = b""
     while time.time() < end:
@@ -53,7 +54,7 @@ def read_until(fd, needle, timeout=5):
             if chunk == b"":
                 continue
             data += chunk
-            if needle in data:
+            if all(n in data for n in needles):
                 return data
     raise RuntimeError("did not see terminal request %r in %r" %
         (needle, data))
@@ -69,7 +70,7 @@ def drain(fd):
         except (BlockingIOError, OSError):
             return
 
-def wait_file(path, length, timeout=5):
+def wait_file(path, length, timeout=5, interval=0.05):
     end = time.time() + timeout
     while time.time() < end:
         try:
@@ -79,7 +80,7 @@ def wait_file(path, length, timeout=5):
                 return data
         except FileNotFoundError:
             pass
-        time.sleep(0.05)
+        time.sleep(interval)
     return b""
 
 def respawn(command, output):
@@ -245,9 +246,9 @@ try:
         os.write(fd, b"Z")
         wait_pane(b"Z", ("queued-discard",))
 
-        # An unmatched reply discards every request on this client. Both
-        # panes must get their queued DA1 between the two ordinary keys,
-        # before the client answers either pane's query.
+        # An unmatched palette reply discards every palette request on this
+        # client. Both panes must get their queued DA1 between the two
+        # ordinary keys, before the client answers either pane's query.
         expected = b"A" + da1 + b"Z"
         second_output = os.path.join(directory, "second-reply")
         run("set-window-option", "-t", "requests:0", "synchronize-panes", "on")
@@ -379,6 +380,40 @@ try:
                 os.waitpid(pid2, 0)
             if fd2 is not None:
                 os.close(fd2)
+
+        # Replies only match requests of the same type, so an out-of-order
+        # reply for one protocol must leave earlier requests of another type
+        # pending and wait behind them in original VT-stream order.
+        osc4_reply = b"\033]4;99;rgb:0101/0202/0303\033\\"
+        osc52_reply = b"\033]52;c;UmVxdWVzdA==\033\\"
+        cases = [
+            ("osc52-then-osc4",
+                "\\033]52;c;?\\033\\\\\\033]4;99;?\\033\\\\\\033[c",
+                osc4_reply, osc52_reply, osc52_reply + osc4_reply + da1),
+            ("osc52-da1-osc4-da1",
+                "\\033]52;c;?\\033\\\\\\033[c"
+                "\\033]4;99;?\\033\\\\\\033[c",
+                osc4_reply, osc52_reply,
+                osc52_reply + da1 + osc4_reply + da1),
+            ("osc4-then-osc52",
+                "\\033]4;99;?\\033\\\\\\033]52;c;?\\033\\\\\\033[c",
+                osc52_reply, osc4_reply, osc4_reply + osc52_reply + da1),
+        ]
+        for name, seq, first_reply, second_reply, expected in cases:
+            expected = b"AB" + expected + b"Z"
+            respawn("stty raw -echo min 1 time 50; printf '%s'; "
+                "dd bs=1 count=%d 2>/dev/null >%s; exec cat -v" %
+                (seq, len(expected), shlex.quote(output)), output)
+            read_until(fd, (b"]52;", b"\033]4;99;?\033\\"))
+            run("send-keys", "-t", "requests:0", "A")
+            os.write(fd, first_reply + b"B")
+            got = wait_file(output, 2, interval=0.01)
+            assert got == b"AB", (name, b"AB", got)
+            os.write(fd, second_reply + b"Z")
+            got = wait_file(output, len(expected))
+            assert got == expected, (name, expected, got)
+            os.write(fd, b"X")
+            wait_pane(b"X", (name,))
 finally:
     cleanup(pid)
     os.close(fd)

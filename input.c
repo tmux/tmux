@@ -4169,8 +4169,9 @@ input_request_reply(struct client *c, enum input_request_type type, void *data)
 	char					*reply = NULL;
 
 	TAILQ_FOREACH_SAFE(ir, &c->input_requests, centry, ir1) {
-		if (ir->type == type &&
-		    (type != INPUT_REQUEST_PALETTE || pd->idx == ir->idx)) {
+		if (ir->type != type)
+			continue;
+		if (type != INPUT_REQUEST_PALETTE || pd->idx == ir->idx) {
 			found = ir;
 			break;
 		}
