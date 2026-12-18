@@ -148,7 +148,7 @@ cmd_list_panes_window(struct cmd *self, struct session *s, struct winlink *wl,
 	for (i = 0; i < n; i++) {
 		wp = l[i];
 		ft = format_create(cmdq_get_client(item), item, FORMAT_NONE, 0);
-		format_add(ft, "line", "%u", n);
+		format_add(ft, "line", "%u", i);
 		format_defaults(ft, c, s, wl, wp);
 
 		if (filter != NULL) {
