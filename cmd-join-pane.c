@@ -1,4 +1,4 @@
-/* $OpenBSD: cmd-join-pane.c,v 1.86 2026/12/15 14:44:09 nicm Exp $ */
+/* $OpenBSD: cmd-join-pane.c,v 1.88 2026/12/18 10:49:01 nicm Exp $ */
 
 /*
  * Copyright (c) 2011 George Nachman <tmux@georgester.com>
@@ -574,11 +574,9 @@ cmd_join_pane_exec(struct cmd *self, struct cmdq_item *item)
 				cmdq_error(item, "pane is not floating");
 				return (CMD_RETURN_ERROR);
 			}
-			s = args_get(args, 'P');
-			if (s != NULL)
+			if ((s = args_get(args, 'P')) != NULL)
 				return (cmd_join_pane_place(item, dst_wp, s));
-			s = args_get(args, 'z');
-			if (s != NULL)
+			if ((s = args_get(args, 'z')) != NULL)
 				return (cmd_join_pane_zindex(item, dst_wp, s));
 			return (cmd_join_pane_move(item, args, dst_wp));
 		}
