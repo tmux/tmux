@@ -79,6 +79,9 @@ struct screen_write_citem;
 struct screen_write_cline;
 struct screen_write_ctx;
 struct session;
+struct tty_clipboard_data;
+struct tty_clipboard_query;
+struct tty_clipboard_waiter;
 struct tty_ctx;
 struct tty_code;
 struct tty_key;
@@ -1341,26 +1344,6 @@ struct window_mode_entry {
 	TAILQ_ENTRY(window_mode_entry)	 entry;
 };
 
-/* Type of request to client. */
-enum input_request_type {
-	INPUT_REQUEST_PALETTE,
-	INPUT_REQUEST_CLIPBOARD,
-	INPUT_REQUEST_QUEUE
-};
-
-/* Palette request reply data. */
-struct input_request_palette_data {
-	int	idx;
-	int	c;
-};
-
-/* Clipboard request reply data. */
-struct input_request_clipboard_data {
-	char	*buf;
-	size_t	 len;
-	char	 clip;
-};
-
 /* Request sent to client on behalf of pane. */
 TAILQ_HEAD(input_requests, input_request);
 
@@ -1927,11 +1910,20 @@ struct tty_style_ctx {
 /* Maximum reported terminal size. */
 #define CLIENT_MAX_TERM_SIZE 10000
 
+/* Clipboard queries sent to client terminal. */
+TAILQ_HEAD(tty_clipboard_queries, tty_clipboard_query);
+struct tty_clipboard_data {
+	const char	*buf;
+	size_t		 len;
+	char		 clip;
+};
+
 /* Client terminal. */
 struct tty {
 	struct client	*client;
 	struct event	 start_timer;
 	struct event	 clipboard_timer;
+	struct tty_clipboard_queries clipboard_queries;
 	char		*program_status_last;
 	time_t		 last_requests;
 
@@ -3149,7 +3141,12 @@ int	tty_fake_bce(const struct tty *, const struct grid_cell *, u_int);
 void	tty_clear_line(struct tty *, const struct grid_cell *,
 	    const struct tty_style_ctx *, u_int, u_int, u_int, int);
 void	tty_repeat_space(struct tty *, u_int);
+typedef int (*tty_clipboard_cb)(void *, const struct tty_clipboard_data *);
 void	tty_clipboard_query(struct tty *);
+struct tty_clipboard_waiter *tty_clipboard_request(struct tty *, char,
+	    const struct tty_clipboard_waiter *, int, tty_clipboard_cb, void *);
+void	tty_clipboard_drop_waiter(struct tty_clipboard_waiter *);
+void	tty_clipboard_reply(struct tty *, const char *, size_t, char);
 void	tty_putcode(struct tty *, enum tty_code_code);
 void	tty_putcode_i(struct tty *, enum tty_code_code, int);
 void	tty_putcode_ii(struct tty *, enum tty_code_code, int, int);
@@ -3651,6 +3648,7 @@ void	 recalculate_sizes_now(int);
 
 /* input.c */
 #define INPUT_BUF_DEFAULT_SIZE 1048576
+#define INPUT_REQUEST_TIMEOUT 500
 struct input_ctx *input_init(struct window_pane *, struct colour_palette *);
 void	 input_free(struct input_ctx *);
 void	 input_reset(struct input_ctx *, int);
@@ -3661,7 +3659,7 @@ void	 input_parse_screen(struct input_ctx *, struct screen *,
 	     screen_write_init_ctx_cb, void *, const u_char *, size_t);
 void	 input_reply(struct input_ctx *, const char *, ...) printflike(2, 3);
 void	 input_set_buffer_size(size_t);
-void	 input_request_reply(struct client *, enum input_request_type, void *);
+void	 input_request_palette_reply(struct client *, int, int);
 void	 input_cancel_requests(struct client *);
 
 /* input-key.c */
