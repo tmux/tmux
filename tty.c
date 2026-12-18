@@ -1,4 +1,4 @@
-/* $OpenBSD: tty.c,v 1.518 2026/12/14 14:42:22 nicm Exp $ */
+/* $OpenBSD: tty.c,v 1.519 2026/12/18 08:26:47 nicm Exp $ */
 
 /*
  * Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -1332,9 +1332,7 @@ tty_clear_line(struct tty *tty, const struct grid_cell *gc,
     int wrapped)
 {
 	struct client		*c = tty->client;
-	struct grid_cell	 blank;
 	enum tty_code_code	 code;
-	int			 fg = tty->cell.fg;
 
 	log_debug("%s: %s, %u at %u,%u", __func__, c->name, nx, px, py);
 
@@ -1342,9 +1340,13 @@ tty_clear_line(struct tty *tty, const struct grid_cell *gc,
 	if (nx == 0)
 		return;
 
-	/* Check if can use an erase sequence. */
+	tty_attributes(tty, gc, style_ctx);
+
+	/* Erase sequences preserve the background but discard other styles. */
 	if (wrapped ||
 	    nx < 10 ||
+	    tty->cell.attr != 0 ||
+	    tty->cell.link != 0 ||
 	    tty_fake_bce(tty, style_ctx->defaults, gc->bg))
 		goto spaces;
 	if (px + nx >= tty->sx && tty_term_has(tty->term, TTYC_EL)) {
@@ -1359,27 +1361,6 @@ tty_clear_line(struct tty *tty, const struct grid_cell *gc,
 	} else
 		goto spaces;
 
-	/* Keep the current foreground for EL if possible. */
-	if (code == TTYC_EL &&
-	    gc->attr == 0 &&
-	    gc->link == 0 &&
-	    style_ctx->dim == 0 &&
-	    colour_palette_get(style_ctx->palette, fg) == -1 &&
-	    tty_term_flag(tty->term, TTYC_BCE) &&
-	    tty_term_has(tty->term, TTYC_SETAB)) {
-		memcpy(&blank, gc, sizeof blank);
-		blank.fg = fg;
-		tty_attributes(tty, &blank, style_ctx);
-	} else
-		tty_attributes(tty, gc, style_ctx);
-
-	/*
-	 * Can't use erase sequences if there are attributes since they keep
-	 * only background.
-	 */
-	if (tty->cell.attr != 0 || tty->cell.link != 0)
-		goto spaces;
-
 	if (code == TTYC_EL1)
 		px += nx - 1;
 	tty_cursor(tty, px, py);
@@ -1391,7 +1372,6 @@ tty_clear_line(struct tty *tty, const struct grid_cell *gc,
 
 spaces:
 	/* Couldn't use an escape sequence, use spaces. */
-	tty_attributes(tty, gc, style_ctx);
 	if (px != 0 || !wrapped)
 		tty_cursor(tty, px, py);
 	tty_repeat_space(tty, nx);
