@@ -1,4 +1,4 @@
-/* $OpenBSD: tmux.h,v 1.1543 2026/12/17 10:44:34 nicm Exp $ */
+/* $OpenBSD: tmux.h,v 1.1544 2026/12/18 08:33:08 nicm Exp $ */
 
 /*
  * Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -1010,6 +1010,8 @@ struct grid_line {
 	u_int			 time;
 	struct osc133_data	 osc133_data;
 	u_short			 flags;
+	u_short			 cellalloc;
+
 #ifdef ENABLE_IMAGES
 	struct image_line	*images;
 #endif

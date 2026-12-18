@@ -1,4 +1,4 @@
-/* $OpenBSD: cmd-wait-for.c,v 1.27 2026/12/09 18:20:04 nicm Exp $ */
+/* $OpenBSD: cmd-wait-for.c,v 1.28 2026/12/18 08:01:28 nicm Exp $ */
 
 /*
  * Copyright (c) 2013 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -364,27 +364,29 @@ cmd_wait_for_wake(__unused struct cmdq_item *item, const char *name,
 	struct wait_item	*wi, *wi1;
 	const char		*client_name = args_get(args, 'w');
 
-	if (wc != NULL) {
-		TAILQ_FOREACH_SAFE(wi, &wc->waiters, entry, wi1) {
-			name = cmd_wait_for_item_client_name(wi->item);
-			if (strcmp(name, client_name) != 0)
-				continue;
-			cmdq_continue(wi->item);
-			TAILQ_REMOVE(&wc->waiters, wi, entry);
-			free(wi);
-			cmd_wait_for_remove_empty(wc);
-			return (CMD_RETURN_NORMAL);
-		}
-		TAILQ_FOREACH_SAFE(wi, &wc->lockers, entry, wi1) {
-			name = cmd_wait_for_item_client_name(wi->item);
-			if (strcmp(name, client_name) != 0)
-				continue;
-			cmdq_continue(wi->item);
-			TAILQ_REMOVE(&wc->lockers, wi, entry);
-			free(wi);
-			cmd_wait_for_remove_empty(wc);
-			return (CMD_RETURN_NORMAL);
-		}
+	if (wc == NULL)
+		return (CMD_RETURN_NORMAL);
+
+	TAILQ_FOREACH_SAFE(wi, &wc->waiters, entry, wi1) {
+		name = cmd_wait_for_item_client_name(wi->item);
+		if (strcmp(name, client_name) != 0)
+			continue;
+		cmdq_continue(wi->item);
+		TAILQ_REMOVE(&wc->waiters, wi, entry);
+		free(wi);
+		cmd_wait_for_remove_empty(wc);
+		return (CMD_RETURN_NORMAL);
+	}
+	TAILQ_FOREACH_SAFE(wi, &wc->lockers, entry, wi1) {
+		name = cmd_wait_for_item_client_name(wi->item);
+		if (strcmp(name, client_name) != 0)
+			continue;
+		cmdq_error(wi->item, "channel %s still locked", wc->name);
+		cmdq_continue(wi->item);
+		TAILQ_REMOVE(&wc->lockers, wi, entry);
+		free(wi);
+		cmd_wait_for_remove_empty(wc);
+		return (CMD_RETURN_NORMAL);
 	}
 	return (CMD_RETURN_NORMAL);
 }
