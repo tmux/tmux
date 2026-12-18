@@ -9270,6 +9270,11 @@ wakes
 on
 .Ar name
 immediately.
+If
+.Ar waiter
+is waiting to lock
+.Ar name ,
+it fails without the lock.
 .El
 .Sh EXIT MESSAGES
 When a
