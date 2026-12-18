@@ -40,7 +40,7 @@ def attach():
     os.set_blocking(fd, False)
     return pid, fd
 
-def read_until(fd, needle, timeout=5):
+def read_until(fd, *needles, timeout=5):
     end = time.time() + timeout
     data = b""
     while time.time() < end:
@@ -53,10 +53,10 @@ def read_until(fd, needle, timeout=5):
             if chunk == b"":
                 continue
             data += chunk
-            if needle in data:
+            if all(needle in data for needle in needles):
                 return data
-    raise RuntimeError("did not see terminal request %r in %r" %
-        (needle, data))
+    raise RuntimeError("did not see terminal requests %r in %r" %
+        (needles, data))
 
 def drain(fd):
     while True:
@@ -88,8 +88,11 @@ def respawn(command, output):
     run("respawn-window", "-k", "-t", "requests:0", command)
 
 # Ask the terminal for a palette entry, queue DA1 behind it and record input.
-def query_and_record(idx, path, count):
-    return ("stty raw -echo; printf '\\033]4;%d;?\\033\\\\\\033[c'; "
+def query_and_record(idx, path, count, wait=False):
+    start = "stty raw -echo; "
+    if wait:
+        start += "printf ready; read x; printf '\\r\\033[K'; "
+    return start + ("printf '\\033]4;%d;?\\033\\\\\\033[c'; "
         "dd bs=1 count=%d 2>/dev/null >%s; exec cat -v" %
         (idx, count, shlex.quote(path)))
 
@@ -251,12 +254,16 @@ try:
         expected = b"A" + da1 + b"Z"
         second_output = os.path.join(directory, "second-reply")
         run("set-window-option", "-t", "requests:0", "synchronize-panes", "on")
-        respawn(query_and_record(98, output, len(expected)), output)
-        read_until(fd, b"\033]4;98;?\033\\")
-        command = query_and_record(99, second_output, len(expected))
+        # Start both queries together so the first request cannot time
+        # out while the second pane is being created.
+        respawn(query_and_record(98, output, len(expected), wait=True), output)
+        command = query_and_record(99, second_output, len(expected), wait=True)
         second = run("split-window", "-dP", "-F", "#{pane_id}", "-t",
             "requests:0", command).stdout.strip()
-        read_until(fd, b"\033]4;99;?\033\\")
+        for target in ("requests:0", second):
+            wait_pane(b"ready", ("queued-unmatched", target), target)
+        os.write(fd, b"\n")
+        read_until(fd, b"\033]4;98;?\033\\", b"\033]4;99;?\033\\")
         run("send-keys", "-t", "requests:0", "A")
         os.write(fd, b"\033]4;97;rgb:0000/0000/0000\033\\Z")
         for path in (output, second_output):
