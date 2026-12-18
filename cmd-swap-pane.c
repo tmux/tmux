@@ -195,10 +195,10 @@ cmd_swap_pane_exec(struct cmd *self, struct cmdq_item *item)
 		window_pane_stack_remove(&dst_w->last_panes, dst_wp);
 		colour_palette_from_option(&src_wp->palette, src_wp->options);
 		colour_palette_from_option(&dst_wp->palette, dst_wp->options);
-		window_reconcile_panes(src_w, NULL);
+		window_update_panes(src_w, NULL);
 		server_redraw_window(src_w);
 	}
-	window_reconcile_panes(dst_w, NULL);
+	window_update_panes(dst_w, NULL);
 	server_redraw_window(dst_w);
 
 	if (src_w != dst_w) {

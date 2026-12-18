@@ -3987,7 +3987,7 @@ void		 window_lower_pane(struct window_pane *);
 void		 window_fix_pane_zindex(struct window *);
 void		 window_fix_pane_focus(struct window *);
 void		 window_unzoom_placement(struct window_pane *);
-void		 window_reconcile_panes(struct window *, struct window_pane *);
+void		 window_update_panes(struct window *, struct window_pane *);
 void		 window_notify_zoom(struct window *, int);
 struct window_pane *window_get_top_pane(struct window *, struct window_pane *);
 void		 window_zoom_place(struct window_pane *);

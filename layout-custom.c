@@ -789,7 +789,7 @@ layout_apply(struct window *w, struct layout_parse_ctx *pctx)
 	if (pctx->version > 1)
 		layout_parse_apply_ctx(w, pctx);
 	else
-		window_reconcile_panes(w, NULL);
+		window_update_panes(w, NULL);
 	recalculate_sizes();
 	layout_print_cell(lc, __func__, 0);
 
@@ -1388,7 +1388,7 @@ layout_parse_apply_ctx(struct window *w, struct layout_parse_ctx *pctx)
 			break;
 		}
 	}
-	window_reconcile_panes(w, active);
+	window_update_panes(w, active);
 
 	/* Apply last panes. */
 	while (!TAILQ_EMPTY(&w->last_panes)) {

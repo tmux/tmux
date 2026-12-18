@@ -115,7 +115,7 @@ cmd_rotate_window_exec(struct cmd *self, struct cmdq_item *item)
 	free(slots);
 
 	window_fix_pane_zindex(w);
-	window_reconcile_panes(w, active->wp);
+	window_update_panes(w, active->wp);
 	cmd_find_from_winlink_pane(current, wl, w->active, 0);
 	server_redraw_window(w);
 	return (CMD_RETURN_NORMAL);

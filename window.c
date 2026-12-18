@@ -1178,7 +1178,7 @@ window_fix_pane_focus(struct window *w)
 
 /* Apply final geometry and focus after placements and stacking are settled. */
 void
-window_reconcile_panes(struct window *w, struct window_pane *preferred)
+window_update_panes(struct window *w, struct window_pane *preferred)
 {
 	layout_fix_offsets(w);
 	layout_fix_panes(w, NULL);
@@ -1204,7 +1204,7 @@ window_notify_zoom(struct window *w, int was_zoomed)
 static void
 window_unzoom_finish(struct window *w, int notify)
 {
-	window_reconcile_panes(w, NULL);
+	window_update_panes(w, NULL);
 	if (notify) {
 		window_notify_zoom(w, 1);
 		events_fire_window("window-layout-changed", w);
@@ -1250,7 +1250,7 @@ window_zoom_finish(struct window_pane *wp, int was_zoomed)
 	struct window	*w = wp->window;
 
 	window_raise_pane(wp);
-	window_reconcile_panes(w, wp);
+	window_update_panes(w, wp);
 
 	window_notify_zoom(w, was_zoomed);
 	events_fire_window("window-layout-changed", w);
@@ -3432,10 +3432,6 @@ window_pane_is_floating(struct window_pane *wp)
 	return (1);
 }
 
-/*
- * Is the pane floating and drawn as a floating pane? A zoomed pane is a
- * floating pane in the layout but fills the window like a tiled one.
- */
 int
 window_pane_is_floating_and_unzoomed(struct window_pane *wp)
 {

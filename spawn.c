@@ -637,7 +637,7 @@ complete:
 			window_set_active_pane(w, new_wp, 1);
 	}
 	if (sc->edit != NULL) {
-		window_reconcile_panes(w, NULL);
+		window_update_panes(w, NULL);
 		window_notify_zoom(w, was_zoomed);
 	} else if (sc->flags & SPAWN_ZOOM)
 		window_zoom(w->active);

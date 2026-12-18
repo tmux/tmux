@@ -502,9 +502,9 @@ cmd_join_pane_float(struct cmdq_item *item, struct args *args,
 	layout_make_leaf(lc, src_wp);
 	window_raise_pane(src_wp);
 	colour_palette_from_option(&src_wp->palette, oo);
-	window_reconcile_panes(dst_w, NULL);
+	window_update_panes(dst_w, NULL);
 	if (src_w != dst_w && src_w->layout_root != NULL)
-		window_reconcile_panes(src_w, NULL);
+		window_update_panes(src_w, NULL);
 	window_notify_zoom(dst_w, was_zoomed);
 
 	if (!args_has(args, 'd')) {
@@ -662,9 +662,9 @@ cmd_join_pane_exec(struct cmd *self, struct cmdq_item *item)
 			was_zoomed = 0;
 		window_set_active_pane(dst_w, src_wp, 1);
 	}
-	window_reconcile_panes(dst_w, NULL);
+	window_update_panes(dst_w, NULL);
 	if (src_w != dst_w && src_w->layout_root != NULL)
-		window_reconcile_panes(src_w, NULL);
+		window_update_panes(src_w, NULL);
 	window_notify_zoom(dst_w, was_zoomed);
 	recalculate_sizes();
 

@@ -143,7 +143,7 @@ cmd_select_layout_exec(struct cmd *self, struct cmdq_item *item)
 		return (CMD_RETURN_NORMAL);
 
 	if (unzoomed) {
-		window_reconcile_panes(w, NULL);
+		window_update_panes(w, NULL);
 		window_notify_zoom(w, 1);
 	}
 	recalculate_sizes();
