@@ -61,10 +61,6 @@ cmd_break_pane_float(struct cmdq_item *item, struct args *args,
 		cmdq_error(item, "pane is already floating");
 		return (CMD_RETURN_ERROR);
 	}
-	if (w->flags & WINDOW_ZOOMED) {
-		cmdq_error(item, "can't float a pane while window is zoomed");
-		return (CMD_RETURN_ERROR);
-	}
 
 	if (layout_floating_args_parse(item, args, lines, w, fg, &cause) != 0) {
 		cmdq_error(item, "failed to float pane: %s", cause);
@@ -102,6 +98,7 @@ cmd_break_pane_exec(struct cmd *self, struct cmdq_item *item)
 	struct window		*w = wl->window, *old_w = w;
 	char			*cause, *cp;
 	int			 idx = target->idx, before, old_idx = wl->idx;
+	struct layout_cell	*lc = wp->layout_cell;
 	struct layout_geometry	 floating;
 	int			 is_floating;
 	const char		*template, *name = args_get(args, 'n');
@@ -128,8 +125,6 @@ cmd_break_pane_exec(struct cmd *self, struct cmdq_item *item)
 		if (idx == -1)
 			return (CMD_RETURN_ERROR);
 	}
-	server_unzoom_window(w);
-
 	if (window_count_panes(w, 1) == 1) {
 		if (server_link_window(src_s, wl, dst_s, idx, 0,
 		    !args_has(args, 'd'), &cause) != 0) {
@@ -137,6 +132,8 @@ cmd_break_pane_exec(struct cmd *self, struct cmdq_item *item)
 			free(cause);
 			return (CMD_RETURN_ERROR);
 		}
+		if (wp->flags & PANE_ZOOMED)
+			window_unzoom_pane(wp, 1);
 		if (name != NULL) {
 			window_set_name(w, name, 0);
 			options_set_number(w->options, "automatic-rename", 0);
@@ -153,14 +150,19 @@ cmd_break_pane_exec(struct cmd *self, struct cmdq_item *item)
 		return (CMD_RETURN_ERROR);
 	}
 
-	is_floating = window_pane_is_floating(wp);
-	if (is_floating)
-		memcpy(&floating, &wp->layout_cell->g, sizeof floating);
+	is_floating = window_pane_is_floating(wp) &&
+	    (~lc->flags & LAYOUT_CELL_ZOOMEDTILED);
+	if (is_floating) {
+		if (wp->flags & PANE_ZOOMED)
+			memcpy(&floating, &lc->fg, sizeof floating);
+		else
+			memcpy(&floating, &lc->g, sizeof floating);
+	}
 
-	TAILQ_REMOVE(&w->panes, wp, entry);
-	TAILQ_REMOVE(&w->z_index, wp, zentry);
 	server_client_remove_pane(wp);
 	window_lost_pane(w, wp);
+	TAILQ_REMOVE(&w->panes, wp, entry);
+	TAILQ_REMOVE(&w->z_index, wp, zentry);
 	layout_close_pane(wp);
 
 	w = wp->window = window_create(w->sx, w->sy, w->xpixel, w->ypixel);

@@ -48,13 +48,6 @@ OUTER=$($TMUX2 new-session -dP -F '#{pane_id}' -x 80 -y 24 \
     "$TMUX attach -t inner") || exit 1
 wait_for_clients 1 $TMUX || exit 1
 
-# The start of Y's first line lies underneath X when X is in front.
-marker()
-{
-	$TMUX2 capture-pane -p -t "$OUTER" |
-	    awk '/FRONT/ { seen = 1 } END { print seen + 0 }'
-}
-
 # Hovering focuses the lower float and preserves the stacking order.
 check "$A" '#{pane_active}' 1
 check "$Y" '#{pane_z}' 0
@@ -75,5 +68,16 @@ mouse '\033[<0;32;12M\033[<0;32;12m'
 check "$Y" '#{pane_active}:#{pane_z}' '1:0'
 mouse '\033[<0;14;12M\033[<0;14;12m'
 check "$X" '#{pane_active}:#{pane_z}' '1:0'
+
+# A zoomed pane that is active under a floating pane is not raised by clicking
+# inside it, but is raised by clicking on its border.
+$TMUX set -g pane-border-status top || exit 1
+$TMUX resize-pane -Z -t "$A" || fail "zoom failed"
+$TMUX select-pane -t "$Y" || fail "select failed"
+$TMUX select-pane -t "$A" || fail "select failed"
+check "$A" '#{pane_zoomed_flag}:#{pane_active}' '1:1'
+check "$Y" '#{pane_z}' 0
+mouse '\033[<0;3;1M\033[<0;3;1m'
+check "$A" '#{pane_z}' 0
 
 exit 0

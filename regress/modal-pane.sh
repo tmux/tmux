@@ -181,13 +181,15 @@ under=$($TMUX split-window -PF '#{pane_id}' -t "$p0" 'cat') ||
 sleep 1
 must_equal "$(fmt modal:0 '#{pane_id}')" "$modal"
 must_equal "$(fmt "$under" '#{pane_active}')" 0
-must_equal "$(fmt modal:0 '#{window_zoomed_flag}')" 1
+must_equal "$(fmt modal:0 '#{window_zoomed_flag}')" 0
 
 float=$($TMUX new-pane -PF '#{pane_id}' -x 10 -y 4 -X 5 -Y 3 'cat') ||
 	fail "new floating pane under modal failed"
 sleep 1
 must_equal "$(fmt modal:0 '#{pane_id}')" "$modal"
 must_equal "$(fmt "$float" '#{pane_active}')" 0
+# Splitting restored the tiled pane. Zoom the pane again beneath the modal pane.
+check_ok resize-pane -Z -t "$p0"
 must_equal "$(fmt modal:0 '#{window_zoomed_flag}')" 1
 
 check_ok new-window -d -t modal: -n other 'cat'
@@ -537,8 +539,8 @@ case "$(fmt "$ignored" '#{pane_flags}')" in
 *) ;;
 esac
 
-# Existing floating panes are filtered when zoom begins: -A panes remain in the
-# visible layout and ordinary floating panes do not.
+# Existing floating panes stay floating when zoom begins: -A panes remain above
+# the zoom and ordinary floating panes are covered by it.
 check_ok new-window -d -t modal: -n existing-over-zoom 'cat'
 base=$(fmt modal:existing-over-zoom '#{pane_id}')
 check_ok split-window -dh -t "$base" 'cat'
@@ -555,7 +557,7 @@ must_equal "$(fmt "$over" '#{pane_floating_flag}')" 1
 must_equal "$(fmt "$under" '#{pane_floating_flag}')" 1
 must_equal "$(fmt "$base" '#{window_zoomed_flag}:#{pane_zoomed_flag}')" 1:1
 
-# Geometry changed in the visible zoom layout is copied back when unzooming.
+# Geometry changed while zoomed is kept when unzooming.
 check_ok select-pane -t "$over"
 left=$(fmt "$over" '#{pane_left}')
 top=$(fmt "$over" '#{pane_top}')
@@ -593,8 +595,8 @@ done
 must_equal "$(fmt "$base" '#{window_zoomed_flag}:#{pane_zoomed_flag}')" 1:1
 
 # A pane with -A is also above a zoom target which was itself floating. The
-# temporary tiled target must sit behind retained floating panes, then return
-# to the normal floating z order when unzoomed.
+# target must sit behind the -A pane, then return to the normal floating z
+# order when unzoomed.
 check_ok new-window -d -t modal: -n floating-zoom-target 'cat'
 base=$(fmt modal:floating-zoom-target '#{pane_id}')
 check_ok split-window -dh -t "$base" 'cat'
@@ -612,7 +614,7 @@ must_equal "$(fmt "$over" '#{pane_z}')" 0
 check_ok resize-pane -Z -t "$target"
 must_equal "$(fmt "$target" \
     '#{window_zoomed_flag}:#{pane_zoomed_flag}:#{pane_floating_flag}:#{pane_z}')" \
-    1:1:1:2
+    1:1:1:1
 must_equal "$(fmt "$over" '#{pane_floating_flag}:#{pane_z}')" 1:0
 check_ok select-pane -t "$over"
 must_equal "$(fmt "$over" '#{window_zoomed_flag}:#{pane_active}')" 1:1

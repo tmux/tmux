@@ -56,7 +56,13 @@
  *    "l": index into last panes list if visited and not the active pane
  *    "a": true if the active pane
  *    "i": pane index
- *    "z": z-index, if a floating pane
+ *    "z": z-index among floating panes in the unzoomed layout
+ *    "Z": current z-index, if zoomed
+ *    "o": tiled removal order for a zoomed pane, or zero if none
+ *
+ * Fields can be added but care must be taken not to change the meaning of
+ * fields. That would require a new version and a flag to request and should be
+ * a last resort.
  */
 
 /* Maximum nesting depth for version 1 layouts. */
@@ -76,6 +82,7 @@ struct layout_parse_cell_ctx {
 	int			 last;
 	int			 index;
 	int			 zindex;
+	int			 zoom_index;
 };
 
 /* Layout parse context. */
@@ -206,7 +213,7 @@ layout_parse_free_ctx(struct layout_parse_ctx *pctx)
 /* Add a cell context to the parse context. */
 static void
 layout_parse_add_cctx(struct layout_parse_ctx *pctx, struct layout_cell *lc,
-    int active, int last, int index, int zindex)
+    int active, int last, int index, int zindex, int zoom_index)
 {
 	struct layout_parse_cell_ctx	*cctx;
 
@@ -222,6 +229,7 @@ layout_parse_add_cctx(struct layout_parse_ctx *pctx, struct layout_cell *lc,
 	cctx->last = last;
 	cctx->index = index;
 	cctx->zindex = zindex;
+	cctx->zoom_index = zoom_index;
 }
 
 /* Remove a cell context from the parse context. Does not preserve ordering. */
@@ -297,53 +305,82 @@ bad:
 	return (xstrdup("0000,"));
 }
 
-/* Will this floating pane be above this zoomed pane? */
-static int
-layout_pane_above_zoom(struct window_pane *wp, struct window_pane *wz)
+/* Dump the window with its underlying pane positions. */
+char *
+layout_dump_window(struct window *w, int flags)
 {
-	enum zindex_class	class, zoom_class;
+	struct layout_cell	*root = w->layout_root;
+	char			*layout;
 
-	class = window_pane_zindex_class(wp);
-	zoom_class = window_pane_zindex_class(wz);
-	if (class != zoom_class)
-		return (class < zoom_class);
-	return (wz != wp->window->active);
+	if (window_zoomed_pane(w) != NULL)
+		root = layout_unzoomed_copy(w);
+	layout = layout_dump(w, root, flags);
+	if (root != w->layout_root)
+		layout_free_cell(root, 0);
+	return (layout);
 }
 
-/* Get a floating pane cell's z-index in the layout being dumped. */
-static u_int
-layout_cell_zindex(struct layout_cell *lc)
+/*
+ * Dump the layout as it is seen while a pane is zoomed: the zoomed pane fills
+ * the window with the floating panes in front of it. The cells are temporary
+ * and do not belong to the panes.
+ */
+char *
+layout_dump_visible(struct window *w, int flags)
 {
-	struct window_pane	*wp = lc->wp, *wq, *wz = NULL;
-	struct window		*w = wp->window;
-	struct layout_cell	*other;
-	int			 saved = (lc == wp->saved_layout_cell);
-	u_int			 i = 0;
+	struct window_pane	*zwp = window_zoomed_pane(w), *wp;
+	struct layout_cell	*root, *lc;
+	char			*out;
 
-	if (saved) {
-		wz = window_zoomed_pane(w);
-		if (wz != NULL &&
-		    (~wz->saved_layout_cell->flags & LAYOUT_CELL_FLOATING))
-			wz = NULL;
-	}
-	TAILQ_FOREACH(wq, &w->z_index, zentry) {
-		if (wq == wz)
-			continue;
-		if (wq == wp)
+	if (zwp == NULL)
+		return (layout_dump(w, w->layout_root, flags));
+
+	root = layout_create_cell(NULL);
+	layout_set_size(root, w->sx, w->sy, 0, 0);
+	root->wp = zwp;
+	TAILQ_FOREACH(wp, &w->z_index, zentry) {
+		if (wp == zwp)
 			break;
-		if (saved)
-			other = wq->saved_layout_cell;
-		else
-			other = wq->layout_cell;
-		if (other == NULL || (~other->flags & LAYOUT_CELL_FLOATING))
+		if (!window_pane_is_floating_and_unzoomed(wp) ||
+		    !window_pane_is_visible(wp)) {
 			continue;
-		if (wp == wz && !layout_pane_above_zoom(wq, wz))
-			continue;
-		i++;
+		}
+		if (root->type == LAYOUT_WINDOWPANE) {
+			lc = layout_create_cell(root);
+			layout_set_size(lc, w->sx, w->sy, 0, 0);
+			lc->wp = zwp;
+			root->wp = NULL;
+			root->type = LAYOUT_TOPBOTTOM;
+			TAILQ_INSERT_TAIL(&root->cells, lc, entry);
+		}
+		lc = layout_create_cell(root);
+		memcpy(&lc->g, &wp->layout_cell->g, sizeof lc->g);
+		lc->flags |= LAYOUT_CELL_FLOATING;
+		lc->wp = wp;
+		TAILQ_INSERT_TAIL(&root->cells, lc, entry);
 	}
-	if (wz != NULL && wp != wz && !layout_pane_above_zoom(wp, wz))
-		i++;
-	return (i);
+	out = layout_dump(w, root, flags);
+
+	layout_free_cell(root, 0);
+	return (out);
+}
+
+/* Get the z-index among panes that float in the unzoomed layout. */
+static u_int
+layout_floating_zindex(struct window_pane *wp)
+{
+	struct window_pane	*other;
+	u_int			 z = 0;
+
+	TAILQ_FOREACH(other, &wp->window->z_index, zentry) {
+		if (other == wp)
+			break;
+		if (!window_pane_is_floating(other))
+			continue;
+		if (~other->layout_cell->flags & LAYOUT_CELL_ZOOMEDTILED)
+			z++;
+	}
+	return (z);
 }
 
 /* Append information for a single cell in a JSON (v2) format. */
@@ -370,6 +407,7 @@ layout_append_v2(struct layout_cell *lc, struct layout_string *ls)
 	else
 		return (-1);
 
+	wp = lc->wp;
 	sx = lc->g.sx;
 	sy = lc->g.sy;
 	if (sx == 0)
@@ -406,7 +444,6 @@ layout_append_v2(struct layout_cell *lc, struct layout_string *ls)
 		ls->dat[--ls->size] = '\0'; /* removing trailing comma */
 		layout_string_write(ls, "]");
 	} else {
-		wp = lc->wp;
 		if (wp == NULL)
 			return (-1);
 		if (wp == wp->window->active)
@@ -417,8 +454,14 @@ layout_append_v2(struct layout_cell *lc, struct layout_string *ls)
 			return (-1);
 		layout_string_write(ls, ",\"i\":%u", i);
 		if (lc->flags & LAYOUT_CELL_FLOATING) {
-			z = layout_cell_zindex(lc);
+			z = layout_floating_zindex(wp);
 			layout_string_write(ls, ",\"z\":%u", z);
+		}
+		if (wp->flags & PANE_ZOOMED) {
+			if (window_pane_zindex(wp, &z) != 0)
+				return (-1);
+			layout_string_write(ls, ",\"Z\":%u,\"o\":%u", z,
+			    wp->layout_cell->zoom_order);
 		}
 		layout_string_write(ls, ",\"I\":\"%%%u\"", wp->id);
 	}
@@ -541,16 +584,14 @@ layout_append(struct layout_cell *lcroot, struct layout_string *ls, int flags)
 	struct layout_cell	*lccompat;
 	int			 result;
 
-	if (flags & LAYOUT_CUSTOM_OLD_FORMAT) {
-		if (!layout_cell_is_tiled(lcroot) &&
-		    !layout_cell_has_tiled_child(lcroot))
-			return (-1);
-		lccompat = layout_custom_create_compat(lcroot);
-		result = layout_append_v1(lccompat, ls);
-		layout_free_cell(lccompat, 0);
-	} else
-		result = layout_append_v2(lcroot, ls);
-
+	if (~flags & LAYOUT_CUSTOM_OLD_FORMAT)
+		return (layout_append_v2(lcroot, ls));
+	if (!layout_cell_is_tiled(lcroot) &&
+	    !layout_cell_has_tiled_child(lcroot))
+		return (-1);
+	lccompat = layout_custom_create_compat(lcroot);
+	result = layout_append_v1(lccompat, ls);
+	layout_free_cell(lccompat, 0);
 	return (result);
 }
 
@@ -600,6 +641,7 @@ layout_check(struct layout_cell *lc)
 struct layout_parse_ctx *
 layout_parse(struct window *w, const char *input, char **cause)
 {
+	struct window_pane	*wp;
 	struct layout_cell	*lcchild, *lc;
 	struct layout_parse_ctx	*pctx;
 	u_int			 npanes, ncells, sx = 0, sy = 0;
@@ -616,10 +658,15 @@ layout_parse(struct window *w, const char *input, char **cause)
 	with_floating = pctx->version > 1;
 
 	/* Check this window will fit into the layout. */
-	if (!with_floating && w->saved_layout_root != NULL)
-		npanes = layout_count_cells(w->saved_layout_root, 0);
-	else
-		npanes = window_count_panes(w, with_floating);
+	npanes = 0;
+	TAILQ_FOREACH(wp, &w->panes, entry) {
+		lcchild = wp->layout_cell;
+		if (with_floating ||
+		    !window_pane_is_floating(wp) ||
+		    (lcchild->flags & LAYOUT_CELL_ZOOMEDTILED)) {
+			npanes++;
+		}
+	}
 	if (npanes == 0) {
 		xasprintf(cause, "window @%u has no panes", w->id);
 		goto fail;
@@ -705,11 +752,15 @@ layout_apply(struct window *w, struct layout_parse_ctx *pctx)
 {
 	struct window_pane	*wp;
 	struct layout_cell	*lcchild, *lc = pctx->root;
+	int			 was_zoomed;
 
 	pctx->root = NULL;
 
-	/* Preserve floating panes for version 1. */
+	/* Restore floating panes before reusing them for version 1. */
+	was_zoomed = (window_zoomed_pane(w) != NULL);
 	if (pctx->version == 1) {
+		if (was_zoomed)
+			window_unzoom(w, 0);
 		TAILQ_FOREACH(wp, &w->panes, entry) {
 			if (!window_pane_is_floating(wp))
 				continue;
@@ -718,6 +769,10 @@ layout_apply(struct window *w, struct layout_parse_ctx *pctx)
 			lcchild->parent = NULL;
 			lcchild->saved.g.sx = UINT_MAX;
 		}
+	} else {
+		/* V2 supplies all cells, so apply its final zooms directly. */
+		TAILQ_FOREACH(wp, &w->panes, entry)
+			wp->flags &= ~PANE_ZOOMED;
 	}
 
 	/* Destroy the old layout and swap to the new. */
@@ -731,12 +786,14 @@ layout_apply(struct window *w, struct layout_parse_ctx *pctx)
 	layout_fit(w, NULL);
 	if (layout_cell_is_tiled(lc) || layout_cell_has_tiled_child(lc))
 		window_resize(w, lc->g.sx, lc->g.sy, -1, -1);
-	layout_fix_offsets(w);
-	layout_fix_panes(w, NULL);
 	if (pctx->version > 1)
 		layout_parse_apply_ctx(w, pctx);
+	else
+		window_update_panes(w, NULL);
 	recalculate_sizes();
 	layout_print_cell(lc, __func__, 0);
+
+	window_notify_zoom(w, was_zoomed);
 
 	/* Backwards compatibility. */
 	if (pctx->version == 1)
@@ -1036,6 +1093,36 @@ invalid:
 	return (-1);
 }
 
+/* Read the pane's zoom position and tiled removal order. */
+static int
+layout_parse_zoom(struct json_node *node, struct layout_cell *lc,
+    int *zoom_index, char **cause)
+{
+	struct json_node	*member = json_find(node, "Z");
+	int64_t			 num;
+
+	*zoom_index = -1;
+	if (member == NULL)
+		return (0);
+	if (json_get_number(member, &num) != 0 || num < 0 || num >= INT_MAX) {
+		*cause = xstrdup("invalid zoom z-index");
+		return (-1);
+	}
+	*zoom_index = num;
+	if (lc->flags & LAYOUT_CELL_FLOATING)
+		return (0);
+	if (json_find(node, "o") == NULL)
+		return (0);
+	if (json_find_number(node, "o", &num, cause) != 0)
+		return (-1);
+	if (num < 0 || num > UINT_MAX) {
+		*cause = xstrdup("invalid tiled zoom order");
+		return (-1);
+	}
+	lc->zoom_order = num;
+	return (0);
+}
+
 /* Parse nodes into layout cells. */
 static struct layout_cell *
 layout_parse_json_layout(struct json_node *node, struct layout_cell *lcparent,
@@ -1047,7 +1134,7 @@ layout_parse_json_layout(struct json_node *node, struct layout_cell *lcparent,
 	int64_t			  num;
 	char			**cause = pctx->cause;
 	int			  boolean, index, zindex, active = -1;
-	int			  last = -1;
+	int			  last = -1, zoom_index;
 
 	if (json_find_string(node, "t", &str, cause) != 0)
 		goto fail;
@@ -1137,7 +1224,11 @@ layout_parse_json_layout(struct json_node *node, struct layout_cell *lcparent,
 		} else
 			zindex = INT_MAX;
 
-		layout_parse_add_cctx(pctx, lc, active, last, index, zindex);
+		if (layout_parse_zoom(node, lc, &zoom_index, cause) != 0)
+			goto fail;
+
+		layout_parse_add_cctx(pctx, lc, active, last, index, zindex,
+		    zoom_index);
 	} else {
 		if (json_find_array(node, "c", &array, cause) != 0)
 			goto fail;
@@ -1232,25 +1323,56 @@ layout_construct(const char *input, struct layout_parse_ctx *pctx)
 	return (0);
 }
 
+/* Compare tiled removal order, breaking ties by z-index. */
+static int
+layout_parse_zoom_order_cmp(const void *a, const void *b)
+{
+	const struct layout_parse_cell_ctx	*cca = a, *ccb = b;
+
+	if (cca->lc->zoom_order < ccb->lc->zoom_order)
+		return (-1);
+	if (cca->lc->zoom_order > ccb->lc->zoom_order)
+		return (1);
+	if (cca->zindex > ccb->zindex)
+		return (-1);
+	if (cca->zindex < ccb->zindex)
+		return (1);
+	return (0);
+}
+
 /* Apply the remaining context to the layout. */
 static void
 layout_parse_apply_ctx(struct window *w, struct layout_parse_ctx *pctx)
 {
 	struct layout_parse_cell_ctx	 *cctx;
-	struct window_pane		 *wp, *wpnext;
+	struct window_pane		 *wp, *wpnext, *active = NULL;
 	int				  i;
-
-	/* Apply z-indexes. */
-	wp = TAILQ_FIRST(&w->z_index);
-	while (wp != NULL) {
-		wpnext = TAILQ_NEXT(wp, zentry);
-		if (window_pane_is_floating(wp))
-			TAILQ_REMOVE(&w->z_index, wp, zentry);
-		wp = wpnext;
-	}
+	u_int				  order, last_order = 0;
 
 	qsort(pctx->cctxs, pctx->size, sizeof pctx->cctxs[0],
+	    layout_parse_zoom_order_cmp);
+	for (i = 0; i < pctx->size; i++) {
+		cctx = &pctx->cctxs[i];
+		if (cctx->zoom_index == -1)
+			continue;
+		order = cctx->lc->zoom_order;
+		window_zoom_place(cctx->lc->wp);
+		if (cctx->lc->flags & LAYOUT_CELL_ZOOMEDTILED) {
+			if (order <= last_order || order > UINT_MAX - pctx->size)
+				order = last_order + 1;
+			last_order = order;
+			cctx->lc->zoom_order = order;
+			layout_fix_offsets(w);
+		}
+	}
+
+	/* Apply z-indexes. */
+	qsort(pctx->cctxs, pctx->size, sizeof pctx->cctxs[0],
 	    layout_parse_zindex_cmp);
+	TAILQ_FOREACH_SAFE(wp, &w->z_index, zentry, wpnext) {
+		if (window_pane_is_floating(wp))
+			TAILQ_REMOVE(&w->z_index, wp, zentry);
+	}
 
 	for (i = 0; i < pctx->size; i++) {
 		cctx = &pctx->cctxs[i];
@@ -1258,17 +1380,15 @@ layout_parse_apply_ctx(struct window *w, struct layout_parse_ctx *pctx)
 		if (window_pane_is_floating(wp))
 			TAILQ_INSERT_HEAD(&w->z_index, wp, zentry);
 	}
-	redraw_invalidate_scene(w);
 	window_fix_pane_zindex(w);
-
-	/* Set the active pane. */
 	for (i = 0; i < pctx->size; i++) {
 		cctx = &pctx->cctxs[i];
 		if (cctx->active == 1) {
-			window_set_active_pane(w, cctx->lc->wp, 1);
+			active = cctx->lc->wp;
 			break;
 		}
 	}
+	window_update_panes(w, active);
 
 	/* Apply last panes. */
 	while (!TAILQ_EMPTY(&w->last_panes)) {
@@ -1282,10 +1402,54 @@ layout_parse_apply_ctx(struct window *w, struct layout_parse_ctx *pctx)
 	for (i = 0; i < pctx->size; i++) {
 		cctx = &pctx->cctxs[i];
 		wp = cctx->lc->wp;
-		if (cctx->last < 0 || cctx->active == 1)
+		if (cctx->last < 0 || wp == w->active)
 			continue;
 		window_pane_stack_push(&w->last_panes, wp);
 	}
+}
+
+/* Reserve zoomed positions and fill the gaps in underlying floating order. */
+static int
+layout_parse_zoom_indexes(struct layout_parse_ctx *pctx)
+{
+	struct layout_parse_cell_ctx	*cctx;
+	u_char				*used;
+	int				 i, n = 0, zoomed = 0, z = 0;
+
+	for (i = 0; i < pctx->size; i++) {
+		cctx = &pctx->cctxs[i];
+		if (cctx->zoom_index != -1)
+			zoomed++;
+		else if (cctx->zindex != INT_MAX)
+			n++;
+	}
+	if (zoomed == 0)
+		return (1);
+	n += zoomed;
+	used = xcalloc(n, sizeof *used);
+	for (i = 0; i < pctx->size; i++) {
+		cctx = &pctx->cctxs[i];
+		if (cctx->zoom_index == -1)
+			continue;
+		if (cctx->zoom_index >= n || used[cctx->zoom_index]) {
+			*pctx->cause = xstrdup("invalid zoom z-index");
+			free(used);
+			return (0);
+		}
+		used[cctx->zoom_index] = 1;
+	}
+	for (i = pctx->size - 1; i >= 0; i--) {
+		cctx = &pctx->cctxs[i];
+		if (cctx->zoom_index != -1)
+			cctx->zindex = cctx->zoom_index;
+		else if (cctx->zindex != INT_MAX) {
+			while (used[z])
+				z++;
+			cctx->zindex = z++;
+		}
+	}
+	free(used);
+	return (1);
 }
 
 /* Checks for duplicate pane indexes, z-indexes, and last indexes. */
@@ -1320,6 +1484,9 @@ layout_parse_ctx_check_indexes(struct layout_parse_ctx *pctx)
 			return (0);
 		}
 	}
+
+	if (!layout_parse_zoom_indexes(pctx))
+		return (0);
 
 	qsort(pctx->cctxs, pctx->size, sizeof pctx->cctxs[0],
 	    layout_parse_last_cmp);

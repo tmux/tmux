@@ -248,14 +248,15 @@ spawn_pane(struct spawn_context *sc, char **cause)
 	struct session		 *s = sc->s;
 	struct session		 *ts;
 	struct window		 *w = sc->wl->window;
-	struct window_pane	 *new_wp;
+	struct window_pane	 *new_wp, *zoom;
 	struct environ		 *child;
 	struct environ_entry	 *ee;
 	char			**argv, *cp, **argvp, *argv0, *cwd, *new_cwd;
 	char			  path[PATH_MAX];
 	const char		 *cmd, *tmp, *home = find_home();
 	const char		 *actual_cwd = NULL;
-	int			  argc;
+	struct layout_geometry	  g;
+	int			  argc, was_zoomed = 0;
 	u_int			  idx;
 	struct termios		  now;
 	u_int			  hlimit;
@@ -355,21 +356,28 @@ spawn_pane(struct spawn_context *sc, char **cause)
 			new_wp = window_add_pane(w, NULL, hlimit, sc->flags);
 			layout_init(w, new_wp);
 		} else {
+			if (sc->edit != NULL) {
+				was_zoomed = (window_zoomed_pane(w) != NULL);
+				layout_edit_apply(sc->edit, w);
+			}
 			new_wp = window_add_pane(w, sc->wp0, hlimit, sc->flags);
-			if (sc->flags & SPAWN_ZOOM)
+			if (sc->edit != NULL) {
+				/* Size only the new pane before forking. */
+				layout_make_leaf(sc->lc, new_wp);
+				if (~sc->flags & SPAWN_ZOOM) {
+					layout_get_pane_geometry(new_wp, 0, &g);
+					screen_resize(&new_wp->base, g.sx, g.sy,
+					    0);
+					new_wp->sx = g.sx;
+					new_wp->sy = g.sy;
+				}
+			} else if (sc->flags & SPAWN_ZOOM)
 				layout_assign_pane(sc->lc, new_wp, 1);
 			else
 				layout_assign_pane(sc->lc, new_wp, 0);
 		}
 		if (sc->flags & SPAWN_FLOATING)
 			new_wp->layout_cell->flags |= LAYOUT_CELL_FLOATING;
-
-		/*
-		 * If window currently zoomed, window_set_active_pane calls
-		 * window_unzoom which it copies back the saved_layout_cell.
-		 */
-		if (w->flags & WINDOW_ZOOMED)
-			new_wp->saved_layout_cell = new_wp->layout_cell;
 	}
 
 	/*
@@ -490,7 +498,10 @@ spawn_pane(struct spawn_context *sc, char **cause)
 		new_wp->fd = -1;
 		if (~sc->flags & SPAWN_RESPAWN) {
 			server_client_remove_pane(new_wp);
-			layout_close_pane(new_wp);
+			if (sc->edit != NULL)
+				layout_edit_finish(sc->edit, w, 0);
+			else
+				layout_close_pane(new_wp);
 			window_remove_pane(w, new_wp);
 		}
 		sigprocmask(SIG_SETMASK, &oldset, NULL);
@@ -584,6 +595,8 @@ spawn_pane(struct spawn_context *sc, char **cause)
 	_exit(1);
 
 complete:
+	if (sc->edit != NULL)
+		layout_edit_finish(sc->edit, w, 1);
 	new_wp->flags &= ~PANE_EXITED;
 	window_pane_utmp_add(new_wp);
 
@@ -594,6 +607,20 @@ complete:
 
 	if (sc->flags & SPAWN_RESPAWN)
 		return (new_wp);
+
+	/*
+	 * A prepared split can replace its target's zoomed placement.
+	 * Install the replacement before anything can expose the tiled panes.
+	 */
+	if (sc->edit != NULL && (sc->flags & SPAWN_ZOOM)) {
+		zoom = new_wp;
+		if (w->modal != NULL)
+			zoom = w->modal;
+		if (~zoom->flags & PANE_ZOOMED) {
+			window_zoom_place(zoom);
+			window_raise_pane(zoom);
+		}
+	}
 	if (sc->flags & SPAWN_MODAL) {
 		w->modal_last = w->active;
 		w->modal = new_wp;
@@ -609,6 +636,11 @@ complete:
 		else
 			window_set_active_pane(w, new_wp, 1);
 	}
+	if (sc->edit != NULL) {
+		window_update_panes(w, NULL);
+		window_notify_zoom(w, was_zoomed);
+	} else if (sc->flags & SPAWN_ZOOM)
+		window_zoom(w->active);
 	if (~sc->flags & SPAWN_NONOTIFY)
 		events_fire_window("window-layout-changed", w);
 	return (new_wp);
@@ -748,10 +780,8 @@ spawn_editor(struct client *c, const char *buf, size_t len,
 	lg.sy = w->sy * 9 / 10;
 	lg.xoff = w->sx / 2 - lg.sx / 2;
 	lg.yoff = w->sy / 2 - lg.sy / 2;
-	window_push_zoom(w, 0, 1);
 	lc = layout_floating_pane(w, NULL, &lg);
 	if (lc == NULL) {
-		window_pop_zoom(w);
 		spawn_editor_free(es);
 		return (NULL);
 	}
@@ -775,11 +805,9 @@ spawn_editor(struct client *c, const char *buf, size_t len,
 	environ_free(env);
 	if (wp == NULL) {
 		free(cause);
-		window_pop_zoom(w);
 		spawn_editor_free(es);
 		return (NULL);
 	}
-	window_pop_zoom(w);
 	options_set_number(wp->options, "remain-on-exit", 0);
 	es->pid = wp->pid;
 	wp->editor = es;

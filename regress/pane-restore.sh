@@ -73,16 +73,22 @@ neighbours()
 	fi
 }
 
-# Float the middle pane.
+# Remove the middle pane from the tiled layout using the selected operation.
 leave()
 {
-	run break-pane -Wd -s "$B"
+	case $operation in
+	float) run break-pane -Wd -s "$B" ;;
+	zoom) run resize-pane -Z -t "$B" ;;
+	esac
 }
 
 # Return the middle pane to its retained tiled position.
 restore()
 {
-	run join-pane -d -s "$B" -t "$B"
+	case $operation in
+	float) run join-pane -d -s "$B" -t "$B" ;;
+	zoom) run resize-pane -Z -t "$B" ;;
+	esac
 }
 
 for axis in h v; do
@@ -113,52 +119,53 @@ for axis in h v; do
 	closed_first=$(rectangle "$A")
 	closed_last=$(rectangle "$C")
 
-	# Every removal must match the normal closing behaviour.
-	operation=float
-	reset
-	before=$(geometry)
-	leave
-	[ "$(rectangle "$A")" = "$closed_first" ] ||
-	    fail 'first tiled pane differs from closing'
-	[ "$(rectangle "$C")" = "$closed_last" ] ||
-	    fail 'last tiled pane differs from closing'
-	released=$(geometry)
-	restore
-	[ "$(geometry)" = "$before" ] ||
-	    fail 'original allocation was not restored'
-	leave
-	restore
-	[ "$(geometry)" = "$before" ] ||
-	    fail 'repeated restoration changed sizes'
-	run kill-pane -t "$B"
-	[ "$(geometry)" = "$released" ] ||
-	    fail 'removal differs from closing'
+	for operation in float zoom; do
+		# Every removal must match the normal closing behaviour.
+		reset
+		before=$(geometry)
+		leave
+		[ "$(rectangle "$A")" = "$closed_first" ] ||
+		    fail 'first tiled pane differs from closing'
+		[ "$(rectangle "$C")" = "$closed_last" ] ||
+		    fail 'last tiled pane differs from closing'
+		released=$(geometry)
+		restore
+		[ "$(geometry)" = "$before" ] ||
+		    fail 'original allocation was not restored'
+		leave
+		restore
+		[ "$(geometry)" = "$before" ] ||
+		    fail 'repeated restoration changed sizes'
+		run kill-pane -t "$B"
+		[ "$(geometry)" = "$released" ] ||
+		    fail 'removal differs from closing'
 
-	# Changes while absent invalidate the saved allocation. Only the
-	# neighbour is split. The other pane keeps its adjusted size.
-	reset
-	neighbours
-	leave
-	run resize-pane -"$size" 30 -t "$neighbour"
-	untouched=$(rectangle "$other")
-	restore
-	check "$B" "$dimension" 15
-	check "$neighbour" "$dimension" 14
-	[ "$(rectangle "$other")" = "$untouched" ] ||
-	    fail 'unrelated tiled pane changed'
+		# Changes while absent invalidate the saved allocation. Only the
+		# neighbour is split. The other pane keeps its adjusted size.
+		reset
+		neighbours
+		leave
+		run resize-pane -"$size" 30 -t "$neighbour"
+		untouched=$(rectangle "$other")
+		restore
+		check "$B" "$dimension" 15
+		check "$neighbour" "$dimension" 14
+		[ "$(rectangle "$other")" = "$untouched" ] ||
+		    fail 'unrelated tiled pane changed'
 
-	# Closing the preferred neighbour makes restoration use the
-	# other.
-	reset
-	neighbours
-	leave
-	run kill-pane -t "$neighbour"
-	remaining=$(run display -p -t "$other" "$dimension")
-	restore
-	other_size=$(run display -p -t "$other" "$dimension")
-	middle=$(run display -p -t "$B" "$dimension")
-	[ "$((other_size + middle + 1))" -eq "$remaining" ] ||
-	    fail 'remaining neighbour was not split'
+		# Closing the preferred neighbour makes restoration use the
+		# other.
+		reset
+		neighbours
+		leave
+		run kill-pane -t "$neighbour"
+		remaining=$(run display -p -t "$other" "$dimension")
+		restore
+		other_size=$(run display -p -t "$other" "$dimension")
+		middle=$(run display -p -t "$B" "$dimension")
+		[ "$((other_size + middle + 1))" -eq "$remaining" ] ||
+		    fail 'remaining neighbour was not split'
+	done
 
 	# A pane created floating can be tiled and floated without changing
 	# the other tiled panes after the round trip.

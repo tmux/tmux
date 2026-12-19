@@ -866,22 +866,16 @@ format_cb_window_layout(struct format_tree *ft)
 {
 	struct client		*c = ft->client;
 	struct window		*w = ft->w;
-	struct layout_cell	*lcroot;
 	int			 flags = 0;
 
 	if (w == NULL)
 		return (NULL);
 
-	if (w->saved_layout_root != NULL)
-		lcroot = w->saved_layout_root;
-	else
-		lcroot = w->layout_root;
-
 	if (c != NULL &&
 	    (c->flags & CLIENT_CONTROL) &&
 	    (~c->flags & CLIENT_CONTROL_NEWLAYOUTS))
 		flags |= LAYOUT_CUSTOM_OLD_FORMAT;
-	return (layout_dump(w, lcroot, flags));
+	return (layout_dump_window(w, flags));
 }
 
 /* Callback for window_visible_layout. */
@@ -899,7 +893,7 @@ format_cb_window_visible_layout(struct format_tree *ft)
 	    (c->flags & CLIENT_CONTROL) &&
 	    (~c->flags & CLIENT_CONTROL_NEWLAYOUTS))
 		flags |= LAYOUT_CUSTOM_OLD_FORMAT;
-	return (layout_dump(w, w->layout_root, flags));
+	return (layout_dump_visible(w, flags));
 }
 
 /* Callback for pane_start_command. */
@@ -1113,9 +1107,7 @@ format_cb_pane_floating_flag(struct format_tree *ft)
 	struct layout_cell	*lc;
 
 	if (wp != NULL) {
-		lc = wp->saved_layout_cell;
-		if (lc == NULL)
-			lc = wp->layout_cell;
+		lc = wp->layout_cell;
 		if (lc != NULL && (lc->flags & LAYOUT_CELL_FLOATING))
 			return (xstrdup("1"));
 		return (xstrdup("0"));
@@ -3524,7 +3516,7 @@ static void *
 format_cb_window_zoomed_flag(struct format_tree *ft)
 {
 	if (ft->w != NULL) {
-		if (ft->w->flags & WINDOW_ZOOMED)
+		if (window_zoomed_pane(ft->w) != NULL)
 			return (xstrdup("1"));
 		return (xstrdup("0"));
 	}
