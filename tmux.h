@@ -1726,8 +1726,8 @@ struct layout_cell {
 	struct layout_cell	*parent;
 
 	struct layout_geometry	 g;
-	struct layout_geometry	 fg;	/* saved floating geometry */
-	uint64_t		 hidden_point;	/* hide order, zero if shown */
+	struct layout_geometry	 fg;
+	uint64_t		 hidden_point;
 	struct layout_saved	 saved;
 	u_int			 generation;
 	u_int			 zoom_order;
