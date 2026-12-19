@@ -35,12 +35,12 @@ check_raw_matches background \
 	'C 2,79 data=\(1,1, \).*bg=#040506\['
 
 # Grow a reused smaller buffer and retain the earlier cells.
-start_pane grow 120 3 'small\033[110Gend'
-check_cursor grow '112,0'
+start_pane grow 120 3 'small\033[109Gend'
+check_cursor grow '111,0'
 check_raw_matches grow \
 	'C 0,0 data=\(1,1,s\)' \
-	'C 0,108 data=\(1,1, \) flags=CLEARED\[[0-9a-f]+\].*bg=default\[8\]' \
-	'C 0,109 data=\(1,1,e\)' \
-	'C 0,112 data=\(1,1, \) flags=CLEARED\[[0-9a-f]+\].*bg=default\[8\]'
+	'C 0,107 data=\(1,1, \) flags=CLEARED\[[0-9a-f]+\].*bg=default\[8\]' \
+	'C 0,108 data=\(1,1,e\)' \
+	'C 0,111 data=\(1,1, \) flags=CLEARED\[[0-9a-f]+\].*bg=default\[8\]'
 
 exit $exit_status

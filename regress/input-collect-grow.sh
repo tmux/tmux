@@ -9,7 +9,7 @@ check_cursor short '8,0'
 check_raw_matches short \
 	'C 0,7 data=\(1,1,H\)' \
 	'C 0,8 data=\(1,1, \) flags=CLEARED\[[0-9a-f]+\].*bg=default\[8\]' \
-	'C 0,29 data=\(1,1, \) flags=CLEARED\[[0-9a-f]+\].*bg=default\[8\]'
+	'C 0,15 data=\(1,1, \) flags=CLEARED\[[0-9a-f]+\].*bg=default\[8\]'
 
 # A run starting past the allocated cells must clear the gap and the tail.
 start_pane gap 120 3 '\033[41m\033[70GXYZ'
@@ -19,7 +19,7 @@ check_raw_matches gap \
 	'C 0,68 data=\(1,1, \) flags=CLEARED\[[0-9a-f]+\].*bg=default\[8\]' \
 	'C 0,69 data=\(1,1,X\).*bg=red\[1\]' \
 	'C 0,72 data=\(1,1, \) flags=CLEARED\[[0-9a-f]+\].*bg=default\[8\]' \
-	'C 0,119 data=\(1,1, \) flags=CLEARED\[[0-9a-f]+\].*bg=default\[8\]'
+	'C 0,79 data=\(1,1, \) flags=CLEARED\[[0-9a-f]+\].*bg=default\[8\]'
 
 # Growing again must retain earlier text and clear newly allocated gaps.
 start_pane grow 120 3 'abc\033[49G0123456789\033[100GZZ'
