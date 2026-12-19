@@ -92,4 +92,18 @@ check "$full" 0
 $INNER send -X cancel || exit 1
 check "$full" 0
 
+# Relative numbers leave room for all text without horizontal movement.
+$INNER set -w copy-mode-line-numbers relative || exit 1
+$INNER copy-mode -H || exit 1
+$INNER send -X history-top || exit 1
+check "  0 ${full%wXyZ}" 0
+check "  1 wXyZ" 1
+check "  3 ABCDcontinued" 3
+check "  5 界終" 5
+$INNER send -X refresh-from-pane || exit 1
+$INNER send -X history-top || exit 1
+check "  1 wXyZ" 1
+$INNER send -X line-numbers-off || exit 1
+check "$full" 0
+
 exit 0
