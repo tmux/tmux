@@ -894,10 +894,11 @@ window_customize_build_keys(struct window_customize_modedata *data,
 {
 	struct mode_tree_item			*top, *child, *mti;
 	struct window_customize_itemdata	*item;
-	struct key_binding			*bd;
+	struct key_binding			*bd, **l;
+	struct sort_criteria			 sort_crit;
 	char					*title, *text, *tmp, *expanded;
 	const char				*flag;
-	u_int					 count = 0;
+	u_int					 count = 0, i, n;
 
 	xasprintf(&title, "Key Table - %s", kt->name);
 	top = mode_tree_add(data->data, NULL, NULL,
@@ -910,13 +911,14 @@ window_customize_build_keys(struct window_customize_modedata *data,
 	format_add(ft, "is_key", "1");
 	format_add(ft, "is_environment", "0");
 
-	bd = key_bindings_first(kt);
-	while (bd != NULL) {
+	memset(&sort_crit, 0, sizeof sort_crit);
+	sort_crit.order = SORT_CREATION;
+	l = sort_get_key_bindings_table(kt, &n, &sort_crit);
+	for (i = 0; i < n; i++) {
+		bd = l[i];
 		if (data->hide_default &&
-		    !window_customize_key_is_changed(kt, bd)) {
-			bd = key_bindings_next(kt, bd);
+		    !window_customize_key_is_changed(kt, bd))
 			continue;
-		}
 
 		format_add(ft, "key", "%s", key_string_lookup_key(bd->key, 0));
 		if (bd->note != NULL)
@@ -925,7 +927,6 @@ window_customize_build_keys(struct window_customize_modedata *data,
 			expanded = format_expand(ft, filter);
 			if (!format_true(expanded)) {
 				free(expanded);
-				bd = key_bindings_next(kt, bd);
 				continue;
 			}
 			free(expanded);
@@ -975,8 +976,8 @@ window_customize_build_keys(struct window_customize_modedata *data,
 		free(text);
 
 		count++;
-		bd = key_bindings_next(kt, bd);
 	}
+	free(l);
 
 	format_free(ft);
 	if (data->hide_default && count == 0)
