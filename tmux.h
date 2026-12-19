@@ -2180,6 +2180,7 @@ struct cmd_find_state {
 #define CMD_FIND_EXACT_SESSION 0x10
 #define CMD_FIND_EXACT_WINDOW 0x20
 #define CMD_FIND_CANFAIL 0x40
+#define CMD_FIND_BEST_WINDOW 0x80
 
 /* List of commands. */
 struct cmd_list {
