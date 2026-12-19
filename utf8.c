@@ -1152,7 +1152,9 @@ utf8_sanitize(const char *src)
 	while (*src != '\0') {
 		dst = xreallocarray(dst, n + 1, sizeof *dst);
 		if (utf8_read(&ud, &src) == UTF8_DONE) {
-			dst = xreallocarray(dst, n + ud.width, sizeof *dst);
+			/* Zero-width characters append nothing, so skip. */
+			if (ud.width != 0)
+				dst = xreallocarray(dst, n + ud.width, sizeof *dst);
 			for (i = 0; i < ud.width; i++)
 				dst[n++] = '_';
 			continue;
