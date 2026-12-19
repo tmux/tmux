@@ -35,10 +35,10 @@ const struct cmd_entry cmd_wait_for_entry = {
 	.description = "Wait for or signal named channels and events.",
 	.alias = "wait",
 
-	.args = { "EF:LSUlvw:", 1, 1, NULL },
-	.usage = "[-ELSUlv] [-F format] [-w waiter] name",
+	.args = { "EF:LSUlo:svw:", 1, 1, NULL },
+	.usage = "[-ELSUlsv] [-F filter] [-o format] [-w waiter] name",
 
-	.flags = 0,
+	.flags = CMD_DEFERGUARD,
 	.exec = cmd_wait_for_exec
 };
 
@@ -52,6 +52,8 @@ struct wait_event_item {
 	struct events_sink		*sink;
 	char				*name;
 	char				*filter;
+	char				*format;
+	int				 stream;
 	int				 verbose;
 	int				 firing;
 	TAILQ_ENTRY(wait_event_item)	 entry;
@@ -225,34 +227,51 @@ cmd_wait_for_event_print(struct wait_event_item *wei, struct event_payload *ep)
 }
 
 static void
-cmd_wait_for_event_cb(__unused const char *name, struct event_payload *ep,
+cmd_wait_for_event_cb(const char *name, struct event_payload *ep,
     void *item_data)
 {
 	struct wait_event_item	*wei = item_data;
-	struct format_tree	*ft;
+	struct format_tree	*ft = NULL;
 	char			*expanded;
 	int			 flag;
 
 	if (wei->firing)
 		return;
-	if (wei->verbose) {
-		wei->firing = 1;
-		cmd_wait_for_event_print(wei, ep);
-		wei->firing = 0;
-	}
+	wei->firing = 1;
 
-	if (wei->filter != NULL) {
+	if (wei->verbose)
+		cmd_wait_for_event_print(wei, ep);
+
+	if (wei->filter != NULL || wei->format != NULL) {
 		ft = format_create(cmdq_get_client(wei->item), wei->item,
 		    FORMAT_NONE, FORMAT_NOJOBS);
 		event_payload_add_formats(ep, ft, NULL);
+		event_payload_add_formats(ep, ft, "event_");
+	}
+	if (wei->filter != NULL) {
 		expanded = format_expand(ft, wei->filter);
 		flag = format_true(expanded);
 		free(expanded);
+		if (!flag) {
+			format_free(ft);
+			wei->firing = 0;
+			return;
+		}
+	}
+
+	if (wei->format != NULL) {
+		expanded = format_expand(ft, wei->format);
+		cmdq_print(wei->item, "%s", expanded);
+		free(expanded);
+	} else if (wei->stream)
+		cmdq_print(wei->item, "%s", name);
+
+	if (ft != NULL)
 		format_free(ft);
 
-		if (!flag)
-			return;
-	}
+	wei->firing = 0;
+	if (wei->stream)
+		return;
 
 	TAILQ_REMOVE(&wait_event_items, wei, entry);
 	cmdq_continue(wei->item);
@@ -265,14 +284,17 @@ cmd_wait_for_event_free(struct wait_event_item *wei)
 	events_remove_sink(wei->sink);
 	free(wei->name);
 	free(wei->filter);
+	free(wei->format);
 	free(wei);
 }
 
 static enum cmd_retval
 cmd_wait_for_event(struct cmdq_item *item, const char *name, struct args *args)
 {
+	struct client		*c = cmdq_get_client(item);
 	struct wait_event_item	*wei;
 	const char		*filter = args_get(args, 'F');
+	const char		*format = args_get(args, 'o');
 
 	if (!hooks_valid_event_name(name)) {
 		cmdq_error(item, "invalid event: %s", name);
@@ -283,8 +305,25 @@ cmd_wait_for_event(struct cmdq_item *item, const char *name, struct args *args)
 	if (args_has(args, 'w'))
 		return (cmd_wait_for_event_wake(item, name, args));
 
-	if (cmdq_get_client(item) == NULL) {
+	if (args_has(args, 's') && args_has(args, 'v')) {
+		cmdq_error(item, "-s and -v cannot be used together");
+		return (CMD_RETURN_ERROR);
+	}
+	if (c == NULL) {
 		cmdq_error(item, "not able to wait");
+		return (CMD_RETURN_ERROR);
+	}
+	if (args_has(args, 's') &&
+	    (c->session != NULL ||
+	    (c->flags & (CLIENT_ATTACHED|CLIENT_CONTROL)))) {
+		cmdq_error(item,
+		    "can't stream from attached or control client");
+		return (CMD_RETURN_ERROR);
+	}
+	if (args_has(args, 'v') && args_has(args, 'F') &&
+	    (c->flags & CLIENT_CONTROL)) {
+		cmdq_error(item,
+		    "-v and -F cannot be used together in control mode");
 		return (CMD_RETURN_ERROR);
 	}
 
@@ -292,6 +331,8 @@ cmd_wait_for_event(struct cmdq_item *item, const char *name, struct args *args)
 	wei->item = item;
 	wei->name = xstrdup(name);
 	wei->filter = (filter != NULL ? xstrdup(filter) : NULL);
+	wei->format = (format != NULL ? xstrdup(format) : NULL);
+	wei->stream = args_has(args, 's');
 	wei->verbose = args_has(args, 'v');
 	wei->sink = events_add_sink(name, cmd_wait_for_event_cb, wei);
 	TAILQ_INSERT_TAIL(&wait_event_items, wei, entry);
