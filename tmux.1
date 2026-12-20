@@ -6411,19 +6411,29 @@ see the
 section.
 Attributes are ignored.
 .Pp
-.It Xo Ic pane\-border\-type
-.Op Ic joined | separate | separate\-active
-.Xc
+.It Ic pane\-border\-type Ar type
 Set how pane borders are drawn.
-If
-.Ic joined ,
-adjacent panes share a single border;
-.Ic separate ,
-a full border is drawn around each pane; and
-.Ic separate\-active ,
+.Ar type
+may be one of:
+.Pp
+.Bl -tag -width "separate-active" -compact
+.It Cm joined
+adjacent panes share a single border
+.It Cm separate
+a full border is drawn around each pane
+.It Cm joined\-active
 panes are laid out as for
-.Ic separate
-but the border is only drawn around the active pane.
+.Ic joined ,
+but the border is only drawn around the active pane
+.It Cm separate\-active
+panes are laid out as for
+.Ic separate ,
+but the border is only drawn around the active pane
+.It Cm disconnected
+panes are laid out as for
+.Ic joined ,
+but active borders and inactive borders are disconnected
+.El
 .Pp
 .It Xo Ic pane\-scrollbars
 .Op Cm off | modal | on | auto\-hide
