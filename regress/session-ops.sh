@@ -265,13 +265,17 @@ check_ok rename-session -t newname S2
 # grouped sessions (new-session -t).
 
 check_ok new-session -d -s G1 -x 80 -y 24 -n shared
+shared_pane=$($TMUX display-message -p -t G1: '#{pane_id}') || exit 1
 check_ok new-session -d -s G2 -t G1
 check_fmt 'G1:' '#{session_grouped}:#{session_group_size}' '1:2'
 check_fmt 'G2:' '#{session_grouped}:#{session_group_list}' '1:G1,G2'
+check_fmt 'G2:' '#{pane_id}' "$shared_pane"
 
 # The window list is shared: windows created or killed in one session
 # appear and disappear in the other.
 check_ok new-window -d -t G2: -n added
+# Joining a group should not allocate an initial pane.
+check_fmt 'G2:added' '#{pane_id}' "%$((${shared_pane#%} + 1))"
 check_windows G1 '0:shared 1:added'
 check_windows G2 '0:shared 1:added'
 check_ok kill-window -t G1:added
