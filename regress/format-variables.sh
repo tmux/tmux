@@ -1,5 +1,7 @@
 #!/bin/sh
 
+. ./regress-common.inc
+
 # Tests that every format variable listed in tmux(1) (the format_table in
 # format.c) can be expanded without crashing the server, and checks the value
 # of a stable subset.
@@ -309,12 +311,12 @@ $TMUX set-buffer -b buf0 'somebuffer' || exit 1
 # data to report.
 $TMUX new-session -d -s cov2 -t cov || exit 1
 
-sleep 1
 $TMUX send-keys -t cov:win0.0 'some pane content' Enter
 # Ring the bell in the non-current window so a bell alert is raised on the
 # session (this populates session_alert/session_alerts and window_bell_flag).
-$TMUX send-keys -t cov:win1.0 C-g
-sleep 1
+$TMUX send-keys -t cov:win1.0 C-g Enter
+wait_for_text 'some pane content' $TMUX capture-pane -pt cov:win0.0 || exit 1
+wait_for_output 1 $TMUX display -pt cov:win1.0 '#{window_bell_flag}' || exit 1
 
 # Attach a control-mode client, held open by a background process keeping the
 # write end of a FIFO open, so client_* variables have a client to read.
@@ -329,7 +331,7 @@ CC=$!
 # server gets a genuine terminal, which populates the terminal-dependent client
 # variables (client_termname, cursor_shape, the I modifier, ...).
 $TMUX2 new-session -d -x 90 -y 30 "$TMUX attach -t cov" || exit 1
-sleep 1
+wait_for_clients 2 $TMUX || exit 1
 
 # The real (terminal) client, identified by not being in control mode.
 RC=$($TMUX list-clients -F '#{client_control_mode} #{client_name}' |

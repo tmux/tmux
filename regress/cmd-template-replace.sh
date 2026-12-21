@@ -34,11 +34,6 @@ fail()
 	exit 1
 }
 
-settle()
-{
-	sleep 0.5
-}
-
 wait_option()
 {
 	wait_for_output "$2" $IN show -gqv "$1" ||
@@ -51,10 +46,8 @@ accept_prompt()
 	value=$2
 
 	$OUT send-keys "$key" || exit 1
-	settle
 	$OUT send-keys -l "$value" || exit 1
 	$OUT send-keys Enter || exit 1
-	settle
 }
 
 accept_two_prompts()
@@ -64,13 +57,10 @@ accept_two_prompts()
 	second=$3
 
 	$OUT send-keys "$key" || exit 1
-	settle
 	$OUT send-keys -l "$first" || exit 1
 	$OUT send-keys Enter || exit 1
-	settle
 	$OUT send-keys -l "$second" || exit 1
 	$OUT send-keys Enter || exit 1
-	settle
 }
 
 reset_options()
@@ -114,7 +104,7 @@ $OUT set -g status off || exit 1
 $OUT set -g window-size manual || exit 1
 $OUT send-keys -l "$IN attach" || exit 1
 $OUT send-keys Enter || exit 1
-sleep 1
+wait_for_clients 1 $IN || fail "inner client did not attach"
 
 reset_options
 

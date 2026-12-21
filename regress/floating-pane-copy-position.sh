@@ -26,22 +26,19 @@ $TMUX2 new-pane -x30 -y3 -X-3 -Y0 "exec sleep 100" || exit 1
 $TMUX new -d -x30 -y15 "$TMUX2 attach" || exit 1
 $TMUX set -g status off || exit 1
 wait_for_clients 1 $TMUX2 || exit 1
-sleep 1
 
 $TMUX2 copy-mode -t %0 || exit 1
-sleep 1
 $TMUX2 refresh-client || exit 1
-sleep 1
 
-line=$($TMUX capture-pane -p | head -1)
-case "$line" in
-*DE)
-	;;
-*)
-	echo "row 0: '$line'" >&2
-	exit 1
-	;;
-esac
+indicator_visible()
+{
+	line=$($TMUX capture-pane -p -S0 -E0) || return 1
+	case "$line" in
+	*DE) return 0 ;;
+	esac
+	return 1
+}
+wait_until indicator_visible || exit 1
 
 # The visible half of a clipped wide character should be blank, and a
 # fully visible wide character past the floating panes should still be drawn.

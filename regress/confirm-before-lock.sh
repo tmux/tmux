@@ -55,7 +55,7 @@ $INNER set-option -g window-size manual || exit 1
 $OUTER new-session -d -s outer -x80 -y24 "$INNER attach -t test" || exit 1
 $OUTER set-option -g status off || exit 1
 $OUTER set-option -g window-size manual || exit 1
-sleep 1
+wait_for_clients 1 $INNER || fail "inner client did not attach"
 
 client=$($INNER list-clients -F '#{client_name}')
 [ -n "$client" ] || fail "inner client did not attach"

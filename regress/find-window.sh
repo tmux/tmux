@@ -75,16 +75,10 @@ $INNER set-option -g window-size manual || exit 1
 $OUTER new-session -d -s outer -x80 -y24 "$INNER attach -t find:base" || exit 1
 $OUTER set-option -g status off || exit 1
 $OUTER set-option -g window-size manual || exit 1
-sleep 1
+wait_for_clients 1 $INNER || fail "inner client did not attach"
 
-# Wait until the body text is in the pane history before searching it.
-i=0
-while [ "$i" -lt 50 ]; do
-	$INNER capture-pane -p -t find:body.0 | grep -Fq BodyNeedle && break
-	sleep 0.1
-	i=$((i + 1))
-done
-[ "$i" -lt 50 ] || fail "pane content was not ready"
+wait_for_text BodyNeedle $INNER capture-pane -p -t find:body.0 ||
+	fail "pane content was not ready"
 
 # No flags means C+N+T. Then cover all three pairs and all three singletons.
 run_find default NameNeedle NameNeedle

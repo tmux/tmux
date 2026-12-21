@@ -20,20 +20,9 @@ fail() {
 	exit 1
 }
 
-capture() {
-	$TMUX capturep -pS0 -E- >$TMP || exit 1
-}
-
 check_line() {
-	line=$1
-	want=$2
-	got=$(sed -n "$line"p $TMP)
-	[ "$got" = "$want" ] || fail "line $line: expected '$want', got '$got'"
-}
-
-check_grep() {
-	pattern=$1
-	grep -Fq "$pattern" $TMP || fail "missing pattern: $pattern"
+	wait_for_output "$1" $TMUX capturep -pS0 -E0 ||
+	    fail "expected first line '$1'"
 }
 
 check_no_grep() {
@@ -43,8 +32,8 @@ check_no_grep() {
 
 redraw() {
 	$TMUX2 send -X cursor-right || exit 1
-	sleep 1
-	capture
+	wait_until capture_has_text "$1" "$TMP" $TMUX capturep -p ||
+	    fail "missing position indicator: $1"
 }
 
 $TMUX kill-server 2>/dev/null
@@ -65,38 +54,35 @@ $TMUX2 set -g copy-mode-position-format "#[align=right][23/100-LONGTAIL]" || exi
 $TMUX -f/dev/null new -d -x48 -y8 "$TMUX2 attach" || exit 1
 $TMUX set -g status off || exit 1
 wait_for_clients 1 $TMUX2 || fail "inner client did not attach"
-sleep 1
+wait_for_text S089 $TMUX2 capturep -p || exit 1
 
 CLIENT=$($TMUX2 list-clients -F '#{client_name}' | head -1)
 [ -n "$CLIENT" ] || fail "no inner client"
 
 $TMUX2 copy-mode || exit 1
 $TMUX2 send -X history-top || exit 1
-sleep 1
+wait_for_text LONGTAIL $TMUX capturep -p || exit 1
 
 # Shrinking and moving the position indicator should not leave stale text from
 # the previous indicator, for different widths and alignments.
 for size in 20 48; do
 	$TMUX resizew -x$size -y8 || exit 1
 	$TMUX2 refresh -t"$CLIENT" -c || exit 1
-	sleep 1
+	wait_for_output "$size" $TMUX2 display -p '#{client_width}' || exit 1
 	for align in left centre right; do
 		$TMUX2 set -g copy-mode-position-format "#[align=$align][23/100-LONGTAIL]" || exit 1
-		redraw
-		check_grep "[23/100-LONGTAIL]"
+		redraw "[23/100-LONGTAIL]"
 
 		$TMUX2 set -g copy-mode-position-format "#[align=$align][1/100]" || exit 1
-		redraw
-		check_grep "[1/100]"
+		redraw "[1/100]"
 		check_no_grep "LONGTAIL"
 		check_no_grep "[1/100]]"
 	done
 
 	$TMUX2 set -g copy-mode-position-format "#[align=right][1/100]" || exit 1
-	redraw
+	redraw "[1/100]"
 	$TMUX2 set -g copy-mode-position-format "#[align=right][23/100]" || exit 1
-	redraw
-	check_grep "[23/100]"
+	redraw "[23/100]"
 done
 
 # Scrolling from long pane content to short pane content should clear the
@@ -106,59 +92,46 @@ $TMUX2 refresh -t"$CLIENT" -c || exit 1
 $TMUX2 send -X cancel || exit 1
 $TMUX2 copy-mode -H || exit 1
 $TMUX2 send -X history-top || exit 1
-sleep 1
-capture
-check_line 1 "L000-ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-END"
+check_line "L000-ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-END"
 
 $TMUX2 send -X scroll-down || exit 1
-sleep 1
-capture
-check_line 1 "S001"
+check_line "S001"
 
 $TMUX2 send -X scroll-down || exit 1
-sleep 1
-capture
-check_line 1 "L002-ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-END"
+check_line "L002-ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-END"
 
 $TMUX2 send -X scroll-down || exit 1
-sleep 1
-capture
-check_line 1 "S003"
+check_line "S003"
 
 # Scrolling from long content to a tabbed short line should still clear the old
 # line tail.
 $TMUX2 send -X cancel || exit 1
 $TMUX resizew -x40 -y8 || exit 1
+wait_for_output 40 $TMUX2 display -p '#{window_width}' || exit 1
 $TMUX2 refresh -t"$CLIENT" -c || exit 1
 $TMUX2 new-window \
 	"printf 'LONGTAIL-ABCDEFGHIJKLMNOPQRSTUV\nA\tB\nLONGTAIL-123456789012345678\nS\n'; i=0; while [ \$i -lt 20 ]; do printf 'FILLER-%02d\n' \$i; i=\$((i + 1)); done; exec sleep 100" || \
 	exit 1
-sleep 1
+wait_for_text FILLER-19 $TMUX2 capturep -p || exit 1
 $TMUX2 copy-mode -H || exit 1
 $TMUX2 send -X history-top || exit 1
-sleep 1
-capture
-check_line 1 "LONGTAIL-ABCDEFGHIJKLMNOPQRSTUV"
+check_line "LONGTAIL-ABCDEFGHIJKLMNOPQRSTUV"
 
 $TMUX2 send -X scroll-down || exit 1
-sleep 1
-capture
-check_line 1 "A       B"
-sed -n 1p $TMP | grep -Fq "LONGTAIL" && \
-	fail "short tabbed line left stale tail"
+check_line "A       B"
 
 # Reflow can leave padding from tabs at the start of wrapped lines. Entering
 # copy mode should redraw those padding cells as spaces, not skip them and move
 # the following text left.
 $TMUX2 send -X cancel || exit 1
 $TMUX resizew -x80 -y24 || exit 1
+wait_for_output 80 $TMUX2 display -p '#{window_width}' || exit 1
 $TMUX2 refresh -t"$CLIENT" -c || exit 1
 $TMUX2 new-window "printf '%34s\\tmarker\\n' start; exec sleep 100" || exit 1
-sleep 1
+wait_for_text marker $TMUX2 capturep -p || exit 1
 # With 37 columns on the left, the six-column tab wraps to the next line.
 $TMUX2 splitw -hd -l 42 'exec sleep 100' || exit 1
-sleep 1
-$TMUX capturep -pS0 -E- >$BEFORE || exit 1
+wait_until capture_has_text "      marker" "$BEFORE" $TMUX capturep -p || exit 1
 grep -Eq '^ {6}marker' $BEFORE || fail "tab padding was not displayed"
 $TMUX2 copy-mode -H -t:.0 || exit 1
 sleep 1

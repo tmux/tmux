@@ -65,10 +65,9 @@ $OUTER respawn-pane -k "$INNER attach-session" || exit 1
 # Build a reference with the requested floating geometry, without zoom.
 float=$($INNER new-pane -PF '#{pane_id}' -x 80% -y 80% -X 10% -Y 10% '') ||
 	exit 1
-sleep 1
-$OUTER capture-pane -p >"$DIR/floating" || exit 1
+wait_until capture_has_text '┌' "$DIR/floating" $OUTER capture-pane -p ||
+	fail "missing floating border"
 grep -q LEFT_BASE "$DIR/floating" || fail "missing background"
-grep -q '┌' "$DIR/floating" || fail "missing floating border"
 $INNER kill-pane -t "$float" || exit 1
 
 # The zoomed pane is empty and must cover the whole terminal.

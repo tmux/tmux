@@ -1,5 +1,7 @@
 #!/bin/sh
 
+. ./regress-common.inc
+
 # Chooser menus are centred on the mouse using their displayed width. A
 # hidden title must not move a borderless menu away from the mouse.
 
@@ -29,19 +31,19 @@ $TMUX new-session -d -s short -x 100 -y 30 'sleep 100' || exit 1
 $TMUX set -g mouse on || exit 1
 $TMUX set -g status off || exit 1
 $TMUX2 new-session -d -x 100 -y 30 "$TMUX attach" || exit 1
-sleep 1
+wait_for_clients 1 $TMUX || exit 1
 
 for name in short aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa; do
 	$TMUX rename-session "$name" || exit 1
 	for lines in none single padded; do
 		$TMUX set -g menu-border-lines "$lines" || exit 1
 		$TMUX choose-tree -s || exit 1
-		sleep 1
+		wait_for_text "$name" $TMUX2 capture-pane -p || exit 1
 
 		# Right-button press at window (60, 0), away from either edge.
 		seq=$(printf '\033[<2;61;1M')
 		$TMUX2 send-keys -l "$seq" || exit 1
-		sleep 1
+		wait_for_text Select $TMUX2 capture-pane -p || exit 1
 
 		row=2
 		column=54
@@ -64,7 +66,9 @@ for name in short aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa; 
 		seq=$(printf '\033[<2;61;1m')
 		$TMUX2 send-keys -l "$seq" || exit 1
 		$TMUX2 send-keys q || exit 1
-		sleep 1
+		wait_for_output 0 $TMUX display -p '#{pane_in_mode}' || exit 1
+		# Keep successive presses outside the double-click interval.
+		sleep 0.4
 	done
 done
 

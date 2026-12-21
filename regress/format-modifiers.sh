@@ -400,9 +400,8 @@ esac
 
 # Use a window running cat so the content is deterministic (no shell prompt).
 $TMUX new-session -d -s search -x 80 -y 10 'cat'
-sleep 1
 $TMUX send-keys -t search: 'Zebra_Marker_42' Enter
-sleep 1
+wait_for_text Zebra_Marker_42 $TMUX capture-pane -pt search: || exit 1
 # C: returns the (1-based) line number of a match or 0 if not found.
 test_format "#{C:Zebra_Marker_42}" "1" "search:"
 test_format "#{C:Absent_String_999}" "0" "search:"
@@ -643,7 +642,7 @@ $TMUX -C attach -t zeta <"$FIFO1" >/dev/null 2>&1 &
 CC1=$!
 $TMUX -C attach -t alpha <"$FIFO2" >/dev/null 2>&1 &
 CC2=$!
-sleep 1
+wait_for_clients 2 $TMUX || exit 1
 # Two clients attached: L emits one item per client.
 test_format "#{L:x}" "xx"
 # The client sort orders (default, index, name, activity, reversed) are all
@@ -658,7 +657,7 @@ test_format "#{L/r:x}" "xx"
 kill $HOLD2 2>/dev/null
 wait $HOLD2 2>/dev/null
 HOLD2=
-sleep 1
+wait_for_clients 1 $TMUX || exit 1
 test_format "#{L:x}" "x"
 
 exit 0

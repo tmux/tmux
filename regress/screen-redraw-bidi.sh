@@ -53,7 +53,7 @@ attach_scene() {
 	# Start with a fresh outer screen and attach only after the complete
 	# scene exists, so it receives one initial redraw.
 	$TMUX respawnp -k "$TMUX2 attach" || exit 1
-	sleep 1
+	wait_for_clients 1 $TMUX2 || fail "inner client did not attach"
 }
 
 new_scene() {

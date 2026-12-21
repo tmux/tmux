@@ -1,5 +1,7 @@
 #!/bin/sh
 
+. ./regress-common.inc
+
 # capture-pane -e for OSC 8 hyperlink
 
 PATH=/bin:/usr/bin
@@ -13,11 +15,11 @@ trap "rm -f $TMP $TMP2" 0 1 15
 $TMUX kill-server 2>/dev/null
 
 do_test() {
-  $TMUX -f/dev/null new -d "
+  pid=$($TMUX -f/dev/null new -dP -F '#{pid}' "
   printf '$1'
-  $TMUX capturep -peS0 -E1 >$TMP"
+  $TMUX capturep -peS0 -E1 >$TMP") || exit 1
   printf "$2\n" > $TMP2
-  sleep 1
+  wait_for_exit "$pid" || exit 1
   cmp $TMP $TMP2 || exit 1
   return 0
 }

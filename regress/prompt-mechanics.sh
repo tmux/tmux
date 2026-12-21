@@ -59,10 +59,11 @@ reset() {
 	$IN set -g @r "SENTINEL" || exit 1
 }
 
-# Settle for the key -> inner server -> inner client -> outer pane redraw round
-# trip, as in prompt-keys.sh.
-settle() {
-	sleep 0.5
+prompt_gone() {
+	screen=$(capture) || return 1
+	case "$screen" in
+	*"$1"*) return 1 ;;
+	esac
 }
 
 # --- Inner session under test. ---------------------------------------------
@@ -104,7 +105,7 @@ $OUT set -g status off || exit 1
 $OUT set -g window-size manual || exit 1
 $OUT send-keys -l "$IN attach" || exit 1
 $OUT send-keys Enter || exit 1
-sleep 1
+wait_for_clients 1 $IN || fail "inner client did not attach"
 
 # ===========================================================================
 # 1. Each path opens and draws in the right place.
@@ -113,63 +114,52 @@ sleep 1
 # --- 1a. status.c: drawn on the status line (the last row). ---
 reset
 $OUT send-keys M-s || exit 1
-settle
-status_line | grep -qF '(stat)' || \
+wait_for_text '(stat)' status_line || \
 	fail "status-line prompt not on the status line (got '$(status_line)')"
 $OUT send-keys -l "go" || exit 1
 $OUT send-keys Enter || exit 1
-settle
-[ "$(got)" = "go" ] || fail "status-line accept recovered '$(got)', wanted 'go'"
+wait_opt @r "go"
 
 # --- 1b. window.c: drawn over the pane, not on the status line. ---
 reset
 pane=$($IN display-message -p '#{pane_id}') || exit 1
 $OUT send-keys M-p || exit 1
-settle
 wait_opt @prompt_open "pane-prompt-opened:$pane:command"
-capture | grep -qF '(pane)' || fail "pane prompt not drawn in the pane"
+wait_for_text '(pane)' capture || fail "pane prompt not drawn in the pane"
 status_line | grep -qF '(pane)' && \
 	fail "pane prompt drawn on the status line, not over the pane"
 $OUT send-keys -l "deep" || exit 1
 $OUT send-keys Enter || exit 1
-settle
 wait_opt @prompt_close "pane-prompt-closed:$pane:command"
-[ "$(got)" = "deep" ] || fail "pane prompt accept recovered '$(got)', wanted 'deep'"
+wait_opt @r deep
 
 # --- 1c. mode-tree.c: search prompt drawn in the pane. ---
 $IN choose-tree || exit 1
-settle
 [ "$($IN display-message -p '#{pane_mode}')" = "tree-mode" ] || \
 	fail "choose-tree did not enter tree-mode"
 $IN send-keys C-s || exit 1
-settle
-capture | grep -qF '(search)' || fail "mode-tree search prompt not drawn in the pane"
+wait_for_text '(search)' capture ||
+	fail "mode-tree search prompt not drawn in the pane"
 status_line | grep -qF '(search)' && \
 	fail "mode-tree search prompt drawn on the status line"
 $IN send-keys Escape || exit 1
-settle
 
 # --- 1d. mode-tree.c: filter prompt opens, applies, prefills, and clears. ---
 $IN send-keys f || exit 1
-settle
-capture | grep -qF '(filter)' || fail "mode-tree filter prompt not drawn"
+wait_for_text '(filter)' capture || fail "mode-tree filter prompt not drawn"
 $IN send-keys -l "ZEBRA" || exit 1
 $IN send-keys Enter || exit 1
-settle
-capture | grep -q 'filter: active' || fail "accepting the filter did not apply it"
+wait_for_text 'filter: active' capture ||
+	fail "accepting the filter did not apply it"
 # Reopening the filter prompt prefills it with the current filter.
 $IN send-keys f || exit 1
-settle
-capture | grep -qF '(filter) ZEBRA' || \
+wait_for_text '(filter) ZEBRA' capture || \
 	fail "filter prompt not prefilled with the current filter"
 $IN send-keys Escape || exit 1
-settle
 # 'c' clears the filter.
 $IN send-keys c || exit 1
-settle
-capture | grep -q 'filter: active' && fail "'c' did not clear the filter"
+wait_until prompt_gone 'filter: active' || exit 1
 $IN send-keys q || exit 1
-settle
 
 # ===========================================================================
 # 2. Flags select the right engine behaviour.
@@ -178,90 +168,74 @@ settle
 # --- 2a. -1 (PROMPT_SINGLE): one keystroke closes and accepts that char. ---
 reset
 $OUT send-keys M-o || exit 1
-settle
-capture | grep -qF '(one)' || fail "single prompt did not open"
+wait_for_text '(one)' capture || fail "single prompt did not open"
 $OUT send-keys -l "q" || exit 1
-settle
-[ "$(got)" = "q" ] || fail "single prompt recovered '$(got)', wanted 'q'"
-capture | grep -qF '(one)' && fail "single prompt stayed open after one key"
+wait_opt @r "q"
+wait_until prompt_gone '(one)' || exit 1
 
 # --- 2b. -N (PROMPT_NUMERIC): prefilled, digits append, non-digit closes. ---
 reset
 $OUT send-keys M-n || exit 1
-settle
-capture | grep -qF '(num) 5' || fail "numeric prompt not prefilled with 5"
+wait_for_text '(num) 5' capture || fail "numeric prompt not prefilled with 5"
 $OUT send-keys -l "7" || exit 1		# 57
 $OUT send-keys Enter || exit 1		# Enter is a non-digit: close
-settle
-[ "$(got)" = "57" ] || fail "numeric accept recovered '$(got)', wanted '57'"
+wait_opt @r "57"
 # A non-digit key closes the prompt with the existing buffer, dropping the key.
 reset
 $OUT send-keys M-n || exit 1
-settle
+wait_for_text '(num)' capture || exit 1
 $OUT send-keys -l "x" || exit 1
-settle
-[ "$(got)" = "5" ] || fail "numeric non-digit close recovered '$(got)', wanted '5'"
-capture | grep -qF '(num)' && fail "numeric prompt stayed open after a non-digit"
+wait_opt @r "5"
+wait_until prompt_gone '(num)' || exit 1
 
 # --- 2c. -i (PROMPT_INCREMENTAL): callback fires on every edit, stays open. ---
 # The incremental code path prefixes the buffer with '=' (or +/-), so the '='
 # proves the value came through the incremental callback, not a plain accept.
 reset
 $OUT send-keys M-i || exit 1
-settle
-[ "$(got)" = "=" ] || fail "incremental prompt did not fire on open (got '$(got)')"
+wait_opt @r "="
 $OUT send-keys -l "a" || exit 1
-settle
-[ "$(got)" = "=a" ] || fail "incremental did not fire after 'a' (got '$(got)')"
+wait_opt @r "=a"
 $OUT send-keys -l "b" || exit 1
-settle
-[ "$(got)" = "=ab" ] || fail "incremental did not fire after 'b' (got '$(got)')"
-capture | grep -qF '(inc)' || fail "incremental prompt closed during editing"
+wait_opt @r "=ab"
+wait_for_text '(inc)' capture || fail "incremental prompt closed during editing"
 $OUT send-keys Escape || exit 1
-settle
-capture | grep -qF '(inc)' && fail "Escape did not close the incremental prompt"
+wait_until prompt_gone '(inc)' || exit 1
 
 # --- 2d. -k (PROMPT_KEY): the next key closes and delivers its name. ---
 reset
 $OUT send-keys M-k || exit 1
-settle
-capture | grep -qF '(key)' || fail "key prompt did not open"
+wait_for_text '(key)' capture || fail "key prompt did not open"
 $OUT send-keys -l "z" || exit 1
-settle
-[ "$(got)" = "z" ] || fail "key prompt recovered '$(got)', wanted 'z'"
-capture | grep -qF '(key)' && fail "key prompt stayed open after a key"
+wait_opt @r "z"
+wait_until prompt_gone '(key)' || exit 1
 
 # --- 2e. -e (PROMPT_BSPACE_EXIT): backspace on empty cancels (no accept). ---
 reset
 $OUT send-keys M-e || exit 1
-settle
+wait_for_text '(bs)' capture || exit 1
 $OUT send-keys BSpace || exit 1
-settle
+wait_until prompt_gone '(bs)' || fail "backspace did not close the prompt"
 [ "$(got)" = "SENTINEL" ] || fail "backspace-exit ran the accept action (got '$(got)')"
-capture | grep -qF '(bs)' && fail "backspace on empty did not close the prompt"
 
 # --- 2f. -I (prefill): prompt opens with the given buffer. ---
 reset
 $OUT send-keys M-j || exit 1
-settle
-capture | grep -qF '(pre) hello' || fail "prefill not shown (got '$(capture | grep -F '(pre)')')"
+wait_for_text '(pre) hello' capture || fail "prefill not shown"
 $OUT send-keys Enter || exit 1
-settle
-[ "$(got)" = "hello" ] || fail "prefill accept recovered '$(got)', wanted 'hello'"
+wait_opt @r "hello"
 
 # --- 2g. Multi prompt: accept advances to the next, both are delivered. ---
 reset
 $OUT send-keys M-m || exit 1
-settle
-capture | grep -qF 'first' || fail "first of multi prompt not shown"
+wait_for_text 'first' capture || fail "first of multi prompt not shown"
 $OUT send-keys -l "X" || exit 1
 $OUT send-keys Enter || exit 1
-settle
-capture | grep -qF 'second' || fail "multi prompt did not advance to the second"
+wait_for_text 'second' capture ||
+	fail "multi prompt did not advance to the second"
 $OUT send-keys -l "Y" || exit 1
 $OUT send-keys Enter || exit 1
-settle
-[ "$(got)" = "X/Y" ] || fail "multi prompt recovered '$(got)', wanted 'X/Y'"
+wait_opt @r "X/Y"
 
 # ===========================================================================
 # 3. Type-scoped history and command completion.
@@ -270,47 +244,44 @@ settle
 # --- 3a. Command history is recalled with Up; search history is separate. ---
 reset
 $OUT send-keys M-c || exit 1
-settle
+wait_for_text '(cmd)' capture || exit 1
 $OUT send-keys -l "alpha" || exit 1
 $OUT send-keys Enter || exit 1
-settle
-[ "$(got)" = "alpha" ] || fail "command prompt accept recovered '$(got)'"
+wait_opt @r "alpha"
 # Reopen the command prompt: Up recalls the command-type entry.
 $OUT send-keys M-c || exit 1
-settle
+wait_for_text '(cmd)' capture || exit 1
 $OUT send-keys Up || exit 1
-settle
-capture | grep -qF '(cmd) alpha' || fail "Up did not recall command history"
+wait_for_text '(cmd) alpha' capture || fail "Up did not recall command history"
 $OUT send-keys Escape || exit 1
-settle
+wait_until prompt_gone '(cmd)' || exit 1
 # A search-type prompt must NOT recall the command-type entry (separate rings).
 $OUT send-keys M-h || exit 1
-settle
+wait_for_text '(srch)' capture || exit 1
 $OUT send-keys Up || exit 1
-settle
+sleep 0.5
 capture | grep -qF 'alpha' && fail "search prompt recalled command-type history"
 $OUT send-keys Escape || exit 1
-settle
+wait_until prompt_gone '(srch)' || exit 1
 
 # --- 3b. Tab completion works in a command prompt (command type only). ---
 $OUT send-keys M-c || exit 1
-settle
+wait_for_text '(cmd)' capture || exit 1
 $OUT send-keys -l "new-w" || exit 1
 $OUT send-keys Tab || exit 1
-settle
-status_line | grep -qF 'new-window' || \
+wait_for_text 'new-window' status_line || \
 	fail "Tab did not complete new-w to new-window (got '$(status_line)')"
 $OUT send-keys Escape || exit 1
-settle
+wait_until prompt_gone '(cmd)' || exit 1
 # A search-type prompt does not complete commands: Tab is literal / inert.
 $OUT send-keys M-h || exit 1
-settle
+wait_for_text '(srch)' capture || exit 1
 $OUT send-keys -l "new-w" || exit 1
 $OUT send-keys Tab || exit 1
-settle
+sleep 0.5
 status_line | grep -qF 'new-window' && fail "search prompt completed a command"
 $OUT send-keys Escape || exit 1
-settle
+wait_until prompt_gone '(srch)' || exit 1
 
 # ===========================================================================
 # 4. Robustness: re-entrancy guard and Escape, then liveness.
@@ -320,29 +291,30 @@ settle
 client=$($IN list-clients -F '#{client_name}' | head -1)
 reset
 $OUT send-keys M-s || exit 1
-settle
+wait_for_text '(stat)' capture || exit 1
 $OUT send-keys -l "AAA" || exit 1
-settle
+wait_for_text AAA capture || exit 1
 $IN command-prompt -t"$client" -p '(re)' "set -g @r 'REENTERED'" 2>/dev/null
-settle
+sleep 0.5
 capture | grep -qF '(re)' && fail "a second status prompt opened over the first"
-status_line | grep -qF '(stat) AAA' || fail "first status prompt was disturbed"
+wait_for_text '(stat) AAA' status_line ||
+	fail "first status prompt was disturbed"
 $OUT send-keys Escape || exit 1
-settle
+wait_until prompt_gone '(stat)' || exit 1
 [ "$(got)" = "SENTINEL" ] || fail "Escape ran the status prompt accept action"
 
 # --- 4b. A second pane prompt while one is open is refused (pane path). ---
 reset
 $OUT send-keys M-p || exit 1
-settle
+wait_for_text '(pane)' capture || exit 1
 $OUT send-keys -l "BBB" || exit 1
-settle
+wait_for_text BBB capture || exit 1
 $IN command-prompt -P -t"$client" -p '(re)' "set -g @r 'REENTERED'" 2>/dev/null
-settle
+sleep 0.5
 capture | grep -qF '(re)' && fail "a second pane prompt opened over the first"
-capture | grep -qF '(pane) BBB' || fail "first pane prompt was disturbed"
+wait_for_text '(pane) BBB' capture || fail "first pane prompt was disturbed"
 $OUT send-keys Escape || exit 1
-settle
+wait_until prompt_gone '(pane)' || exit 1
 [ "$(got)" = "SENTINEL" ] || fail "Escape ran the pane prompt accept action"
 
 # --- 4c. Inner tmux survived every path and flag. ---

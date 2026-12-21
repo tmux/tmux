@@ -28,7 +28,7 @@ check_pipe()
 
 $TMUX kill-server 2>/dev/null
 $TMUX new-session -d -x80 -y20 "sh -c 'printf \"\\033]133;A\\007p\\$ \\033]133;B\\007echo\\n\\033]133;C\\007one\\ntwo\\n\\033]133;D;0\\007separator\\n\\033]133;A\\007p\\$ \\033]133;B\\007broken\\n\\033]133;C\\007unfinished\"; exec sleep 100'" || exit 1
-sleep 1
+wait_for_text unfinished $TMUX capture-pane -p || exit 1
 
 $TMUX copy-mode || exit 1
 $TMUX set-buffer sentinel || exit 1
@@ -105,7 +105,7 @@ $TMUX send-keys -X copy-output || exit 1
 $TMUX send-keys -X cancel || exit 1
 
 $TMUX new-window -d -n plain "printf 'alpha\\nbeta\\n'; exec sleep 100" || exit 1
-sleep 1
+wait_for_text beta $TMUX capture-pane -p -t :plain || exit 1
 $TMUX copy-mode -t :plain || exit 1
 $TMUX set-buffer sentinel || exit 1
 $TMUX send-keys -t :plain.0 -X copy-output -a || exit 1
@@ -156,8 +156,20 @@ $TMUX save-buffer "$OUT" || exit 1
 cmp "$OUT" "$EXP" || exit 1
 $TMUX send-keys -t :plain.0 -X cancel || exit 1
 
-$TMUX new-window -d -n empty "printf '\\033]133;A\\007p\\$ \\033]133;B\\007echo\\033]133;C\\007one\\n\\033]133;D;0\\007\\033]133;A\\007p\\$ \\033]133;B\\007true\\n\\033]133;C\\007\\033]133;D;0\\007'; exec sleep 100" || exit 1
-sleep 1
+# The title marks the end of the OSC 133 sequences, even for empty output.
+prompt='\033]133;A\007p\$ \033]133;B\007'
+start='\033]133;C\007'
+end='\033]133;D;0\007'
+
+new_output_window()
+{
+	$TMUX new-window -d -n "$1" \
+	    "printf '$2\\033]2;ready\\007'; exec sleep 100" || exit 1
+	wait_for_output ready $TMUX display -pt ":$1" '#{pane_title}' || exit 1
+}
+
+new_output_window empty \
+    "${prompt}echo${start}one\n$end${prompt}true\n$start$end"
 $TMUX copy-mode -t :empty || exit 1
 $TMUX set-buffer sentinel || exit 1
 $TMUX send-keys -t :empty.0 -X copy-output || exit 1
@@ -166,24 +178,22 @@ $TMUX send-keys -t :empty.0 -X select-output || exit 1
 [ "$($TMUX display-message -p -t :empty.0 '#{selection_present}')" = 0 ] || exit 1
 $TMUX send-keys -t :empty.0 -X cancel || exit 1
 
-$TMUX new-window -d -n emptyprompt "printf '\\033]133;A\\007p\\$ \\033]133;B\\007echo\\033]133;C\\007one\\n\\033]133;D;0\\007\\033]133;A\\007p\\$ \\033]133;B\\007true\\n\\033]133;C\\007\\033]133;D;0\\007\\033]133;A\\007p\\$ \\033]133;B\\007'; exec sleep 100" || exit 1
-sleep 1
+new_output_window emptyprompt \
+    "${prompt}echo${start}one\n$end${prompt}true\n$start$end$prompt"
 $TMUX copy-mode -t :emptyprompt || exit 1
 $TMUX set-buffer sentinel || exit 1
 $TMUX send-keys -t :emptyprompt.0 -X copy-output || exit 1
 [ "$($TMUX show-buffer)" = sentinel ] || exit 1
 $TMUX send-keys -t :emptyprompt.0 -X cancel || exit 1
 
-$TMUX new-window -d -n blank "printf '\\033]133;A\\007p\\$ \\033]133;B\\007echo\\n\\033]133;C\\007\\n\\033]133;D;0\\007\\033]133;A\\007p\\$ \\033]133;B\\007'; exec sleep 100" || exit 1
-sleep 1
+new_output_window blank "${prompt}echo\n$start\n$end$prompt"
 $TMUX copy-mode -t :blank || exit 1
 $TMUX set-buffer sentinel || exit 1
 $TMUX send-keys -t :blank.0 -X copy-output || exit 1
 [ $($TMUX show-buffer | wc -c) -eq 1 ] || exit 1
 $TMUX send-keys -t :blank.0 -X cancel || exit 1
 
-$TMUX new-window -d -n prompt "printf '\\033]133;A\\007p\\$ \\033]133;B\\007echo\\033]133;C\\007one\\n\\033]133;D;0\\007\\033]133;A\\007p\\$ \\033]133;B\\007'; exec sleep 100" || exit 1
-sleep 1
+new_output_window prompt "${prompt}echo${start}one\n$end$prompt"
 $TMUX copy-mode -t :prompt || exit 1
 $TMUX set-buffer sentinel || exit 1
 $TMUX send-keys -t :prompt.0 -X copy-output || exit 1
@@ -199,8 +209,7 @@ $TMUX send-keys -t :prompt.0 -X copy-selection || exit 1
 [ "$($TMUX show-buffer)" = one ] || exit 1
 $TMUX send-keys -t :prompt.0 -X cancel || exit 1
 
-$TMUX new-window -d -n same "printf '\\033]133;A\\007p\\$ \\033]133;B\\007echo\\n\\033]133;C\\007one\\033]133;D;0\\007\\033]133;A\\007p\\$ \\033]133;B\\007'; exec sleep 100" || exit 1
-sleep 1
+new_output_window same "${prompt}echo\n${start}one$end$prompt"
 $TMUX copy-mode -t :same || exit 1
 $TMUX send-keys -t :same.0 -X search-backward one || exit 1
 $TMUX send-keys -t :same.0 -X select-output || exit 1
@@ -209,8 +218,9 @@ $TMUX send-keys -t :same.0 -X copy-selection || exit 1
 [ "$($TMUX show-buffer)" = one ] || exit 1
 $TMUX send-keys -t :same.0 -X cancel || exit 1
 
-$TMUX new-window -d -n clear "printf 'old1\\nold2\\nold3\\nold4\\nold5\\nold6\\n\\033]133;A\\007p\\$ \\033]133;B\\007echo 1; clear; ps\\n\\033]133;C\\0071\\n\\033[H\\033[2JPID TTY\\n1 pts/0\\n\\033]133;D;0\\007separator\\n\\033]133;A\\007p\\$ \\033]133;B\\007'; exec sleep 100" || exit 1
-sleep 1
+new_output_window clear \
+    "old1\nold2\nold3\nold4\nold5\nold6\n${prompt}echo 1; clear; ps\n"\
+"${start}1\n\033[H\033[2JPID TTY\n1 pts/0\n${end}separator\n$prompt"
 $TMUX copy-mode -t :clear || exit 1
 $TMUX send-keys -t :clear.0 C-o || exit 1
 $TMUX set-buffer sentinel || exit 1
@@ -218,8 +228,7 @@ $TMUX send-keys -t :clear.0 -X copy-selection || exit 1
 [ "$($TMUX show-buffer)" = "$(printf '1\nPID TTY\n1 pts/0')" ] || exit 1
 $TMUX send-keys -t :clear.0 -X cancel || exit 1
 
-$TMUX new-window -d -n oneline "printf '\\033]133;A\\007p\\$ \\033]133;B\\007echo\\n\\033]133;C\\007one\\033]133;D;0\\007\\nseparator\\n\\033]133;A\\007p\\$ \\033]133;B\\007'; exec sleep 100" || exit 1
-sleep 1
+new_output_window oneline "${prompt}echo\n${start}one$end\nseparator\n$prompt"
 $TMUX copy-mode -t :oneline || exit 1
 $TMUX send-keys -t :oneline.0 -X search-backward echo || exit 1
 $TMUX set-buffer sentinel || exit 1
@@ -227,8 +236,7 @@ $TMUX send-keys -t :oneline.0 -X copy-output || exit 1
 [ "$($TMUX show-buffer)" = one ] || exit 1
 $TMUX send-keys -t :oneline.0 -X cancel || exit 1
 
-$TMUX new-window -d -n nextprompt "printf '\\033]133;A\\007p\\$ \\033]133;B\\007echo\\n\\033]133;C\\007one\\ntwo\\033]133;D;0\\007\\033]133;A\\007p\\$ \\033]133;B\\007'; exec sleep 100" || exit 1
-sleep 1
+new_output_window nextprompt "${prompt}echo\n${start}one\ntwo$end$prompt"
 $TMUX copy-mode -t :nextprompt || exit 1
 $TMUX send-keys -t :nextprompt.0 -X search-backward echo || exit 1
 $TMUX set-buffer sentinel || exit 1
@@ -236,10 +244,19 @@ $TMUX send-keys -t :nextprompt.0 -X copy-output || exit 1
 [ "$($TMUX show-buffer)" = "$EXPECTED" ] || exit 1
 $TMUX send-keys -t :nextprompt.0 -X cancel || exit 1
 
-$TMUX new-window -d -n hist "printf '\\033]133;A\\007p\\$ \\033]133;B\\007seq\\n\\033]133;C\\007'; seq 1 40; sleep 3; seq 100 103; printf '\\033]133;D;0\\007\\033]133;A\\007p\\$ \\033]133;B\\007'; exec sleep 100" || exit 1
-sleep 1
+# Pause the command while its first lines are removed from history.
+$TMUX new-window -d -n hist "
+	stty -echo
+	printf '${prompt}seq\n$start'
+	seq 1 40
+	read line || exit 1
+	seq 100 103
+	printf '$end$prompt\033]2;ready\007'
+	exec sleep 100" || exit 1
+wait_for_text 40 $TMUX capture-pane -p -t :hist.0 || exit 1
 $TMUX clear-history -t :hist.0 || exit 1
-sleep 4
+$TMUX send-keys -t :hist.0 Enter || exit 1
+wait_for_output ready $TMUX display -pt :hist.0 '#{pane_title}' || exit 1
 $TMUX copy-mode -t :hist || exit 1
 $TMUX set-buffer sentinel || exit 1
 $TMUX send-keys -t :hist.0 -X copy-output || exit 1

@@ -58,9 +58,9 @@ attach()
 	$TMUX2 new-session -d -s small -x "${2%x*}" -y "${2#*x}" 'sleep 100' ||
 	    exit 1
 	$TMUX2 respawn-pane -k -t big:0.0 "$TMUX attach -t inner" || exit 1
-	sleep 0.5
+	wait_for_clients 1 $TMUX || fail "large client did not attach"
 	$TMUX2 respawn-pane -k -t small:0.0 "$TMUX attach -t inner" || exit 1
-	sleep 1
+	wait_for_clients 2 $TMUX || fail "small client did not attach"
 	$TMUX has-session 2>/dev/null || fail "server exited on attach"
 	SMALL=$($TMUX list-clients -F '#{client_width} #{client_name}' |
 	    sort -n | head -n 1 | cut -d' ' -f2)

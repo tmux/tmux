@@ -50,7 +50,7 @@ $TMUX bind -n MouseDown1Status \
 $TMUX2 new-session -d -s outer -x 20 -y 8 'sleep 100' || exit 1
 $TMUX2 set -g status off || exit 1
 $TMUX2 respawn-pane -k -t outer:0.0 "$TMUX attach -t inner" || exit 1
-sleep 1
+wait_for_clients 1 $TMUX || exit 1
 
 for align in left centre right; do
 	case "$align" in

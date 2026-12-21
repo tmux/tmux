@@ -49,7 +49,7 @@ $INNER set-option -w clock-mode-colour red || exit 1
 $OUTER new-session -d -s outer -x80 -y24 "$INNER attach -t clock" || exit 1
 $OUTER set-option -g status off || exit 1
 $OUTER set-option -g window-size manual || exit 1
-sleep 1
+wait_for_clients 1 $INNER || fail "inner client did not attach"
 
 for style in 12 24 12-with-seconds 24-with-seconds; do
 	$INNER set-option -w -t clock:0 clock-mode-style "$style" || exit 1

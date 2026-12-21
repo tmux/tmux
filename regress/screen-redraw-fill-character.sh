@@ -48,9 +48,8 @@ $TMUX set -g status off || exit 1
 $TMUX set -g window-size manual || exit 1
 $TMUX set -g default-terminal "tmux-256color" || exit 1
 wait_for_clients 1 $TMUX2 || fail "inner client did not attach"
-sleep 1
-
-$TMUX capturep -p >$TMP || exit 1
+wait_until capture_has_text FLOAT "$TMP" $TMUX capturep -p ||
+	fail "floating pane did not appear"
 
 must_equal "$(sed -n '1p' $TMP | cut -c1-28)" \
     "IIIIIIIIIIIIIIIIIIIIIIIIIIII"
