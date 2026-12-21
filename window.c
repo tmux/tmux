@@ -24,6 +24,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <fnmatch.h>
+#include <poll.h>
 #include <regex.h>
 #include <signal.h>
 #include <stdint.h>
@@ -497,10 +498,25 @@ window_destroy(struct window *w)
 int
 window_pane_destroy_ready(struct window_pane *wp)
 {
-	int	n;
+	int		n;
+#ifdef __linux__
+	struct pollfd	pfd;
+#endif
 
 	if (wp->pipe_fd != -1 && EVBUFFER_LENGTH(wp->pipe_event->output) != 0)
 		return (0);
+#ifdef __linux__
+	/*
+	 * Linux passes output from the pty slave to the master later, so it
+	 * may not be counted by FIONREAD yet when the child has exited. poll
+	 * pushes it through first.
+	 */
+	if (wp->fd != -1) {
+		pfd.fd = wp->fd;
+		pfd.events = POLLIN;
+		poll(&pfd, 1, 0);
+	}
+#endif
 	if (ioctl(wp->fd, FIONREAD, &n) != -1 && n > 0)
 		return (0);
 
