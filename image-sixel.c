@@ -281,6 +281,8 @@ sixel_set_pixel(struct sixel_image *si, u_int x, u_int y, u_int c)
 {
 	struct sixel_line	*sl;
 
+	if (x >= SIXEL_WIDTH_LIMIT || y >= SIXEL_HEIGHT_LIMIT)
+		return (1);
 	if (sixel_parse_expand_lines(si, y + 1) != 0)
 		return (1);
 	sl = &si->lines[y];
@@ -488,6 +490,11 @@ sixel_parse_repeat(struct sixel_image *si, const char *cp, const char *end)
 		return (NULL);
 	}
 
+	if (si->dx > SIXEL_WIDTH_LIMIT || n > SIXEL_WIDTH_LIMIT - si->dx) {
+		log_debug("%s: width limit reached", __func__);
+		return (NULL);
+	}
+
 	ch = (*last++) - 0x3f;
 	for (i = 0; i < n; i++) {
 		if (sixel_parse_write(si, ch) != 0) {
@@ -537,6 +544,8 @@ sixel_parse(const char *buf, size_t len, u_int p2, u_int xpixel, u_int ypixel)
 				goto bad;
 			break;
 		case '-':
+			if (si->dy + 6 > SIXEL_HEIGHT_LIMIT)
+				goto bad;
 			si->dx = 0;
 			si->dy += 6;
 			break;
