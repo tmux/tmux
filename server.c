@@ -1,4 +1,4 @@
-/* $OpenBSD: server.c,v 1.219 2026/12/17 09:36:05 nicm Exp $ */
+/* $OpenBSD: server.c,v 1.220 2026/12/21 08:45:33 nicm Exp $ */
 
 /*
  * Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -512,7 +512,6 @@ server_child_exited(pid_t pid, int status)
 				log_debug("%%%u exited", wp->id);
 				wp->flags |= PANE_EXITED;
 
-				window_pane_wait_finish(wp);
 				spawn_editor_finish(wp);
 
 				if (window_pane_destroy_ready(wp))
