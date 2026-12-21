@@ -25,7 +25,7 @@ server = [tmux, "-LtestWinsize%d" % os.getpid(), "-f/dev/null"]
 pid = fd = None
 
 def run(*args, check=True):
-    p = subprocess.run(server + list(args), capture_output=True)
+    p = subprocess.run(server + list(args), capture_output=True, timeout=10)
     if check and p.returncode != 0:
         raise RuntimeError("%r: %s" % (args, p.stderr.decode()))
     return p.stdout.decode().strip()
@@ -47,10 +47,19 @@ def wait_query():
         output += pump(.01)
 
 def resize(rows, columns):
+    # TIOCSWINSZ already sends SIGWINCH to the foreground process group.
     fcntl.ioctl(fd, termios.TIOCSWINSZ,
         struct.pack("HHHH", rows, columns, 0, 0))
-    os.kill(pid, signal.SIGWINCH)
     wait_query()
+
+def wait_output(context, expected, *args):
+    deadline = time.monotonic() + 1
+    while True:
+        pump(.01)
+        actual = run(*args)
+        if actual == expected:
+            return
+        assert time.monotonic() < deadline, (context, expected, actual)
 
 def check_escape(context):
     run("set-option", "-g", "@seen", "")
@@ -59,9 +68,7 @@ def check_escape(context):
     os.write(fd, b"\033")
     pump(.15)
     os.write(fd, b"\r")
-    pump(.1)
-    actual = run("show-option", "-gv", "@seen")
-    assert actual == "EER", (context, "expected EER", actual)
+    wait_output(context, "EER", "show-option", "-gv", "@seen")
 
 try:
     run("new-session", "-d", "-s", "winsize", "-x80", "-y24", "sleep 60")
@@ -92,9 +99,8 @@ try:
     # A successful reply must release the delay without waiting five seconds.
     resize(26, 82)
     os.write(fd, b"\033[8;26;82t\033[4;520;820t")
-    pump(.1)
-    assert run("list-clients", "-F",
-        "#{client_cell_width}x#{client_cell_height}") == "10x20"
+    wait_output("window size reply", "10x20", "list-clients", "-F",
+        "#{client_cell_width}x#{client_cell_height}")
     check_escape("answered resize query")
 
     # Disconnect while a query is pending. Its timer must not outlive the
