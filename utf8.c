@@ -1,4 +1,4 @@
-/* $OpenBSD: utf8.c,v 1.90 2026/12/14 16:30:36 nicm Exp $ */
+/* $OpenBSD: utf8.c,v 1.91 2026/12/21 08:06:01 nicm Exp $ */
 
 /*
  * Copyright (c) 2008 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -1124,13 +1124,15 @@ utf8_sanitize(const char *src)
 	char		*dst = NULL;
 	size_t		 n = 0;
 	struct utf8_data ud;
-	u_int		 i;
+	u_int		 i, w;
 
 	while (*src != '\0') {
 		dst = xreallocarray(dst, n + 1, sizeof *dst);
 		if (utf8_read(&ud, &src) == UTF8_DONE) {
-			dst = xreallocarray(dst, n + ud.width, sizeof *dst);
-			for (i = 0; i < ud.width; i++)
+			w = ud.width;
+			if (w > 1)
+				dst = xreallocarray(dst, n + w, sizeof *dst);
+			for (i = 0; i < w; i++)
 				dst[n++] = '_';
 			continue;
 		}
