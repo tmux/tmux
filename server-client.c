@@ -1,4 +1,4 @@
-/* $OpenBSD: server-client.c,v 1.559 2026/12/21 12:35:59 nicm Exp $ */
+/* $OpenBSD: server-client.c,v 1.560 2026/12/21 20:55:39 nicm Exp $ */
 
 /*
  * Copyright (c) 2009 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -3737,8 +3737,8 @@ server_client_print(struct client *c, int parse, struct evbuffer *evb)
 	void				*data = EVBUFFER_DATA(evb);
 	size_t				 size = EVBUFFER_LENGTH(evb);
 	struct window_pane		*wp;
-	struct window_mode_entry	*wme;
 	char				*sanitized, *msg, *line, empty = '\0';
+	int				 r;
 
 	if (!parse) {
 		utf8_stravisx(&msg, data, size,
@@ -3773,12 +3773,11 @@ server_client_print(struct client *c, int parse, struct evbuffer *evb)
 		}
 		goto out;
 	}
-
 	wp = c->session->curw->window->active;
-	wme = TAILQ_FIRST(&wp->modes);
-	if (wme == NULL || wme->mode != &window_view_mode)
-		window_pane_set_mode(wp, NULL, &window_view_mode, NULL, NULL,
-		    NULL);
+
+	r = window_pane_set_mode(wp, NULL, &window_view_mode, NULL, NULL, NULL);
+	if (r == -1)
+		goto out;
 	if (parse) {
 		do {
 			line = evbuffer_readln(evb, NULL, EVBUFFER_EOL_LF);
