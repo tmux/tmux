@@ -1,4 +1,4 @@
-/* $OpenBSD: grid.c,v 1.180 2026/12/18 08:33:08 nicm Exp $ */
+/* $OpenBSD: grid.c,v 1.181 2026/12/21 08:31:25 nicm Exp $ */
 
 /*
  * Copyright (c) 2008 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -563,6 +563,10 @@ grid_remove_history(struct grid *gd, u_int ny)
 		grid_free_line(gd, start + yy);
 	memset(&gd->linedata[start], 0, ny * sizeof *gd->linedata);
 	gd->hsize -= ny;
+	if (gd->hscrolled > ny)
+		gd->hscrolled -= ny;
+	else
+		gd->hscrolled = 0;
 }
 
 /*
