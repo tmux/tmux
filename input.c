@@ -1,4 +1,4 @@
-/* $OpenBSD: input.c,v 1.305 2026/12/15 22:45:11 nicm Exp $ */
+/* $OpenBSD: input.c,v 1.306 2026/12/21 11:42:59 nicm Exp $ */
 
 /*
  * Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -912,6 +912,7 @@ input_reset(struct input_ctx *ictx, int clear)
 	input_clear(ictx);
 
 	ictx->state = &input_state_ground;
+	input_ground(ictx);
 	ictx->flags = 0;
 }
 
@@ -963,10 +964,15 @@ input_try_multiple(struct input_ctx *ictx, const struct input_transition *itr,
 static void
 input_add_pending(struct input_ctx *ictx)
 {
+	if (ictx->since_ground_len >= input_buffer_size)
+		return;
 	if (ictx->since_ground_len == ictx->since_ground_space) {
-		ictx->since_ground_buf = xreallocarray(ictx->since_ground_buf,
-		    2, ictx->since_ground_space);
-		ictx->since_ground_space *= 2;
+		if (ictx->since_ground_space > input_buffer_size / 2)
+			ictx->since_ground_space = input_buffer_size;
+		else
+			ictx->since_ground_space *= 2;
+		ictx->since_ground_buf = xrealloc(ictx->since_ground_buf,
+		    ictx->since_ground_space);
 	}
 	ictx->since_ground_buf[ictx->since_ground_len++] = ictx->ch;
 }
