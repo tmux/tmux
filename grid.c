@@ -1,4 +1,4 @@
-/* $OpenBSD: grid.c,v 1.181 2026/12/21 08:31:25 nicm Exp $ */
+/* $OpenBSD: grid.c,v 1.182 2026/12/21 11:49:50 nicm Exp $ */
 
 /*
  * Copyright (c) 2008 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -1252,7 +1252,7 @@ grid_string_cells_add_hyperlink(char *buf, size_t len, const char *id,
 {
 	char	*tmp;
 
-	if (strlen(uri) + strlen(id) + 17 >= len)
+	if (strlen(buf) + strlen(uri) + strlen(id) + 17 >= len)
 		return (0);
 
 	if (flags & GRID_STRING_ESCAPE_SEQUENCES)
@@ -1398,7 +1398,7 @@ grid_string_cells(struct grid *gd, u_int px, u_int py, u_int nx,
 	struct grid_cell	 gc;
 	static struct grid_cell	 lastgc1;
 	const char		*data;
-	char			*buf, code[8192];
+	char			*buf, code[16384];
 	size_t			 len, off, size, codelen;
 	u_int			 xx, end;
 	int			 has_link = 0;
@@ -1487,6 +1487,7 @@ grid_string_cells(struct grid *gd, u_int px, u_int py, u_int nx,
 	}
 
 	if (has_link) {
+		*code = '\0';
 		grid_string_cells_add_hyperlink(code, sizeof code, "", "",
 		    flags);
 		if (lastgc != NULL)
