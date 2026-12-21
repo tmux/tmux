@@ -22,6 +22,20 @@ $TMUX copy-mode
 $TMUX send-keys -X history-top
 $TMUX send-keys -X start-of-line
 
+# Test that `next-space-end` wraps around indented line breaks.
+$TMUX send-keys -X begin-selection
+$TMUX send-keys -X next-space-end
+$TMUX send-keys -X next-space-end
+$TMUX send-keys -X next-space-end
+$TMUX send-keys -X next-space-end
+$TMUX send-keys -X copy-selection
+[ "$($TMUX show-buffer)" = "$(printf "A line of words\n\tIndented")" ] ||
+    exit 1
+
+# Return to the start for the following tests.
+$TMUX send-keys -X history-top
+$TMUX send-keys -X start-of-line
+
 # Test that `previous-word` and `previous-space`
 # do not go past the start of text.
 $TMUX send-keys -X begin-selection
@@ -39,17 +53,14 @@ $TMUX send-keys -X previous-word
 $TMUX send-keys -X copy-selection
 [ "$($TMUX show-buffer)" = "line" ] || exit 1
 
-# Test that `next-word-end` stops at the end of the line.
+# Test that `next-word-end` wraps around indented line breaks.
 $TMUX send-keys -X next-word
 $TMUX send-keys -X next-word
 $TMUX send-keys -X begin-selection
 $TMUX send-keys -X next-word-end
 $TMUX send-keys -X next-word-end
 $TMUX send-keys -X copy-selection
-[ "$($TMUX show-buffer)" = "words" ] || exit 1
-
-# Move to the next word for the following tests.
-$TMUX send-keys -X next-word
+[ "$($TMUX show-buffer)" = "$(printf "words\n\tIndented")" ] || exit 1
 
 # Test that `next-word` wraps around un-indented line breaks.
 $TMUX send-keys -X next-word
