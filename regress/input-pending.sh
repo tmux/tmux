@@ -99,4 +99,22 @@ finish_pending '\\'
 append_pending '\033[123'
 finish_pending '\030'
 
+# An explicit parser reset must clear an unfinished string.
+append_pending '\033]2;unfinished'
+$TMUX send-keys -R || exit 1
+: >"$DIR/pending"
+check_pending
+
+# Fill a non-power-of-two capture limit with a CSI and ignored NULs.
+# The tab moves the cursor once the parser has read past the limit.
+$TMUX set-option -s input-buffer-size 1048578 || exit 1
+perl -e 'print "\e[", "\0" x 1048576' >"$DIR/pending"
+{ cat "$DIR/pending"; printf '\t5'; } >"$DIR/input"
+wait_for_output 8 $TMUX display-message -p '#{cursor_x}' || exit 1
+check_pending
+
+# The parameter beyond the capture limit must still take effect.
+finish_pending 'G'
+wait_for_output 4 $TMUX display-message -p '#{cursor_x}' || exit 1
+
 exit 0
