@@ -299,6 +299,7 @@ server_loop(void)
 
 	if (server_client_loop())
 		event_active(&server_ev_visibility, EV_TIMEOUT, 1);
+	grid_compact_loop();
 
 	if (!options_get_number(global_options, "exit-empty") && !server_exit)
 		return (0);

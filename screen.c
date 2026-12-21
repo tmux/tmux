@@ -461,6 +461,7 @@ screen_resize_y(struct screen *s, u_int sy, int eat_empty, u_int *cy)
 			grid_compact_lines(gd, gd->hsize, needed);
 			gd->hscrolled += needed;
 			gd->hsize += needed;
+			grid_compact_history(gd, needed);
 		} else if (needed > 0 && available > 0) {
 			if (available > needed)
 				available = needed;

@@ -210,6 +210,7 @@ tty_read_callback(__unused int fd, __unused short events, void *data)
 		return;
 	}
 	log_debug("%s: read %d bytes (already %zu)", name, nread, size);
+	grid_compact_activity();
 
 	while (tty_keys_next(tty))
 		;

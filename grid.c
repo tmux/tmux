@@ -53,6 +53,18 @@ static const struct grid_cell_entry grid_cleared_entry = {
 	{ .data = { 0, 8, 8, ' ' } }, GRID_FLAG_CLEARED
 };
 
+/*
+ * Lines moved into the history are compacted later, a few at a time, once
+ * tmux has seen no input from panes or clients for a while.
+ */
+#define GRID_COMPACT_IDLE 1000	/* milliseconds */
+#define GRID_COMPACT_SLICE 5	/* milliseconds */
+#define GRID_COMPACT_NEXT 100	/* milliseconds */
+static TAILQ_HEAD(, grid) grid_compact_queue =
+    TAILQ_HEAD_INITIALIZER(grid_compact_queue);
+static struct event grid_compact_timer;
+static int grid_compact_busy;
+
 /* Cache discarded cell buffers. */
 static struct {
 	struct grid_cell_entry	*data;
@@ -192,25 +204,65 @@ grid_extended_cell(struct grid_line *gl, struct grid_cell_entry *gce,
 	return (grid_store_extended_cell(gl, gce, gc, uc));
 }
 
-/* Free up unused extended cells. */
-static void
-grid_compact_line(struct grid_line *gl)
+/*
+ * Copy cells or extended cells into a new allocation of exactly the size
+ * needed. A new allocation rather than shrinking in place lets the freed
+ * buffer be used for something else rather than leaving a small hole.
+ */
+static void *
+grid_compact_copy(void *data, u_int n, size_t size)
 {
-	u_int			 new_extdsize = 0;
+	void	*new;
+
+	if (n == 0) {
+		free(data);
+		return (NULL);
+	}
+	new = xreallocarray(NULL, n, size);
+	memcpy(new, data, n * size);
+	free(data);
+	return (new);
+}
+
+/*
+ * Free up unused cells and extended cells. When copying, also drop cleared
+ * cells at the end of the line, which are the same as reading past the end,
+ * and copy into a new allocation of exactly the size needed; wrapped lines are
+ * left alone because copy mode takes their length from the cell size.
+ */
+static void
+grid_compact_line(struct grid_line *gl, int copy)
+{
+	u_int			 new_extdsize = 0, sx;
 	struct grid_extd_entry	*new_extddata;
 	struct grid_cell_entry	*gce;
 	struct grid_extd_entry	*gee;
 	u_int			 px, idx;
 
-	if (gl->cellalloc > gl->cellsize) {
-		if (gl->cellsize == 0) {
-			free(gl->celldata);
-			gl->celldata = NULL;
-		} else {
-			gl->celldata = xreallocarray(gl->celldata,
-			    gl->cellsize, sizeof *gl->celldata);
+	if (!copy) {
+		if (gl->cellalloc > gl->cellsize) {
+			if (gl->cellsize == 0) {
+				free(gl->celldata);
+				gl->celldata = NULL;
+			} else {
+				gl->celldata = xreallocarray(gl->celldata,
+				    gl->cellsize, sizeof *gl->celldata);
+			}
+			gl->cellalloc = gl->cellsize;
 		}
-		gl->cellalloc = gl->cellsize;
+	} else {
+		sx = gl->cellsize;
+		if (~gl->flags & GRID_LINE_WRAPPED) {
+			while (sx > gl->cellused &&
+			    memcmp(&gl->celldata[sx - 1], &grid_cleared_entry,
+			    sizeof grid_cleared_entry) == 0)
+				sx--;
+		}
+		if (sx != gl->cellalloc) {
+			gl->celldata = grid_compact_copy(gl->celldata, sx,
+			    sizeof *gl->celldata);
+			gl->cellsize = gl->cellalloc = sx;
+		}
 	}
 
 	if (gl->extdsize == 0)
@@ -259,14 +311,107 @@ grid_compact_line(struct grid_line *gl)
 	gl->extdalloc = new_extdsize;
 }
 
-/* Free up unused extended cells in a set of lines. */
+/* Compact a set of lines now. */
 void
 grid_compact_lines(struct grid *gd, u_int py, u_int ny)
 {
 	u_int	yy;
 
 	for (yy = py; yy < py + ny; yy++)
-		grid_compact_line(&gd->linedata[yy]);
+		grid_compact_line(&gd->linedata[yy], 0);
+}
+
+/* Start the compact timer. */
+static void
+grid_compact_start(u_int ms)
+{
+	struct timeval	tv;
+
+	tv.tv_sec = ms / 1000;
+	tv.tv_usec = (ms % 1000) * 1000;
+	evtimer_add(&grid_compact_timer, &tv);
+}
+
+/*
+ * Compact the history of the waiting grids until the time for this slice runs
+ * out. The timer is only reached if tmux has been idle since it was started.
+ */
+static void
+grid_compact_timer_callback(__unused int fd, __unused short events,
+    __unused void *data)
+{
+	struct grid	*gd, *gd1;
+	uint64_t	 start = get_timer();
+	u_int		 n = 0;
+	int		 expired = 0;
+
+	TAILQ_FOREACH_SAFE(gd, &grid_compact_queue, compact_entry, gd1) {
+		/*
+		 * Lines are added to the history at the end, so the lines
+		 * waiting are always the newest.
+		 */
+		if (gd->hcompact > gd->hsize)
+			gd->hcompact = gd->hsize;
+		while (gd->hcompact != 0) {
+			grid_compact_line(&gd->linedata[gd->hsize -
+			    gd->hcompact], 1);
+			gd->hcompact--;
+			if (++n % 64 == 0 &&
+			    get_timer() - start >= GRID_COMPACT_SLICE) {
+				expired = 1;
+				break;
+			}
+		}
+		if (gd->hcompact == 0) {
+			TAILQ_REMOVE(&grid_compact_queue, gd, compact_entry);
+			gd->flags &= ~GRID_COMPACT;
+		}
+		if (expired)
+			break;
+	}
+	if (!TAILQ_EMPTY(&grid_compact_queue))
+		grid_compact_start(GRID_COMPACT_NEXT);
+}
+
+/* Note input from a pane or client, so compaction must wait. */
+void
+grid_compact_activity(void)
+{
+	grid_compact_busy = 1;
+}
+
+/*
+ * Called from the server loop: if there has been input, push the timer out so
+ * it only fires once tmux has been idle.
+ */
+void
+grid_compact_loop(void)
+{
+	if (!grid_compact_busy)
+		return;
+	grid_compact_busy = 0;
+	if (!TAILQ_EMPTY(&grid_compact_queue))
+		grid_compact_start(GRID_COMPACT_IDLE);
+}
+
+/* Queue the newest lines of the history to be compacted later. */
+void
+grid_compact_history(struct grid *gd, u_int ny)
+{
+	gd->hcompact += ny;
+	if (gd->hcompact > gd->hsize)
+		gd->hcompact = gd->hsize;
+
+	if (gd->flags & GRID_COMPACT)
+		return;
+	gd->flags |= GRID_COMPACT;
+	TAILQ_INSERT_TAIL(&grid_compact_queue, gd, compact_entry);
+
+	if (!event_initialized(&grid_compact_timer))
+		evtimer_set(&grid_compact_timer, grid_compact_timer_callback,
+		    NULL);
+	if (!evtimer_pending(&grid_compact_timer, NULL))
+		grid_compact_start(GRID_COMPACT_IDLE);
 }
 
 /* Get line data. */
@@ -477,6 +622,8 @@ grid_create(u_int sx, u_int sy, u_int hlimit)
 void
 grid_destroy(struct grid *gd)
 {
+	if (gd->flags & GRID_COMPACT)
+		TAILQ_REMOVE(&grid_compact_queue, gd, compact_entry);
 	grid_free_lines(gd, 0, gd->hsize + gd->sy);
 #ifdef ENABLE_IMAGES
 	image_grid_free(gd);
@@ -592,10 +739,10 @@ grid_scroll_history(struct grid *gd, u_int bg)
 	grid_empty_line(gd, yy, bg);
 
 	gd->hscrolled++;
-	grid_compact_line(&gd->linedata[gd->hsize]);
 	grid_line_set_time(&gd->linedata[gd->hsize]);
 	gd->hsize++;
 	gd->scroll_added++;
+	grid_compact_history(gd, 1);
 }
 
 /* Clear the history. */
@@ -635,7 +782,6 @@ grid_scroll_history_region(struct grid *gd, u_int upper, u_int lower, u_int bg)
 
 	/* Move the line into the history. */
 	memcpy(gl_history, gl_upper, sizeof *gl_history);
-	grid_compact_line(gl_history);
 	grid_line_set_time(gl_history);
 
 	/* Then move the region up and clear the bottom line. */
@@ -646,6 +792,7 @@ grid_scroll_history_region(struct grid *gd, u_int upper, u_int lower, u_int bg)
 	gd->hscrolled++;
 	gd->hsize++;
 	gd->scroll_added++;
+	grid_compact_history(gd, 1);
 }
 
 /* Limit a cell range. */
@@ -1963,6 +2110,8 @@ grid_reflow(struct grid *gd, u_int sx)
 	gd->linedata = target->linedata;
 	free(target);
 	grid_compact_lines(gd, 0, gd->hsize);
+	gd->hcompact = 0;
+	grid_compact_history(gd, gd->hsize);
 	gd->scroll_generation++;
 }
 

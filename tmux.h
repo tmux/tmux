@@ -1021,6 +1021,7 @@ struct grid_line {
 struct grid {
 	int			 flags;
 #define GRID_HISTORY 0x1 /* scroll lines into history */
+#define GRID_COMPACT 0x2 /* waiting to compact history */
 
 	u_int			 sx;
 	u_int			 sy;
@@ -1033,6 +1034,9 @@ struct grid {
 	u_int			 scroll_collected;
 	u_int			 scroll_generation;
 	u_int			 resize_generation;
+
+	u_int			 hcompact;
+	TAILQ_ENTRY(grid)	 compact_entry;
 
 	struct grid_line	*linedata;
 #ifdef ENABLE_IMAGES
@@ -3716,6 +3720,9 @@ const char *grid_cell_flags_string(int);
 const char *grid_cell_attr_string(int);
 time_t	 grid_line_time(const struct grid_line *);
 void	 grid_compact_lines(struct grid *, u_int, u_int);
+void	 grid_compact_history(struct grid *, u_int);
+void	 grid_compact_activity(void);
+void	 grid_compact_loop(void);
 void	 grid_collect_history(struct grid *, int);
 void	 grid_remove_history(struct grid *, u_int );
 void	 grid_scroll_history(struct grid *, u_int);
