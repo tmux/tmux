@@ -1,4 +1,4 @@
-.\" $OpenBSD: tmux.1,v 1.1225 2026/12/16 09:36:39 nicm Exp $
+.\" $OpenBSD: tmux.1,v 1.1226 2026/12/21 08:30:24 nicm Exp $
 .\"
 .\" Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
 .\"
@@ -14,7 +14,7 @@
 .\" IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING
 .\" OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 .\"
-.Dd $Mdocdate: December 16 2026 $
+.Dd $Mdocdate: December 21 2026 $
 .Dt TMUX 1
 .Os
 .Sh NAME
@@ -7711,6 +7711,8 @@ The following variables are available, where appropriate:
 .It Sy "Variable name" Ta Sy "Alias" Ta Sy "Replaced with"
 .It Li "active_window_index" Ta "" Ta "Index of active window in session"
 .It Li "alternate_on" Ta "" Ta "1 if pane is in alternate screen"
+.It Li "alternate_saved_height" Ta "" Ta "Height of saved screen in alternate screen"
+.It Li "alternate_saved_width" Ta "" Ta "Width of saved screen in alternate screen"
 .It Li "alternate_saved_x" Ta "" Ta "Saved cursor X in alternate screen"
 .It Li "alternate_saved_y" Ta "" Ta "Saved cursor Y in alternate screen"
 .It Li "bracket_paste_flag" Ta "" Ta "Pane bracketed paste flag"
@@ -7778,6 +7780,7 @@ The following variables are available, where appropriate:
 .It Li "history_collected" Ta "" Ta "Number of oldest pane history lines discarded at the history limit"
 .It Li "history_generation" Ta "" Ta "Generation incremented when pane history is cleared or reflowed"
 .It Li "history_limit" Ta "" Ta "Maximum window history lines"
+.It Li "history_scrolled" Ta "" Ta "Number of history lines a taller pane may restore"
 .It Li "history_size" Ta "" Ta "Size of history in lines"
 .It Li "hook" Ta "" Ta "Name of running hook, if any"
 .It Li "hook_client" Ta "" Ta "Name of client where hook was run, if any"
