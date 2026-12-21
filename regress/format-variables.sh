@@ -372,6 +372,14 @@ test_var pane_start_command_list "'cat'" -t "$TGT"
 test_var session_grouped "1" -t "cov:"
 test_var session_group_size "2" -t "cov:"
 
+# #{line} counts from zero in sorted order, before filtering.
+out=$($TMUX list-windows -t cov -O index -r -F '#{line}:#{window_name}')
+[ "$out" = '0:win1
+1:win0' ] || fail "Unexpected list-windows lines: $out"
+out=$($TMUX list-panes -t cov:win0 -O index -r -f '#{==:#{line},1}' \
+    -F '#{line}:#{pane_index}')
+[ "$out" = '1:0' ] || fail "Unexpected list-panes line: $out"
+
 # list-buffers -F formats each paste buffer (this fills in the paste-buffer
 # format defaults).
 if [ "$($TMUX list-buffers -F '#{buffer_name}=#{buffer_sample}')" != \
