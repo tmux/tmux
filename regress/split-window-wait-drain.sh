@@ -41,6 +41,10 @@ while [ "$i" -lt 30 ]; do
 		echo "remain-on-exit on iter $i: expected 'dead=1 status=7', got '$hdr'" >&2
 		exit 1
 	fi
+	if ! printf '%s\n' "$out" | grep -qx FINAL_MARKER; then
+		echo "remain-on-exit on iter $i: missing final output" >&2
+		exit 1
+	fi
 	case "$out" in
 	*"Pane is dead (status 7,"*) ;;
 	*)

@@ -36,15 +36,16 @@ x()
 
 wait_mode()
 {
-	want=$1
-	i=0
-	while [ "$i" -lt 50 ]; do
-		got=$($TMUX display-message -p -t copy:0 '#{pane_in_mode}' 2>/dev/null)
-		[ "$got" = "$want" ] && return 0
-		sleep 0.1
-		i=$((i + 1))
-	done
-	fail "pane_in_mode is '$got', expected '$want'"
+	wait_for_output "$1" $TMUX display -p -t copy:0 '#{pane_in_mode}' ||
+	    fail "expected pane_in_mode $1"
+}
+
+check_buffer()
+{
+	printf '%s' "$1" >"$DIR/expected"
+	shift
+	$TMUX save-buffer "$@" "$DIR/actual" || exit 1
+	cmp "$DIR/expected" "$DIR/actual" || fail "$command: incorrect buffer"
 }
 
 fresh()
@@ -58,38 +59,42 @@ fresh()
 select_text()
 {
 	fresh
+	x back-to-indentation
 	x begin-selection
 	x cursor-right
 	x cursor-right
 }
 
-$TMUX new-session -d -s copy -x40 -y8 \
-    "sh -c 'i=0; while [ \$i -lt 40 ]; do printf \"  line-%02d needle (a[b]c) end\\n\" \$i; i=\$((i + 1)); done; printf \"\\nparagraph two needle\\n\\nparagraph three\\n\"; printf \"\\033]133;A\\007prompt-one\\n\\033]133;C\\007output-one\\n\\033]133;A\\007prompt-two\\n\\033]133;C\\007output-two\\n\"; exec sleep 100'" ||
-	exit 1
+$TMUX new-session -d -s copy -x40 -y8 '
+	printf "  line-00 \033]8;;https://example.com/\007needle\033]8;;\007"
+	printf " (a[b]c) end\n"
+	i=1
+	while [ "$i" -lt 40 ]; do
+		printf "  line-%02d needle (a[b]c) end\n" "$i"
+		i=$((i + 1))
+	done
+	printf "\nparagraph two needle\n\nparagraph three\n"
+	printf "\033]133;A\007prompt-one\n\033]133;C\007output-one\n"
+	printf "\033]133;A\007prompt-two\n\033]133;C\007output-two\n"
+	printf "\033]2;ready\007"
+	exec sleep 100' || exit 1
 $TMUX set-option -g status off || exit 1
-$TMUX set-option -g history-limit 200 || exit 1
+$TMUX set-option -w mode-keys emacs || exit 1
+wait_for_output ready $TMUX display -p '#{pane_title}' || exit 1
 
-i=0
-while [ "$i" -lt 50 ]; do
-	history=$($TMUX display-message -p -t copy:0 '#{history_size}')
-	[ "$history" -ge 30 ] && break
-	sleep 0.1
-	i=$((i + 1))
-done
-[ "$i" -lt 50 ] || fail "history did not fill"
-
+# Check the linked word and the match at the cursor.
+first='  line-00 needle (a[b]c) end'
 fresh
+$TMUX send-keys -N 10 -X cursor-right || exit 1
+fmt='#{copy_cursor_word}|#{copy_cursor_line}|#{copy_cursor_hyperlink}'
+output_is "needle|$first|https://example.com/" $TMUX display -p "$fmt" ||
+    fail "incorrect copy-mode cursor formats"
+x start-of-line
+x search-forward needle
+output_is needle $TMUX display -p '#{search_match}' || fail "incorrect match"
+x start-of-line
 
-# Copy-mode-specific format callbacks expose the word, line, hyperlink and
-# active search match at the cursor.
-formats=$($TMUX display-message -p -t copy:0 \
-    '#{copy_cursor_word}|#{copy_cursor_line}|#{copy_cursor_hyperlink}|#{search_match}') ||
-	exit 1
-[ -n "$formats" ] || fail "copy-mode cursor formats were empty"
-
-# Cursor, viewport and paragraph commands. Each is asserted by successful
-# dispatch and the final mode-liveness check; detailed word/selection geometry
-# is covered by the existing copy-mode tests.
+# Exercise movement commands before marking a position and resizing.
 for command in back-to-indentation bottom-line top-line middle-line \
     cursor-centre-vertical cursor-centre-horizontal end-of-line history-bottom \
     history-top halfpage-down halfpage-up page-down page-up next-paragraph \
@@ -159,84 +164,86 @@ wait_mode 1
 x cancel
 wait_mode 0
 
-# Line and end-of-line copy commands work without an explicit selection.
-fresh
-x select-line
-x copy-selection-and-cancel
-case "$($TMUX show-buffer)" in
-*line-00*) ;;
-*) fail "select-line did not select the current line" ;;
-esac
+# Start inside the line to distinguish whole-line and end-of-line copies.
+for command in copy-line copy-end-of-line copy-line-and-cancel \
+    copy-end-of-line-and-cancel copy-selection-and-cancel; do
+	$TMUX set-buffer sentinel || exit 1
+	fresh
+	x back-to-indentation
+	if [ "$command" = copy-selection-and-cancel ]; then
+		x select-line
+	fi
+	x "$command"
+	case "$command" in
+	copy-end-*) check_buffer "${first#  }" ;;
+	*) check_buffer "$first" ;;
+	esac
+	case "$command" in
+	*-and-cancel) wait_mode 0 ;;
+	*) x cancel ;;
+	esac
+done
 
-fresh
-x copy-line
-[ -n "$($TMUX show-buffer)" ] || fail "copy-line produced an empty buffer"
-x cancel
-
-fresh
-x copy-end-of-line
-[ -n "$($TMUX show-buffer)" ] || fail "copy-end-of-line produced an empty buffer"
-x cancel
-
-# Append variants retain or close the mode as advertised.
-$TMUX set-buffer -b append-buffer prefix || exit 1
-select_text
-x append-selection
-appended=$($TMUX show-buffer -b append-buffer)
-case "$appended" in
-prefix*) ;;
-*) fail "append-selection produced '$appended'" ;;
-esac
-x cancel
-
-$TMUX set-buffer -b append-cancel-buffer prefix || exit 1
-select_text
-x append-selection-and-cancel
-wait_mode 0
-appended=$($TMUX show-buffer -b append-cancel-buffer)
-case "$appended" in
-prefix*) ;;
-*) fail "append-selection-and-cancel produced '$appended'" ;;
-esac
-
-# The explicit cancel variants close copy mode.
-fresh
-x copy-line-and-cancel
-wait_mode 0
-fresh
-x copy-end-of-line-and-cancel
-wait_mode 0
+$TMUX set-buffer sentinel || exit 1
 select_text
 x copy-selection-and-cancel
 wait_mode 0
+check_buffer li
 
-# Pipe wrappers have distinct command handlers. /dev/null keeps the test
-# deterministic while exercising asynchronous pipe job creation and cleanup.
-fresh
-x copy-pipe-line 'cat >/dev/null'
-x cancel
-fresh
-x copy-pipe-line-and-cancel 'cat >/dev/null'
-wait_mode 0
-fresh
-x copy-pipe-end-of-line 'cat >/dev/null'
-x cancel
-fresh
-x copy-pipe-end-of-line-and-cancel 'cat >/dev/null'
-wait_mode 0
+# Append operates on the most recent automatic buffer. Save its name
+# before the append replaces it.
+for command in append-selection append-selection-and-cancel; do
+	$TMUX set-buffer prefix || exit 1
+	buffer=$($TMUX list-buffers -F '#{buffer_name}' | head -1)
+	[ -n "$buffer" ] || exit 1
+	select_text
+	x "$command"
+	check_buffer prefixli -b "$buffer"
+	if [ "$command" = append-selection ]; then
+		x cancel
+	else
+		wait_mode 0
+	fi
+done
 
-select_text
-x copy-pipe-no-clear 'cat >/dev/null'
-x pipe-no-clear 'cat >/dev/null'
-x copy-pipe 'cat >/dev/null'
-x pipe 'cat >/dev/null'
-x cancel
-select_text
-x copy-pipe-and-cancel 'cat >/dev/null'
-wait_mode 0
-select_text
-x pipe-and-cancel 'cat >/dev/null'
-wait_mode 0
+# Give each pipe job a separate file so earlier output cannot satisfy it.
+for command in copy-pipe-line copy-pipe-line-and-cancel \
+    copy-pipe-end-of-line copy-pipe-end-of-line-and-cancel \
+    copy-pipe-no-clear pipe-no-clear copy-pipe pipe \
+    copy-pipe-and-cancel pipe-and-cancel; do
+	$TMUX set-buffer sentinel || exit 1
+	case "$command" in
+	*-line*)
+		fresh
+		x back-to-indentation
+		expected=$first
+		;;
+	*)
+		select_text
+		expected=li
+		;;
+	esac
+	case "$command" in
+	*-end-of-line*) expected=${first#  } ;;
+	esac
+	x "$command" "cat >$DIR/$command"
+	printf '%s' "$expected" >"$DIR/expected"
+	wait_until cmp -s "$DIR/expected" "$DIR/$command" ||
+	    fail "$command: incorrect pipe output"
+	case "$command" in
+	copy-*) check_buffer "$expected" ;;
+	*) check_buffer sentinel ;;
+	esac
+	case "$command" in
+	*-and-cancel) wait_mode 0 ;;
+	*-no-clear)
+		output_is 1 $TMUX display -p '#{selection_present}' ||
+		    fail "$command cleared selection"
+		x cancel
+		;;
+	*) x cancel ;;
+	esac
+done
 
 # Commands which cancel on downward movement have separate handlers.
 fresh
