@@ -1,6 +1,6 @@
 #!/bin/sh
 
-# A ~ prefix picks the best of several windows with the same name: the
+# A {best} prefix picks the best of several windows with the same name: the
 # current window, then the most recently used, then the lowest index. Without
 # it, more than one match is an error.
 
@@ -40,29 +40,40 @@ if $TMUX select-window -t test:vim 2>/dev/null; then
 fi
 
 # No match has been used, so the lowest index.
-check test:~vim 1
+check 'test:{best}vim' 1
 
 # The most recently used match.
 check test:3 3
 check test:0 0
-check test:~vim 3
+check 'test:{best}vim' 3
 check test:2 2
 check test:0 0
-check test:~vim 2
+check 'test:{best}vim' 2
 check test:0 0
-check test:~=vim 2
+check 'test:{best}=vim' 2
 check test:0 0
-check test:~vi 2
+check 'test:{best}{exact}vim' 2
 check test:0 0
-check 'test:~v*' 2
+check 'test:{best}vi' 2
+check test:0 0
+check 'test:{best}v*' 2
 
 # The current window if it matches.
 check test:3 3
-check test:~vim 3
-check test:~sh 0
+check 'test:{best}vim' 3
+check 'test:{best}sh' 0
 
-# After =, ~ is part of the name.
-$TMUX new-window -d -t test:4 -n '~vim' || exit 1
-check test:=~vim 4
+# After = or {exact}, {best} is part of the name.
+$TMUX new-window -d -t test:4 -n '{best}vim' || exit 1
+check 'test:={best}vim' 4
+check 'test:{exact}{best}vim' 4
+
+# {exact} is = for sessions too.
+$TMUX has-session -t tes || exit 1
+if $TMUX has-session -t '{exact}tes' 2>/dev/null; then
+	echo "{exact}tes matched session test"
+	exit 1
+fi
+$TMUX has-session -t '{exact}test' || exit 1
 
 exit 0

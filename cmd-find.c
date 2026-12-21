@@ -45,9 +45,6 @@ static int	cmd_find_get_pane_with_session(struct cmd_find_state *,
 static int	cmd_find_get_pane_with_window(struct cmd_find_state *,
 		    const char *);
 
-/* Prefix to pick the best of several matching windows rather than fail. */
-#define CMD_FIND_BEST_PREFIX '~'
-
 static const char *cmd_find_session_table[][2] = {
 	{ NULL, NULL }
 };
@@ -959,6 +956,18 @@ unknown_pane:
 	return (cmd_find_from_nothing(fs, flags));
 }
 
+/* Skip prefix if the string starts with it. */
+static int
+cmd_find_skip_prefix(const char **s, const char *prefix)
+{
+	size_t	len = strlen(prefix);
+
+	if (*s == NULL || strncmp(*s, prefix, len) != 0)
+		return (0);
+	*s += len;
+	return (1);
+}
+
 /*
  * Split target into pieces and resolve for the given type. Fills in the given
  * state. Returns 0 on success or -1 on error.
@@ -1141,19 +1150,15 @@ cmd_find_target(struct cmd_find_state *fs, struct cmdq_item *item,
 		}
 	}
 
-	/* Set exact match flags. */
-	if (session != NULL && *session == '=') {
-		session++;
+	/* Set best and exact match flags. */
+	if (cmd_find_skip_prefix(&session, "=") ||
+	    cmd_find_skip_prefix(&session, "{exact}"))
 		fs->flags |= CMD_FIND_EXACT_SESSION;
-	}
-	if (window != NULL && *window == CMD_FIND_BEST_PREFIX) {
-		window++;
+	if (cmd_find_skip_prefix(&window, "{best}"))
 		fs->flags |= CMD_FIND_BEST_WINDOW;
-	}
-	if (window != NULL && *window == '=') {
-		window++;
+	if (cmd_find_skip_prefix(&window, "=") ||
+	    cmd_find_skip_prefix(&window, "{exact}"))
 		fs->flags |= CMD_FIND_EXACT_WINDOW;
-	}
 
 	/* Empty is the same as NULL. */
 	if (session != NULL && *session == '\0')
