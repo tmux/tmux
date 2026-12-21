@@ -1,4 +1,4 @@
-/* $OpenBSD: format.c,v 1.446 2026/12/14 17:11:48 nicm Exp $ */
+/* $OpenBSD: format.c,v 1.447 2026/12/21 08:30:24 nicm Exp $ */
 
 /*
  * Copyright (c) 2011 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -1480,6 +1480,24 @@ format_cb_alternate_on(struct format_tree *ft)
 	return (NULL);
 }
 
+/* Callback for alternate_saved_height. */
+static void *
+format_cb_alternate_saved_height(struct format_tree *ft)
+{
+	if (ft->wp != NULL && ft->wp->base.saved_grid != NULL)
+		return (format_printf("%u", ft->wp->base.saved_grid->sy));
+	return (NULL);
+}
+
+/* Callback for alternate_saved_width. */
+static void *
+format_cb_alternate_saved_width(struct format_tree *ft)
+{
+	if (ft->wp != NULL && ft->wp->base.saved_grid != NULL)
+		return (format_printf("%u", ft->wp->base.saved_grid->sx));
+	return (NULL);
+}
+
 /* Callback for alternate_saved_x. */
 static void *
 format_cb_alternate_saved_x(struct format_tree *ft)
@@ -1989,6 +2007,15 @@ format_cb_history_limit(struct format_tree *ft)
 {
 	if (ft->wp != NULL)
 		return (format_printf("%u", ft->wp->base.grid->hlimit));
+	return (NULL);
+}
+
+/* Callback for history_scrolled. */
+static void *
+format_cb_history_scrolled(struct format_tree *ft)
+{
+	if (ft->wp != NULL)
+		return (format_printf("%u", ft->wp->base.grid->hscrolled));
 	return (NULL);
 }
 
@@ -3667,6 +3694,12 @@ static const struct format_table_entry format_table[] = {
 	{ "alternate_on", FORMAT_TABLE_STRING,
 	  format_cb_alternate_on
 	},
+	{ "alternate_saved_height", FORMAT_TABLE_STRING,
+	  format_cb_alternate_saved_height
+	},
+	{ "alternate_saved_width", FORMAT_TABLE_STRING,
+	  format_cb_alternate_saved_width
+	},
 	{ "alternate_saved_x", FORMAT_TABLE_STRING,
 	  format_cb_alternate_saved_x
 	},
@@ -3825,6 +3858,9 @@ static const struct format_table_entry format_table[] = {
 	},
 	{ "history_limit", FORMAT_TABLE_STRING,
 	  format_cb_history_limit
+	},
+	{ "history_scrolled", FORMAT_TABLE_STRING,
+	  format_cb_history_scrolled
 	},
 	{ "history_size", FORMAT_TABLE_STRING,
 	  format_cb_history_size
