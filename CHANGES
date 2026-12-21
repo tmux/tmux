@@ -1,4 +1,4 @@
-CHANGES FROM 3.8a TO 3.9
+CHANGES FROM 3.8b TO 3.9
 
 * Improved image support:
 
@@ -83,6 +83,34 @@ CHANGES FROM 3.8a TO 3.9
 * display-panes -P prints the selected pane ID.
 
 * refresh-client -q asks the terminal for its size (Charlie Stanley, issue 5766).
+
+CHANGES FROM 3.8a TO 3.8b
+
+* Enforce SIXEL image size limits when parsing repeats and moving to the next
+  row (from Walter A White).
+
+* Fix kill-window -a sometimes killing the window it should keep in a grouped
+  session (issue 5981).
+
+* Fix a crash when using respawn-window -k on a window with multiple panes
+  (issue 5757).
+
+* Fix a crash when a tree mode menu action closes the window containing the
+  menu (issue 5810).
+
+* Fix a crash when resizing a shared window after the session that started
+  display-panes has been destroyed.
+
+* Fix a crash when using wait-for -E -v to wait for pane-mode-entered
+  (issue 5995).
+
+* Fix mouse selection on the top and bottom lines in copy mode with vi keys
+  (issue 5667).
+
+* Keep selecting whole words or lines when extending a selection with the
+  mouse in copy mode (issue 5935).
+
+* Redraw the pane immediately after refresh-now in copy mode (issue 5938).
 
 CHANGES FROM 3.8 TO 3.8a
 
