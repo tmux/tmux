@@ -1,4 +1,4 @@
-.\" $OpenBSD: tmux.1,v 1.1226 2026/12/21 08:30:24 nicm Exp $
+.\" $OpenBSD: tmux.1,v 1.1228 2026/12/21 11:42:59 nicm Exp $
 .\"
 .\" Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
 .\"
@@ -2253,6 +2253,8 @@ Move to the next paragraph.
 .It Xo
 .Ic next\-prompt
 .Op Fl o
+(vi: ])
+(emacs: M\-C\-Down)
 .Xc
 Move to the next prompt.
 .It Xo
@@ -2379,6 +2381,8 @@ Move to the previous paragraph.
 .It Xo
 .Ic previous\-prompt
 .Op Fl o
+(vi: [)
+(emacs: M\-C\-Up)
 .Xc
 Move to the previous prompt.
 .It Xo
@@ -2972,8 +2976,9 @@ preserves trailing spaces and joins any wrapped lines;
 implies
 .Fl T .
 .Fl P
-captures only any output that the pane has received that is the beginning of an
-as-yet incomplete escape sequence.
+captures only the beginning of an incomplete escape sequence, up to
+.Ic input\-buffer\-size
+bytes.
 .Fl L
 includes the line number at the start of each line and
 .Fl I

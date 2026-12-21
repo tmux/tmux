@@ -1,4 +1,4 @@
-/* $OpenBSD: key-bindings.c,v 1.202 2026/12/02 15:08:43 nicm Exp $ */
+/* $OpenBSD: key-bindings.c,v 1.203 2026/12/21 10:39:42 nicm Exp $ */
 
 /*
  * Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -711,6 +711,8 @@ key_bindings_init(void)
 		"bind -Tcopy-mode-vi V { send -X select-line }",
 		"bind -Tcopy-mode-vi W { send -X next-space }",
 		"bind -Tcopy-mode-vi X { send -X set-mark }",
+		"bind -Tcopy-mode-vi [ { send -X previous-prompt }",
+		"bind -Tcopy-mode-vi ] { send -X next-prompt }",
 		"bind -Tcopy-mode-vi ^ { send -X back-to-indentation }",
 		"bind -Tcopy-mode-vi b { send -X previous-word }",
 		"bind -Tcopy-mode-vi e { send -X next-word-end }",

@@ -1,4 +1,4 @@
-/* $OpenBSD: tmux.h,v 1.1545 2026/12/21 08:23:53 nicm Exp $ */
+/* $OpenBSD: tmux.h,v 1.1546 2026/12/21 11:49:50 nicm Exp $ */
 
 /*
  * Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -117,8 +117,9 @@ struct winlink;
 #define WINDOW_MINIMUM PANE_MINIMUM
 #define WINDOW_MAXIMUM 10000
 
-/* Maximum length of a hyperlink URI. */
+/* Maximum lengths of a hyperlink URI and internal ID after escaping. */
 #define MAX_HYPERLINK_URI 4096
+#define MAX_HYPERLINK_ID 4096
 
 /* Automatic name refresh interval, in microseconds. Must be < 1 second. */
 #define NAME_INTERVAL 500000
