@@ -1,5 +1,7 @@
 #!/bin/sh
 
+. ./regress-common.inc
+
 # display-message -c must take the client formats from the given client, even
 # when it is attached to a different session from the target pane.
 
@@ -39,14 +41,7 @@ $OUTER new-session -d -s outer -x40 -y10 "$(attach screen one)" || exit 1
 $OUTER new-window -d "$(attach xterm two)" || exit 1
 $OUTER set-option -g status off || exit 1
 
-i=0
-while [ "$i" -lt 50 ]; do
-	n=$($INNER list-clients -F '#{client_name}' 2>/dev/null|wc -l)
-	[ "$n" -eq 2 ] && break
-	sleep 0.1
-	i=$((i + 1))
-done
-[ "$i" -lt 50 ] || fail "clients did not attach"
+wait_for_clients 2 $INNER || fail "clients did not attach"
 
 c1=$($INNER list-clients -F '#{client_name}' -f '#{==:#{client_termname},screen}')
 c2=$($INNER list-clients -F '#{client_name}' -f '#{==:#{client_termname},xterm}')

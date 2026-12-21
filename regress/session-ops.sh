@@ -1,5 +1,7 @@
 #!/bin/sh
 
+. ./regress-common.inc
+
 # Tests of session management command semantics, as implemented in
 # cmd-new-session.c, cmd-rename-session.c, cmd-kill-session.c and
 # cmd-has-session.c, plus grouped sessions (new-session -t).
@@ -110,23 +112,7 @@ check_windows()
 # Wait for the only test client to be attached to $expected.
 wait_client_session()
 {
-	expected=$1
-	i=0
-
-	while [ $i -lt 30 ]; do
-		out=$($TMUX list-clients -F '#{client_session}' 2>/dev/null ||
-		    true)
-		if [ "$out" = "$expected" ]; then
-			return
-		fi
-		i=$((i + 1))
-		sleep 0.1
-	done
-
-	echo "Client session wrong."
-	echo "Expected: '$expected'"
-	echo "But got:  '$out'"
-	exit 1
+	wait_for_output "$1" $TMUX list-clients -F '#{client_session}' || exit 1
 }
 
 # attach_control_client $session

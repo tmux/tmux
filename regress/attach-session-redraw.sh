@@ -1,5 +1,7 @@
 #!/bin/sh
 
+. ./regress-common.inc
+
 # Selecting a pane with attach-session from an already attached client must
 # redraw pane contents when window-style and window-active-style differ.
 
@@ -30,18 +32,6 @@ cleanup()
 }
 trap cleanup 0 1 15
 
-wait_for_client()
-{
-	i=0
-	while [ "$i" -lt 50 ]; do
-		CLIENT=$($INNER list-clients -F '#{client_name}' 2>/dev/null)
-		[ -n "$CLIENT" ] && return 0
-		sleep 0.1
-		i=$((i + 1))
-	done
-	fail "inner client did not attach"
-}
-
 LEFT=$($INNER new-session -dPF '#{pane_id}' -s inner -x 40 -y 8 \
     "printf 'LEFT'; exec sleep 100") || exit 1
 $INNER set-option -g status off || exit 1
@@ -60,7 +50,8 @@ $OUTER respawn-pane -k -t outer:0.0 \
     "$TEST_TMUX -Lattach-redraw-inner-$$ -f/dev/null attach-session -t inner" ||
     exit 1
 
-wait_for_client
+wait_for_clients 1 $INNER || fail "inner client did not attach"
+CLIENT=$($INNER list-clients -F '#{client_name}') || exit 1
 sleep 1
 $OUTER send-keys -t outer:0.0 x || exit 1
 sleep 1

@@ -38,27 +38,8 @@ capture()
 
 wait_mode()
 {
-	want=$1
-	i=0
-	while [ "$i" -lt 50 ]; do
-		got=$($INNER display-message -p -t clock:0 '#{pane_mode}' 2>/dev/null)
-		[ "$got" = "$want" ] && return 0
-		sleep 0.1
-		i=$((i + 1))
-	done
-	fail "pane mode is '$got', expected '$want'"
-}
-
-wait_hashes()
-{
-	i=0
-	while [ "$i" -lt 50 ]; do
-		captured=$(capture)
-		printf '%s\n' "$captured" | grep -q '#' && return 0
-		sleep 0.1
-		i=$((i + 1))
-	done
-	fail "large clock did not render"
+	wait_for_output "$1" $INNER display-message -p -t clock:0 \
+	    '#{pane_mode}' || fail "expected pane mode '$1'"
 }
 
 $INNER new-session -d -s clock -x80 -y24 'exec sleep 100' || exit 1
@@ -74,7 +55,7 @@ for style in 12 24 12-with-seconds 24-with-seconds; do
 	$INNER set-option -w -t clock:0 clock-mode-style "$style" || exit 1
 	$INNER clock-mode -t clock:0 || exit 1
 	wait_mode clock-mode
-	wait_hashes
+	wait_for_text '#' capture || fail "large clock did not appear"
 	# Let at least one timer callback observe a new second.
 	[ "$style" != 12-with-seconds ] || sleep 1.2
 	$INNER send-keys -t clock:0 x || exit 1

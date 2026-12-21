@@ -32,14 +32,8 @@ wait_list()
 {
 	expected=$1
 	shift
-	i=0
-	while [ $i -lt 100 ]; do
-		value=$($TMUX wait-for -l "$@") || fail "list waiters failed"
-		[ "$value" = "$expected" ] && return
-		i=$((i + 1))
-		sleep 0.05
-	done
-	fail "expected waiters '$expected', got '$value'"
+	wait_for_output "$expected" $TMUX wait-for -l "$@" ||
+		fail "expected waiters '$expected'"
 }
 
 $TMUX new-session -d -s test || fail "new-session failed"

@@ -41,17 +41,8 @@ trap cleanup EXIT
 
 wait_for()
 {
-	option=$1
-	expected=$2
-	i=0
-
-	while [ $i -lt 30 ]; do
-		value=$($TMUX show -gqv "$option" 2>/dev/null || true)
-		[ "$value" = "$expected" ] && return 0
-		i=$((i + 1))
-		sleep 0.5
-	done
-	fail "expected $option to be '$expected' but got '$value'"
+	wait_for_output "$2" $TMUX show -gqv "$1" ||
+		fail "expected $1 to be '$2'"
 }
 
 assert_unchanged()
@@ -71,18 +62,8 @@ assert_unchanged()
 
 wait_for_fmt()
 {
-	target=$1
-	fmt=$2
-	expected=$3
-	i=0
-
-	while [ $i -lt 30 ]; do
-		value=$($TMUX display -pt "$target" "$fmt" 2>/dev/null || true)
-		[ "$value" = "$expected" ] && return 0
-		i=$((i + 1))
-		sleep 0.5
-	done
-	fail "expected $fmt for $target to be '$expected' but got '$value'"
+	wait_for_output "$3" $TMUX display-message -p -t "$1" "$2" ||
+		fail "expected $2 for $1 to be '$3'"
 }
 
 assert_fmt_unchanged()

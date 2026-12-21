@@ -377,20 +377,6 @@ run_resize_checks()
 	done
 }
 
-wait_outer_contains()
-{
-	marker=$1
-	i=0
-	while [ "$i" -lt 50 ]; do
-		$TMUX2 capture-pane -p -t out:0 >"$TMP" 2>/dev/null &&
-			grep -F "$marker" "$TMP" >/dev/null 2>&1 &&
-			return 0
-		sleep 0.2
-		i=$((i + 1))
-	done
-	return 1
-}
-
 assert_live_client_redraw()
 {
 	$TMUX set-option -t stress: status on >/dev/null || exit 1
@@ -400,14 +386,7 @@ assert_live_client_redraw()
 	$TMUX2 new-session -d -s out -x 100 -y 12 "$TMUX attach -t stress" ||
 		exit 1
 
-	i=0
-	while [ "$i" -lt 50 ]; do
-		clients=$($TMUX list-clients -F x 2>/dev/null | grep -c x)
-		[ "$clients" -ge 1 ] && break
-		sleep 0.2
-		i=$((i + 1))
-	done
-	[ "$i" -lt 50 ] || {
+	wait_for_clients 1 $TMUX || {
 		record_fail "nested client did not attach"
 		return
 	}
@@ -419,7 +398,7 @@ assert_live_client_redraw()
 		sleep 0.2
 	done
 
-	wait_outer_contains 'REDRAW-80' ||
+	wait_for_text 'REDRAW-80' $TMUX2 capture-pane -p -t out:0 ||
 		record_fail "outer capture missing final redraw marker"
 
 	$TMUX2 capture-pane -p -t out:0 >"$TMP" 2>/dev/null ||

@@ -38,15 +38,8 @@ capture()
 
 wait_result()
 {
-	want=$1
-	i=0
-	while [ "$i" -lt 50 ]; do
-		got=$($INNER show-option -gqv @result 2>/dev/null)
-		[ "$got" = "$want" ] && return 0
-		sleep 0.1
-		i=$((i + 1))
-	done
-	fail "prompt result is '$got', expected '$want'"
+	wait_for_output "$1" $INNER show-option -gqv @result ||
+		fail "expected prompt result '$1'"
 }
 
 bind_prompt()

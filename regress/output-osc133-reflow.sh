@@ -46,13 +46,10 @@ check_pipe()
 	printf '%s' "$expected" >"$EXP"
 	: >"$TMP"
 	$TMUX send-keys -t "$name:" -X pipe-output "cat >'$TMP'" || exit 1
-	i=0
-	while [ "$i" -lt 50 ]; do
-		cmp -s "$TMP" "$EXP" && break
-		sleep 0.1
-		i=$((i + 1))
-	done
-	cmp "$TMP" "$EXP" || fail "$name pipe"
+	wait_until cmp -s "$TMP" "$EXP" || {
+		cmp "$TMP" "$EXP"
+		fail "$name pipe"
+	}
 	$TMUX send-keys -t "$name:" -X cancel || exit 1
 }
 

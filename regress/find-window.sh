@@ -38,15 +38,8 @@ capture()
 
 wait_mode()
 {
-	want=$1
-	i=0
-	while [ "$i" -lt 50 ]; do
-		got=$($INNER display-message -p -t find:base.0 '#{pane_mode}' 2>/dev/null)
-		[ "$got" = "$want" ] && return 0
-		sleep 0.1
-		i=$((i + 1))
-	done
-	fail "pane mode is '$got', expected '$want'"
+	wait_for_output "$1" $INNER display-message -p -t find:base.0 \
+	    '#{pane_mode}' || fail "expected pane mode '$1'"
 }
 
 run_find()

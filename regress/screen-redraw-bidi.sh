@@ -45,15 +45,8 @@ compare() {
 }
 
 wait_for_pane() {
-	i=0
-	while [ $i -lt 50 ]; do
-		case "$($TMUX2 capturep -p -t "$1")" in
-		*"$2"*) return ;;
-		esac
-		i=$((i + 1))
-		sleep 0.1
-	done
-	fail "pane $1 did not contain: $2"
+	wait_for_text "$2" $TMUX2 capturep -p -t "$1" ||
+		fail "pane $1 did not contain: $2"
 }
 
 attach_scene() {

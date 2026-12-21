@@ -37,29 +37,6 @@ cleanup()
 }
 trap cleanup 0 1 15
 
-wait_for_client()
-{
-	i=0
-	while [ "$i" -lt 50 ]; do
-		$INNER list-clients -F '#{client_termfeatures}' 2>/dev/null |
-		    grep -q 'sync' && return 0
-		sleep 0.1
-		i=$((i + 1))
-	done
-	fail "sync-capable client did not attach"
-}
-
-wait_for_marker()
-{
-	i=0
-	while [ "$i" -lt 50 ]; do
-		grep -q 'FRAME_000001_ROW_23' "$CLIENT_BYTES" 2>/dev/null && return 0
-		sleep 0.1
-		i=$((i + 1))
-	done
-	fail "client did not receive both synchronized frames"
-}
-
 wait_for_stable_bytes()
 {
 	previous=-1
@@ -120,17 +97,15 @@ $OUTER new-session -d -s outer -x 80 -y 24 \
     exit 1
 $OUTER set-option -g status off || exit 1
 $OUTER set-option -g window-size manual || exit 1
-wait_for_client
+wait_for_text sync $INNER list-clients -F '#{client_termfeatures}' ||
+	fail "sync-capable client did not attach"
 
-i=0
-while [ "$i" -lt 50 ] && [ ! -e "$DIR/ready" ]; do
-	sleep 0.1
-	i=$((i + 1))
-done
-[ -e "$DIR/ready" ] || fail "application emitter did not become ready"
+wait_until test -e "$DIR/ready" ||
+	fail "application emitter did not become ready"
 $OUTER pipe-pane -O -t outer:0.0 "cat >'$CLIENT_BYTES'" || exit 1
 : >"$CONTROL"
-wait_for_marker
+wait_until grep -q FRAME_000001_ROW_23 "$CLIENT_BYTES" ||
+	fail "client did not receive both synchronized frames"
 wait_for_stable_bytes
 $OUTER pipe-pane -t outer:0.0 || exit 1
 

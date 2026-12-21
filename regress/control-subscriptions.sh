@@ -1,5 +1,7 @@
 #!/bin/sh
 
+. ./regress-common.inc
+
 PATH=/bin:/usr/bin
 TERM=screen
 LC_ALL=C.UTF-8
@@ -24,20 +26,10 @@ trap cleanup EXIT
 
 wait_for()
 {
-	pattern=$1
-	timeout=${2:-6}
-	i=0
-
-	while [ "$i" -lt "$timeout" ]; do
-		if grep -F -- "$pattern" "$OUT" >/dev/null 2>&1; then
-			return 0
-		fi
-		sleep 1
-		i=$((i + 1))
-	done
-	echo "missing: $pattern"
-	cat "$OUT"
-	return 1
+	wait_until grep -Fq -- "$1" "$OUT" || {
+		cat "$OUT"
+		return 1
+	}
 }
 
 reject_for()
@@ -60,19 +52,7 @@ reject_for()
 
 wait_tmux()
 {
-	target=$1
-	timeout=${2:-6}
-	i=0
-
-	while [ "$i" -lt "$timeout" ]; do
-		if $TMUX display-message -p -t "$target" '#{window_id}' \
-		    >/dev/null 2>&1; then
-			return 0
-		fi
-		sleep 1
-		i=$((i + 1))
-	done
-	return 1
+	wait_until $TMUX display-message -p -t "$1" '#{window_id}' >/dev/null
 }
 
 window_fields()
@@ -101,7 +81,7 @@ PID=$!
 exec 3>"$IN"
 
 send 'display-message -p ready'
-wait_for 'ready' 3 || exit 1
+wait_for 'ready' || exit 1
 
 send "refresh-client -B 'sw::#{session_windows}'"
 wait_for "%subscription-changed sw $sid - - - : 1" || exit 1

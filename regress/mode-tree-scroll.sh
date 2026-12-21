@@ -38,76 +38,37 @@ fail()
 	exit 1
 }
 
-# capture the screen rendered by the inner client
+# Capture the screen shown by the inner client.
 capture()
 {
 	$TMUX2 capture-pane -p -t out:0 2>/dev/null
 }
 
-# wait_for $marker
-#
-# Wait (up to ~10s) until the rendered screen contains $marker. The matching
-# capture is left in CAPTURED.
 wait_for()
 {
-	i=0
-	while [ "$i" -lt 50 ]; do
-		CAPTURED=$(capture)
-		if printf '%s\n' "$CAPTURED" | grep -F -q "$1"; then
-			return 0
-		fi
-		sleep 0.2
-		i=$((i + 1))
-	done
-	fail "timed out waiting for '$1'"
+	wait_until capture_has_text "$1" "$TMP/capture" capture ||
+		fail "timed out waiting for '$1'"
 }
 
-# wait_gone $marker
-#
-# Wait (up to ~10s) until the rendered screen no longer contains $marker. The
-# matching capture is left in CAPTURED.
 wait_gone()
 {
-	i=0
-	while [ "$i" -lt 50 ]; do
-		CAPTURED=$(capture)
-		if ! printf '%s\n' "$CAPTURED" | grep -F -q "$1"; then
-			return 0
-		fi
-		sleep 0.2
-		i=$((i + 1))
-	done
-	fail "timed out waiting for '$1' to disappear"
-}
-
-# wait_clients $n
-#
-# Wait (up to ~10s) until the test server has exactly $n clients attached.
-wait_clients()
-{
-	i=0
-	while [ "$i" -lt 10 ]; do
-		c=$($TMUX list-clients -F x 2>/dev/null | grep -c x)
-		[ "$c" -eq "$1" ] && return 0
-		sleep 1
-		i=$((i + 1))
-	done
-	return 1
+	wait_until capture_has_count "$1" 0 "$TMP/capture" capture ||
+		fail "timed out waiting for '$1' to disappear"
 }
 
 # first_line
 #
-# Print the name of the first buffer shown in CAPTURED.
+# Print the name of the first buffer in the matching capture.
 first_line()
 {
-	printf '%s\n' "$CAPTURED" | grep -F ': S1' | head -1 | \
+	grep -F ': S1' "$TMP/capture" | head -1 | \
 	    sed 's/.*\(buf[0-9a-z]*\): S1.*/\1/'
 }
 
 $TMUX new-session -d -s aaa -x 80 -y 24 'cat' || exit 1
 
 $TMUX2 new-session -d -s out -x 80 -y 24 "$TMUX attach -t aaa" || exit 1
-wait_clients 1 || fail "no client attached to test server"
+wait_for_clients 1 $TMUX || fail "no client attached to test server"
 
 # Forty buffers, more than fit on the screen.
 n=0
@@ -162,7 +123,7 @@ $TMUX refresh-client -S || exit 1
 wait_gone 'buf29: S1'
 top=$(first_line)
 [ "$top" = "buf30" ] || fail "top line after shrinking is $top, not buf30"
-[ "$(printf '%s\n' "$CAPTURED" | grep -F -c ': S1')" -eq 10 ] || \
+[ "$(grep -F -c ': S1' "$TMP/capture")" -eq 10 ] || \
 	fail "expected 10 buffers after shrinking"
 
 $TMUX send-keys -t aaa:0 q

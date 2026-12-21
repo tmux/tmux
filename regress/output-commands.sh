@@ -1,5 +1,7 @@
 #!/bin/sh
 
+. ./regress-common.inc
+
 PATH=/bin:/usr/bin
 TERM=screen
 
@@ -18,14 +20,10 @@ trap cleanup EXIT HUP INT TERM
 
 check_pipe()
 {
-	i=0
-	while [ "$i" -lt 50 ]; do
-		cmp -s "$OUT" "$EXP" && return 0
-		sleep 0.1
-		i=$((i + 1))
-	done
-	cmp "$OUT" "$EXP"
-	exit 1
+	wait_until cmp -s "$OUT" "$EXP" || {
+		cmp "$OUT" "$EXP"
+		exit 1
+	}
 }
 
 $TMUX kill-server 2>/dev/null

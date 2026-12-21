@@ -1,5 +1,7 @@
 #!/bin/sh
 
+. ./regress-common.inc
+
 # An Escape followed by a focus report must remain a separate key. The
 # report's leading Escape must not be consumed as the second half of M-Escape,
 # and the focus change must still reach the client and the pane.
@@ -36,12 +38,7 @@ $INNER unbind-key -a -T root || exit 1
 $OUTER new-session -d -s outer -x80 -y10 "$INNER attach -t inner" || exit 1
 $OUTER set-option -g assume-paste-time 0 || exit 1
 
-i=0
-while [ -z "$($INNER list-clients -F '#{client_name}')" ]; do
-	[ "$i" -lt 100 ] || fail 'inner client did not attach'
-	sleep 0.05
-	i=$((i + 1))
-done
+wait_for_clients 1 $INNER || fail 'inner client did not attach'
 
 bind_key()
 {

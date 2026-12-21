@@ -41,15 +41,10 @@ wait_channel()
 
 	$TMUX wait-for "$channel" &
 	pid=$!
-	i=0
-	while kill -0 "$pid" 2>/dev/null; do
-		[ $i -lt 50 ] || {
-			kill "$pid" 2>/dev/null || true
-			fail "wait-for $channel timed out"
-		}
-		i=$((i + 1))
-		sleep 0.2
-	done
+	wait_for_exit "$pid" || {
+		kill "$pid" 2>/dev/null || true
+		fail "wait-for $channel timed out"
+	}
 	wait "$pid" || fail "wait-for $channel failed"
 }
 

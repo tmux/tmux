@@ -49,24 +49,11 @@ settle()
 	sleep 0.3
 }
 
-wait_clients()
-{
-	wait_for_clients "$1" $TMUX || fail "expected $1 clients"
-}
-
 wait_mode()
 {
-	want=$1
-
-	i=0
-	while [ "$i" -lt 50 ]; do
-		got=$($TMUX display-message -p -t cm:0 '#{pane_in_mode}' \
-		    2>/dev/null)
-		[ "$got" = "$want" ] && return 0
-		sleep 0.2
-		i=$((i + 1))
-	done
-	fail "pane mode state is $got, expected $want"
+	wait_for_output "$1" $TMUX display-message -p -t cm:0 \
+	    '#{pane_in_mode}' ||
+		fail "expected pane mode state to be $1"
 }
 
 assert_alive()
@@ -82,7 +69,7 @@ start_client()
 		fail "new-session failed"
 	$OUT new-session -d -s out -x 80 -y 24 "$TMUX attach -t cm" ||
 		fail "outer client failed"
-	wait_clients 1
+	wait_for_clients 1 $TMUX || fail "client did not attach"
 }
 
 open_customize()

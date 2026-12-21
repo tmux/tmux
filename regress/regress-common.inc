@@ -54,6 +54,29 @@ wait_for_clients()
 	wait_until clients_are "$@"
 }
 
+# Keep the matching capture for further checks or failure diagnostics.
+capture_has_text()
+(
+	regress_text=$1
+	regress_capture=$2
+	shift 2
+	"$@" >"$regress_capture" || return 1
+	grep -Fq -- "$regress_text" "$regress_capture"
+)
+
+# Count matching lines, including zero when waiting for text to disappear.
+capture_has_count()
+(
+	regress_text=$1
+	regress_count=$2
+	regress_capture=$3
+	shift 3
+	"$@" >"$regress_capture" || return 1
+	regress_actual=$(grep -Fc -- "$regress_text" "$regress_capture") ||
+		[ "$?" -eq 1 ] || return 1
+	[ "$regress_actual" = "$regress_count" ]
+)
+
 capture_matches_file()
 (
 	regress_expected=$1

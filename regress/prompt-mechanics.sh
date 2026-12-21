@@ -1,5 +1,7 @@
 #!/bin/sh
 
+. ./regress-common.inc
+
 # Exercise the prompt mechanics shared by all three host paths of the prompt
 # engine in prompt.c:
 #
@@ -50,17 +52,8 @@ got() {
 	$IN show -gv @r
 }
 wait_opt() {
-	option=$1
-	expected=$2
-	i=0
-
-	while [ $i -lt 30 ]; do
-		value=$($IN show -gqv "$option" 2>/dev/null || true)
-		[ "$value" = "$expected" ] && return 0
-		i=$((i + 1))
-		sleep 0.2
-	done
-	fail "expected $option to be '$expected' but got '$value'"
+	wait_for_output "$2" $IN show -gqv "$1" ||
+		fail "expected $1 to be '$2'"
 }
 reset() {
 	$IN set -g @r "SENTINEL" || exit 1

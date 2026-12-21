@@ -39,40 +39,13 @@ capture()
 
 wait_capture()
 {
-	marker=$1
-	i=0
-	while [ "$i" -lt 50 ]; do
-		captured=$(capture)
-		printf '%s\n' "$captured" | grep -Fq "$marker" && return 0
-		sleep 0.1
-		i=$((i + 1))
-	done
-	fail "timed out waiting for '$marker'"
+	wait_for_text "$1" capture || fail "timed out waiting for '$1'"
 }
 
 wait_option()
 {
-	want=$1
-	i=0
-	while [ "$i" -lt 50 ]; do
-		got=$($INNER show-option -gqv @confirmed 2>/dev/null)
-		[ "$got" = "$want" ] && return 0
-		sleep 0.1
-		i=$((i + 1))
-	done
-	fail "@confirmed is '$got', expected '$want'"
-}
-
-wait_file()
-{
-	marker=$1
-	i=0
-	while [ "$i" -lt 50 ]; do
-		[ -f "$marker" ] && return 0
-		sleep 0.1
-		i=$((i + 1))
-	done
-	fail "lock command did not create $marker"
+	wait_for_output "$1" $INNER show-option -gqv @confirmed ||
+		fail "expected @confirmed to be '$1'"
 }
 
 $INNER new-session -d -s test -x80 -y24 'exec sleep 100' || exit 1
@@ -145,7 +118,8 @@ for kind in client session server; do
 	session) $INNER lock-session -t test || exit 1 ;;
 	server) $INNER lock-server || exit 1 ;;
 	esac
-	wait_file "$marker"
+	wait_until test -f "$marker" ||
+		fail "lock command did not create $marker"
 done
 
 $INNER has-session -t test || fail "server died during prompt or lock tests"

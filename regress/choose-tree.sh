@@ -46,52 +46,22 @@ fail()
 	exit 1
 }
 
-# capture the screen rendered by the inner client
+# Capture the screen shown by the inner client.
 capture()
 {
 	$TMUX2 capture-pane -p -t out:0 2>/dev/null
 }
 
-# wait_for $marker
-#
-# Wait (up to ~10s) until the rendered screen contains $marker, so the
-# capture is known to show the mode instance under test.
 wait_for()
 {
-	i=0
-	while [ "$i" -lt 50 ]; do
-		CAPTURED=$(capture)
-		if printf '%s\n' "$CAPTURED" | grep -F -q "$1"; then
-			return 0
-		fi
-		sleep 0.2
-		i=$((i + 1))
-	done
-	fail "timed out waiting for '$1'"
+	wait_for_text "$1" capture ||
+		fail "timed out waiting for '$1'"
 }
 
-# wait_count $row-marker $n
-#
-# Wait (up to ~10s) until exactly $n rendered list rows contain $row-marker.
 wait_count()
 {
-	i=0
-	while [ "$i" -lt 50 ]; do
-		CAPTURED=$(capture)
-		c=$(printf '%s\n' "$CAPTURED" | grep -F -c "$1")
-		[ "$c" -eq "$2" ] && return 0
-		sleep 0.2
-		i=$((i + 1))
-	done
-	fail "timed out waiting for $2 lines of '$1' (have $c)"
-}
-
-# wait_clients $n
-#
-# Wait (up to ~10s) until the test server has exactly $n clients attached.
-wait_clients()
-{
-	wait_for_clients "$1" $TMUX || fail "expected $1 clients"
+	wait_until capture_has_count "$1" "$2" "$TMP/capture" capture ||
+		fail "timed out waiting for $2 lines of '$1'"
 }
 
 # wait_mode $target $state
@@ -99,18 +69,9 @@ wait_clients()
 # Wait (up to ~10s) until a pane enters or leaves mode.
 wait_mode()
 {
-	t=$1
-	want=$2
-
-	i=0
-	while [ "$i" -lt 50 ]; do
-		got=$($TMUX display-message -p -t "$t" '#{pane_in_mode}' \
-		    2>/dev/null)
-		[ "$got" = "$want" ] && return 0
-		sleep 0.2
-		i=$((i + 1))
-	done
-	fail "pane $t mode state is $got, expected $want"
+	wait_for_output "$2" $TMUX display-message -p -t "$1" \
+	    '#{pane_in_mode}' ||
+		fail "expected pane $1 mode state to be $2"
 }
 
 exit_mode()
@@ -132,7 +93,7 @@ $TMUX new-window -t zzz 'cat' || exit 1
 $TMUX new-session -d -s aaa -x 80 -y 24 'cat' || exit 1
 
 $TMUX2 new-session -d -s out -x 80 -y 24 "$TMUX attach -t aaa" || exit 1
-wait_clients 1 || fail "no client attached to test server"
+wait_for_clients 1 $TMUX || fail "no client attached to test server"
 
 # --- filter keeping only aaa ------------------------------------------------
 #
@@ -141,10 +102,9 @@ wait_clients 1 || fail "no client attached to test server"
 # (session, window, pane).
 $TMUX choose-tree -t aaa:0 -F 'F1' -f '#{==:#{session_name},aaa}' || exit 1
 wait_count ': F1' 3
-out=$CAPTURED
-printf '%s\n' "$out" | grep -F -q 'aaa: F1' || \
+grep -F -q 'aaa: F1' "$TMP/capture" || \
 	fail "aaa missing when filter matches it"
-printf '%s\n' "$out" | grep -F -q 'zzz: F1' && \
+grep -F -q 'zzz: F1' "$TMP/capture" && \
 	fail "zzz shown but no pane matches"
 exit_mode q
 
@@ -154,10 +114,9 @@ exit_mode q
 # disappear.
 $TMUX choose-tree -t aaa:0 -F 'F2' -f '#{==:#{session_name},zzz}' || exit 1
 wait_count ': F2' 6
-out=$CAPTURED
-printf '%s\n' "$out" | grep -F -q 'zzz: F2' || \
+grep -F -q 'zzz: F2' "$TMP/capture" || \
 	fail "zzz missing when filter matches it"
-printf '%s\n' "$out" | grep -F -q 'aaa: F2' && \
+grep -F -q 'aaa: F2' "$TMP/capture" && \
 	fail "aaa shown but no pane matches"
 exit_mode q
 
@@ -167,12 +126,11 @@ exit_mode q
 # and that pane; zzz:1 and all of aaa must disappear.
 $TMUX choose-tree -t aaa:0 -F 'F3' -f '#{==:#{pane_index},1}' || exit 1
 wait_count ': F3' 3
-out=$CAPTURED
-printf '%s\n' "$out" | grep -F -q 'zzz: F3' || \
+grep -F -q 'zzz: F3' "$TMP/capture" || \
 	fail "zzz missing when its pane matches"
-printf '%s\n' "$out" | grep -F -q 'aaa: F3' && \
+grep -F -q 'aaa: F3' "$TMP/capture" && \
 	fail "aaa shown but no pane matches"
-printf '%s\n' "$out" | grep -F -q '1: F3' || \
+grep -F -q '1: F3' "$TMP/capture" || \
 	fail "matching pane missing"
 exit_mode q
 
@@ -181,12 +139,11 @@ exit_mode q
 # Everything is shown and the filter indicator reports no matches.
 $TMUX choose-tree -t aaa:0 -F 'F4' -f '#{==:#{session_name},nosuch}' || exit 1
 wait_count ': F4' 9
-out=$CAPTURED
-printf '%s\n' "$out" | grep -F -q 'aaa: F4' || \
+grep -F -q 'aaa: F4' "$TMP/capture" || \
 	fail "aaa missing with no-match filter"
-printf '%s\n' "$out" | grep -F -q 'zzz: F4' || \
+grep -F -q 'zzz: F4' "$TMP/capture" || \
 	fail "zzz missing with no-match filter"
-printf '%s\n' "$out" | grep -F -q 'no matches' || \
+grep -F -q 'no matches' "$TMP/capture" || \
 	fail "no matches indicator missing"
 exit_mode q
 
@@ -197,7 +154,7 @@ exit_mode q
 $TMUX choose-tree -h -t aaa:0 -F 'F5' -f '#{==:#{session_name},aaa}' || \
 	exit 1
 wait_count ': F5' 2
-printf '%s\n' "$CAPTURED" | grep -F -q 'aaa: F5' || \
+grep -F -q 'aaa: F5' "$TMP/capture" || \
 	fail "aaa missing with -h"
 exit_mode q
 
@@ -206,21 +163,21 @@ exit_mode q
 # By index zzz (created first) sorts first, by name aaa does, and -r reverses.
 $TMUX choose-tree -t aaa:0 -F 'F6' -O index || exit 1
 wait_count ': F6' 9
-printf '%s\n' "$CAPTURED" | grep -F ': F6' | head -1 | \
+grep -F ': F6' "$TMP/capture" | head -1 | \
 	grep -F -q 'zzz: F6' || \
 	fail "zzz not first with -O index"
 exit_mode q
 
 $TMUX choose-tree -t aaa:0 -F 'F7' -O name || exit 1
 wait_count ': F7' 9
-printf '%s\n' "$CAPTURED" | grep -F ': F7' | head -1 | \
+grep -F ': F7' "$TMP/capture" | head -1 | \
 	grep -F -q 'aaa: F7' || \
 	fail "aaa not first with -O name"
 exit_mode q
 
 $TMUX choose-tree -t aaa:0 -F 'F8' -O name -r || exit 1
 wait_count ': F8' 9
-printf '%s\n' "$CAPTURED" | grep -F ': F8' | head -1 | \
+grep -F ': F8' "$TMP/capture" | head -1 | \
 	grep -F -q 'zzz: F8' || \
 	fail "zzz not first with -O name -r"
 exit_mode q
@@ -245,10 +202,9 @@ $TMUX send-keys -t aaa:0 -l '#{==:#{session_name},aaa}' || \
 	fail "send-keys filter failed"
 $TMUX send-keys -t aaa:0 Enter || fail "send-keys Enter failed"
 wait_count ': G2' 3
-out=$CAPTURED
-printf '%s\n' "$out" | grep -F -q 'aaa: G2' || \
+grep -F -q 'aaa: G2' "$TMP/capture" || \
 	fail "aaa missing with prompt filter"
-printf '%s\n' "$out" | grep -F -q 'zzz: G2' && \
+grep -F -q 'zzz: G2' "$TMP/capture" && \
 	fail "zzz shown with prompt filter"
 $TMUX send-keys -t aaa:0 c || fail "send-keys c failed"
 wait_count ': G2' 9
@@ -260,13 +216,8 @@ exit_mode q
 $TMUX choose-tree -t aaa:0 -F 'G3' -O index || exit 1
 wait_count ': G3' 9
 $TMUX send-keys -t aaa:0 g Enter || fail "send-keys Enter failed"
-i=0
-while [ "$i" -lt 50 ]; do
-	[ "$($TMUX list-clients -F '#{client_session}')" = "zzz" ] && break
-	sleep 0.2
-	i=$((i + 1))
-done
-[ "$i" -lt 50 ] || fail "client did not switch to zzz"
+wait_for_output zzz $TMUX list-clients -F '#{client_session}' ||
+	fail "client did not switch to zzz"
 $TMUX switch-client -c "$($TMUX list-clients -F '#{client_name}')" -t aaa || \
 	exit 1
 wait_mode aaa:0 0

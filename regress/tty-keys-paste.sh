@@ -1,5 +1,7 @@
 #!/bin/sh
 
+. ./regress-common.inc
+
 # Paste state must change only when the start or end key completes. A separate
 # Escape before paste start uses its binding, pasted keys bypass bindings, and
 # the first key after paste end uses its binding again.
@@ -37,13 +39,9 @@ $INNER bind-key -n a send-keys -l A || exit 1
 $OUTER new-session -d -s outer -x80 -y10 "$INNER attach -t inner" || exit 1
 $OUTER set-option -g assume-paste-time 0 || exit 1
 
-i=0
-while [ -z "$($INNER list-clients -F '#{client_name}')" ] ||
-    [ "$($INNER display-message -p '#{bracket_paste_flag}')" != 1 ]; do
-	[ "$i" -lt 100 ] || fail 'client did not attach or enable bracketed paste'
-	sleep 0.05
-	i=$((i + 1))
-done
+wait_for_clients 1 $INNER || fail "inner client did not attach"
+wait_for_output 1 $INNER display-message -p '#{bracket_paste_flag}' ||
+	fail "client did not enable bracketed paste"
 
 send_raw()
 {
@@ -51,16 +49,14 @@ send_raw()
 	$OUTER send-keys -H $bytes || exit 1
 }
 
+capture()
+{
+	$INNER capture-pane -p | tr -d '\n'
+}
+
 assert_output()
 {
-	i=0
-	while [ "$i" -lt 100 ]; do
-		actual=$($INNER capture-pane -p | tr -d '\n')
-		[ "$actual" = "$1" ] && return 0
-		sleep 0.05
-		i=$((i + 1))
-	done
-	fail "got '$actual', expected '$1'"
+	wait_for_output "$1" capture || fail "expected '$1'"
 }
 
 send_raw "$(printf '\033\033[200~a\033[201~a')"

@@ -30,38 +30,14 @@ fail()
 
 wait_format()
 {
-	target=$1
-	format=$2
-	want=$3
-
-	i=0
-	while [ "$i" -lt 50 ]; do
-		got=$($TMUX display-message -p -t "$target" "$format" 2>/dev/null)
-		[ "$got" = "$want" ] && return 0
-		sleep 0.2
-		i=$((i + 1))
-	done
-	fail "$target: expected '$want' for $format, got '$got'"
+	wait_for_output "$3" $TMUX display-message -p -t "$1" "$2" ||
+		fail "expected $2 for $1 to be '$3'"
 }
 
 wait_option()
 {
-	option=$1
-	want=$2
-
-	i=0
-	while [ "$i" -lt 50 ]; do
-		got=$($TMUX show -gv "$option" 2>/dev/null)
-		[ "$got" = "$want" ] && return 0
-		sleep 0.2
-		i=$((i + 1))
-	done
-	fail "$option: expected '$want', got '$got'"
-}
-
-wait_clients()
-{
-	wait_for_clients "$1" $TMUX || fail "expected $1 clients"
+	wait_for_output "$2" $TMUX show -gv "$1" ||
+		fail "expected $1 to be '$2'"
 }
 
 $TMUX new-session -d -s m -x 80 -y 24 'cat' || exit 1
@@ -73,7 +49,7 @@ $TMUX set -g display-panes-format \
 	fail "set display-panes-format failed"
 
 $TMUX2 new-session -d -s out -x 80 -y 24 "$TMUX attach -t m" || exit 1
-wait_clients 1
+wait_for_clients 1 $TMUX || fail "client did not attach"
 p0_size=$($TMUX display-message -p -t "$p0" '#{pane_width}x#{pane_height}')
 p1_size=$($TMUX display-message -p -t "$p1" '#{pane_width}x#{pane_height}')
 
@@ -84,14 +60,7 @@ capture()
 
 wait_capture()
 {
-	i=0
-	while [ "$i" -lt 50 ]; do
-		CAPTURED=$(capture)
-		printf '%s\n' "$CAPTURED" | grep -F -q "$1" && return 0
-		sleep 0.2
-		i=$((i + 1))
-	done
-	fail "timed out waiting for '$1' in capture"
+	wait_for_text "$1" capture || fail "timed out waiting for '$1'"
 }
 
 # Entry, default zoom, and exit.

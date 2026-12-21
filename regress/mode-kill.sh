@@ -54,36 +54,18 @@ capture()
 	$TMUX2 capture-pane -p -t out:0 2>/dev/null
 }
 
-# wait_clients $n: wait until the test server has exactly $n clients.
-wait_clients()
-{
-	wait_for_clients "$1" $TMUX || fail "expected $1 clients"
-}
-
 # wait_mode $target $state: wait until a pane enters (1) or leaves (0) mode.
 wait_mode()
 {
-	i=0
-	while [ "$i" -lt 50 ]; do
-		got=$($TMUX display-message -p -t "$1" '#{pane_in_mode}' \
-		    2>/dev/null)
-		[ "$got" = "$2" ] && return 0
-		sleep 0.2
-		i=$((i + 1))
-	done
-	fail "pane $1 mode state is '$got', expected '$2'"
+	wait_for_output "$2" $TMUX display-message -p -t "$1" \
+	    '#{pane_in_mode}' ||
+		fail "expected pane $1 mode state to be $2"
 }
 
 # wait_for $marker: wait until the rendered screen contains $marker.
 wait_for()
 {
-	i=0
-	while [ "$i" -lt 50 ]; do
-		capture | grep -F -q "$1" && return 0
-		sleep 0.2
-		i=$((i + 1))
-	done
-	fail "timed out waiting for '$1' to render"
+	wait_for_text "$1" capture || fail "timed out waiting for '$1'"
 }
 
 # pane_gone $pane-id: true if the pane no longer exists. (display-message -t
@@ -152,7 +134,7 @@ $TMUX kill-window -t m:w 2>/dev/null
 # only sent once the mode is drawn.
 $TMUX set-buffer 'mode-kill buffer' || exit 1
 $TMUX2 new-session -d -s out -x 80 -y 24 "$TMUX attach -t m" || exit 1
-wait_clients 1
+wait_for_clients 1 $TMUX || fail "client did not attach"
 open_window
 $TMUX choose-tree -k -F 'TREEMARK' -t m:w || fail "choose-tree -k failed"
 wait_for 'TREEMARK'

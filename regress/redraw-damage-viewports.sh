@@ -1,5 +1,7 @@
 #!/bin/sh
 
+. ./regress-common.inc
+
 # Moving and interactively resizing floating panes must restore both clients,
 # including a smaller client panned horizontally and vertically.
 
@@ -71,12 +73,7 @@ $OUTER new-session -d -s small -x 40 -y 12 'sleep 100' || exit 1
 for target in wide small; do
 	$OUTER respawn-pane -k -t "$target:0.0" "$INNER attach -t inner" || exit 1
 done
-i=0
-while [ "$($INNER list-clients | wc -l)" -ne 2 ]; do
-	[ "$i" -lt 50 ] || fail "two clients did not attach"
-	sleep 0.1
-	i=$((i + 1))
-done
+wait_for_clients 2 $INNER || fail "two clients did not attach"
 WIDE=$($OUTER display -p -t wide:0.0 '#{pane_tty}') || exit 1
 SMALL=$($OUTER display -p -t small:0.0 '#{pane_tty}') || exit 1
 $INNER refresh-client -t "$SMALL" -R 20 || exit 1

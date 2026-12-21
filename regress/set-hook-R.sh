@@ -29,21 +29,6 @@ cleanup()
 }
 trap cleanup EXIT
 
-wait_for()
-{
-	option=$1
-	expected=$2
-	i=0
-
-	while [ $i -lt 30 ]; do
-		value=$($TMUX show -gqv "$option" 2>/dev/null || true)
-		[ "$value" = "$expected" ] && return 0
-		i=$((i + 1))
-		sleep 0.2
-	done
-	fail "expected $option to be '$expected' but got '$value'"
-}
-
 $TMUX new -d -s one || fail "new-session one failed"
 $TMUX new -d -s two || fail "new-session two failed"
 
@@ -60,6 +45,7 @@ $TMUX set-hook -g @manual \
 
 $TMUX set-hook -g -R -t two:0.0 @manual ||
 	fail "set-hook -R @manual failed"
-wait_for @seen "@manual:two:0:$pane"
+wait_for_output "@manual:two:0:$pane" $TMUX show -gqv @seen ||
+	fail "set-hook -R did not run @manual in the target pane"
 
 exit 0
