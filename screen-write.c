@@ -1,4 +1,4 @@
-/* $OpenBSD: screen-write.c,v 1.332 2026/12/16 21:27:37 nicm Exp $ */
+/* $OpenBSD: screen-write.c,v 1.333 2026/12/21 08:53:56 nicm Exp $ */
 
 /*
  * Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -1819,8 +1819,12 @@ screen_write_clearendofline(struct screen_write_ctx *ctx, u_int bg)
 	}
 
 	gl = grid_get_line(s->grid, s->grid->hsize + s->cy);
-	if (s->cx > sx - 1 || (s->cx >= gl->cellsize && COLOUR_DEFAULT(bg)))
+        if (s->cx > sx - 1)
+                return;
+        if (s->cx >= gl->cellsize && COLOUR_DEFAULT(bg)) {
+                gl->flags &= ~GRID_LINE_WRAPPED;
 		return;
+	}
 
 	screen_write_clear_padding(ctx, s->cx);
 	grid_view_clear(s->grid, s->cx, s->cy, sx - s->cx, 1, bg);
