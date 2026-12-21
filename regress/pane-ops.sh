@@ -828,6 +828,7 @@ done
 check_fmt 'P:2.0' '#{cursor_y}' '4'
 check_ok resize-pane -T -t P:2.0
 check_fmt 'P:2.0' '#{history_size}' '58'
+check_fmt 'P:2.0' '#{history_scrolled}' '58'
 check_fmt 'P:2.0' '#{cursor_y}' '23'
 check_ok kill-window -t P:2
 

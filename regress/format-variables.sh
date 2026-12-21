@@ -25,6 +25,8 @@ TMUX2="$TEST_TMUX -LtestB$$ -f/dev/null"
 NAMES="
 active_window_index
 alternate_on
+alternate_saved_height
+alternate_saved_width
 alternate_saved_x
 alternate_saved_y
 bracket_paste_flag
@@ -77,6 +79,7 @@ history_bytes
 history_collected
 history_generation
 history_limit
+history_scrolled
 history_size
 host
 host_short
