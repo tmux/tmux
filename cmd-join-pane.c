@@ -655,7 +655,7 @@ cmd_join_pane_exec(struct cmd *self, struct cmdq_item *item)
 	colour_palette_from_option(&src_wp->palette, src_wp->options);
 
 	if (!args_has(args, 'd')) {
-		/* Selecting a covered tiled pane reports its own unzoom. */
+		/* Selecting a covered tiled pane fires window-unzoomed. */
 		if (!window_pane_is_visible(src_wp))
 			was_zoomed = 0;
 		window_set_active_pane(dst_w, src_wp, 1);

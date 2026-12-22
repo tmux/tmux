@@ -84,7 +84,7 @@ layout_create_cell(struct layout_cell *lcparent)
 	return (lc);
 }
 
-/* A zoomed tiled pane still needs its normal geometry after a split changes. */
+/* Keep a zoomed tiled pane's saved geometry so it can be unzoomed. */
 static void
 layout_forget_tiled_size(struct layout_cell *lc)
 {
@@ -727,7 +727,7 @@ layout_apply_borders(struct window *w, struct layout_cell *root,
 	layout_reserve_border_space(bx, by, xoff, yoff, sx, sy);
 }
 
-/* Calculate content geometry for a live or proposed cell. */
+/* Calculate the size and position available for the pane contents. */
 static void
 layout_pane_geometry(struct window *w, struct window_pane *wp,
     struct layout_cell *lc, int zoomed, int unzoomed, struct layout_geometry *g)
@@ -814,7 +814,7 @@ layout_pane_geometry(struct window *w, struct window_pane *wp,
 	}
 }
 
-/* Get the pane content rectangle in the live or unzoomed layout. */
+/* Get the pane content geometry in the current or unzoomed layout. */
 int
 layout_get_pane_geometry(struct window_pane *wp, int unzoomed,
     struct layout_geometry *g)
@@ -2576,7 +2576,7 @@ layout_find_pane_cell(struct layout_cell *lc, struct window_pane *wp)
 	return (NULL);
 }
 
-/* Sort tiled zoomed cells with the latest removal first. */
+/* Sort tiled panes by the order they were zoomed, most recent first. */
 static int
 layout_zoom_order_cmp(const void *a, const void *b)
 {
@@ -2643,7 +2643,7 @@ layout_unzoom_tiled_pane(struct window *w, struct layout_cell *target)
 	free(cells);
 }
 
-/* Copy normal placements without resizing the processes behind the panes. */
+/* Build a copy of the unzoomed layout without resizing any panes. */
 struct layout_cell *
 layout_unzoomed_copy(struct window *w)
 {
@@ -2674,7 +2674,7 @@ layout_unzoomed_copy(struct window *w)
 	return (preview.layout_root);
 }
 
-/* Copy the layout and restore the panes required for a proposed edit. */
+/* Unzoom the panes to be split or joined in a copy of the layout. */
 void
 layout_edit_begin(struct layout_edit *edit, struct window *preview,
     struct window *w, struct window_pane *first, struct window_pane *second)

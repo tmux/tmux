@@ -2358,7 +2358,7 @@ server_client_loop(void)
 	RB_FOREACH(w, windows, &windows)
 		server_client_check_window_resize(w);
 
-	/* Apply newly exposed pane sizes and notify modes of style changes. */
+	/* Resize newly visible panes and notify modes of style changes. */
 	RB_FOREACH(w, windows, &windows) {
 		TAILQ_FOREACH(wp, &w->panes, entry) {
 			if ((wp->flags & PANE_RESIZEDEFERRED) &&

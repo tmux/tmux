@@ -58,7 +58,7 @@
  *    "i": pane index
  *    "z": z-index among floating panes in the unzoomed layout
  *    "Z": current z-index, if zoomed
- *    "o": tiled removal order for a zoomed pane, or zero if none
+ *    "o": order in which tiled panes were zoomed, or zero for a floating pane
  *
  * Fields can be added but care must be taken not to change the meaning of
  * fields. That would require a new version and a flag to request and should be
@@ -305,7 +305,7 @@ bad:
 	return (xstrdup("0000,"));
 }
 
-/* Dump the window with its underlying pane positions. */
+/* Dump the window layout using each pane's unzoomed size and position. */
 char *
 layout_dump_window(struct window *w, int flags)
 {
@@ -321,9 +321,8 @@ layout_dump_window(struct window *w, int flags)
 }
 
 /*
- * Dump the layout as it is seen while a pane is zoomed: the zoomed pane fills
- * the window with the floating panes in front of it. The cells are temporary
- * and do not belong to the panes.
+ * If panes are zoomed, dump only the frontmost zoomed pane and any floating
+ * panes above it. Build temporary cells for the dump.
  */
 char *
 layout_dump_visible(struct window *w, int flags)
@@ -770,7 +769,7 @@ layout_apply(struct window *w, struct layout_parse_ctx *pctx)
 			lcchild->saved.g.sx = UINT_MAX;
 		}
 	} else {
-		/* V2 supplies all cells, so apply its final zooms directly. */
+		/* Version 2 specifies which panes to zoom in the new layout. */
 		TAILQ_FOREACH(wp, &w->panes, entry)
 			wp->flags &= ~PANE_ZOOMED;
 	}
@@ -1093,7 +1092,7 @@ invalid:
 	return (-1);
 }
 
-/* Read the pane's zoom position and tiled removal order. */
+/* Read the zoomed pane's Z index and, for a tiled pane, its zoom order. */
 static int
 layout_parse_zoom(struct json_node *node, struct layout_cell *lc,
     int *zoom_index, char **cause)
@@ -1323,7 +1322,7 @@ layout_construct(const char *input, struct layout_parse_ctx *pctx)
 	return (0);
 }
 
-/* Compare tiled removal order, breaking ties by z-index. */
+/* Compare the order tiled panes were zoomed, breaking ties by Z index. */
 static int
 layout_parse_zoom_order_cmp(const void *a, const void *b)
 {
@@ -1408,7 +1407,10 @@ layout_parse_apply_ctx(struct window *w, struct layout_parse_ctx *pctx)
 	}
 }
 
-/* Reserve zoomed positions and fill the gaps in underlying floating order. */
+/*
+ * Put zoomed panes at their saved Z indexes. Keep the other floating panes
+ * in their saved order when filling the gaps.
+ */
 static int
 layout_parse_zoom_indexes(struct layout_parse_ctx *pctx)
 {

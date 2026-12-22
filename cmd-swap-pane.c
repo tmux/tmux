@@ -150,7 +150,7 @@ cmd_swap_pane_exec(struct cmd *self, struct cmdq_item *item)
 	else
 		TAILQ_INSERT_AFTER(&dst_w->z_index, tmp_wp, src_wp, zentry);
 
-	/* Zoom belongs to the position in the window, like the cell. */
+	/* Keep the same layout cell zoomed when its pane changes. */
 	if ((src_wp->flags ^ dst_wp->flags) & PANE_ZOOMED) {
 		src_wp->flags ^= PANE_ZOOMED;
 		dst_wp->flags ^= PANE_ZOOMED;

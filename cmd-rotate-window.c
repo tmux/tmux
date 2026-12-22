@@ -66,7 +66,7 @@ cmd_rotate_window_exec(struct cmd *self, struct cmdq_item *item)
 	n = window_count_panes(w, 1);
 	slots = xcalloc(n, sizeof *slots);
 
-	/* Keep each stack position attached to its original layout cell. */
+	/* Save the layout cells in Z order before rotating the panes. */
 	i = 0;
 	TAILQ_FOREACH(wp, &w->z_index, zentry)
 		slots[i++].stack = wp->layout_cell;

@@ -609,8 +609,8 @@ complete:
 		return (new_wp);
 
 	/*
-	 * A prepared split can replace its target's zoomed placement.
-	 * Install the replacement before anything can expose the tiled panes.
+	 * After splitting a zoomed pane with -Z, zoom the new pane (or the
+	 * modal pane) before changing focus so the tiled panes stay covered.
 	 */
 	if (sc->edit != NULL && (sc->flags & SPAWN_ZOOM)) {
 		zoom = new_wp;

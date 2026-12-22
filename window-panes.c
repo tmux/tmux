@@ -173,7 +173,7 @@ window_panes_add_area(struct window_panes_modedata *data,
 	area->sy = sy;
 }
 
-/* Get the pane rectangle within the preview. */
+/* Get the pane's size and position in the preview. */
 static int
 window_panes_get_geometry(struct layout_cell *lc, struct layout_cell *root,
     u_int osx, u_int osy, u_int dsx, u_int dsy, u_int *xp, u_int *yp,
