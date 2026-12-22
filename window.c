@@ -1952,8 +1952,13 @@ window_pane_set_mode(struct window_pane *wp, struct window_pane *swp,
 	if (!TAILQ_EMPTY(&wp->modes)) {
 		if (TAILQ_FIRST(&wp->modes)->mode == mode)
 			return (1);
-		if (TAILQ_FIRST(&wp->modes)->mode->flags & WINDOW_MODE_NO_STACK)
+		if (TAILQ_FIRST(&wp->modes)->mode->flags & WINDOW_MODE_NO_STACK) {
+			int	kill = TAILQ_FIRST(&wp->modes)->kill;
+
 			window_pane_reset_mode(wp);
+			if (kill)
+				return (1);
+		}
 	}
 	if (!TAILQ_EMPTY(&wp->modes))
 		oname = TAILQ_FIRST(&wp->modes)->mode->name;
