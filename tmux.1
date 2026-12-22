@@ -1,4 +1,4 @@
-.\" $OpenBSD: tmux.1,v 1.1229 2026/12/22 09:11:41 nicm Exp $
+.\" $OpenBSD: tmux.1,v 1.1230 2026/12/22 12:43:25 nicm Exp $
 .\"
 .\" Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
 .\"
@@ -791,7 +791,9 @@ pattern which is matched against the session name.
 .El
 .Pp
 If the session name is prefixed with an
-.Ql = ,
+.Ql =
+or
+.Ql {exact} ,
 only an exact match is accepted (so
 .Ql =mysess
 will only match exactly
@@ -841,7 +843,17 @@ pattern matched against the window name.
 .Pp
 Like sessions, a
 .Ql =
+or
+.Ql {exact}
 prefix will do an exact match only.
+If more than one window matches, it is an error unless the window is prefixed
+with
+.Ql {best} ,
+in which case the current window is chosen if it matches, then the most
+recently used, then the one with the lowest index.
+.Ql {best}
+must come first, for example
+.Ql {best}{exact}vim .
 An empty window name specifies the next unused index if appropriate (for
 example the
 .Ic new\-window
@@ -2828,8 +2840,8 @@ The same as
 .Cm main\-vertical
 but mirrored so the main pane is on the right of the window.
 .It Cm tiled
-By default, panes are spread out as evenly as possible over the window in both rows and
-columns.
+By default, panes are spread out as evenly as possible over the window in both
+rows and columns.
 The
 .Em tiled\-layout\-min\-columns
 and
