@@ -1,4 +1,4 @@
-/* $OpenBSD: window.c,v 1.408 2026/12/21 12:35:59 nicm Exp $ */
+/* $OpenBSD: window.c,v 1.409 2026/12/21 20:55:39 nicm Exp $ */
 
 /*
  * Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -1940,6 +1940,10 @@ window_pane_resize(struct window_pane *wp, u_int sx, u_int sy)
 	events_fire("pane-resized", ep);
 }
 
+/*
+ * Return 0 if the mode was set, 1 if it was already active or failed to
+ * initialize, or -1 if leaving the previous mode killed the pane.
+ */
 int
 window_pane_set_mode(struct window_pane *wp, struct window_pane *swp,
     const struct window_mode *mode, struct cmdq_item *item,
@@ -1948,12 +1952,18 @@ window_pane_set_mode(struct window_pane *wp, struct window_pane *swp,
 	struct window_mode_entry	*wme;
 	struct window			*w = wp->window;
 	const char			*name = mode->name, *oname = NULL;
+	int				 kill;
 
-	if (!TAILQ_EMPTY(&wp->modes)) {
-		if (TAILQ_FIRST(&wp->modes)->mode == mode)
+	wme = TAILQ_FIRST(&wp->modes);
+	if (wme != NULL) {
+		if (wme->mode == mode)
 			return (1);
-		if (TAILQ_FIRST(&wp->modes)->mode->flags & WINDOW_MODE_NO_STACK)
+		if (wme->mode->flags & WINDOW_MODE_NO_STACK) {
+			kill = wme->kill;
 			window_pane_reset_mode(wp);
+			if (kill)
+				return (-1);
+		}
 	}
 	if (!TAILQ_EMPTY(&wp->modes))
 		oname = TAILQ_FIRST(&wp->modes)->mode->name;

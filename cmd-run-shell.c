@@ -1,4 +1,4 @@
-/* $OpenBSD: cmd-run-shell.c,v 1.100 2026/12/09 12:05:03 nicm Exp $ */
+/* $OpenBSD: cmd-run-shell.c,v 1.101 2026/12/21 20:55:39 nicm Exp $ */
 
 /*
  * Copyright (c) 2009 Tiago Cunha <me@tiagocunha.org>
@@ -105,7 +105,7 @@ cmd_run_shell_print(struct job *job, const char *msg)
 	struct cmd_run_shell_data	*cdata = job_get_data(job);
 	struct window_pane		*wp = NULL;
 	struct cmd_find_state		 fs;
-	struct window_mode_entry	*wme;
+	int				 r;
 
 	if (cdata->wp_id != -1)
 		wp = window_pane_find_by_id(cdata->wp_id);
@@ -122,10 +122,9 @@ cmd_run_shell_print(struct job *job, const char *msg)
 			return;
 	}
 
-	wme = TAILQ_FIRST(&wp->modes);
-	if (wme == NULL || wme->mode != &window_view_mode)
-		window_pane_set_mode(wp, NULL, &window_view_mode, NULL, NULL,
-		    NULL);
+	r = window_pane_set_mode(wp, NULL, &window_view_mode, NULL, NULL, NULL);
+	if (r == -1)
+		return;
 	window_copy_add(wp, 1, "%s", msg);
 }
 

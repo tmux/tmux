@@ -1,4 +1,4 @@
-/* $OpenBSD: cfg.c,v 1.92 2026/10/02 12:28:07 nicm Exp $ */
+/* $OpenBSD: cfg.c,v 1.93 2026/12/21 20:55:39 nicm Exp $ */
 
 /*
  * Copyright (c) 2008 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -268,9 +268,9 @@ cfg_show_causes(struct session *s)
 {
 	struct client			*c = TAILQ_FIRST(&clients);
 	struct window_pane		*wp;
-	struct window_mode_entry	*wme;
 	u_int				 i;
 	char				*cause;
+	int				 r;
 
 	if (cfg_ncauses == 0)
 		return;
@@ -294,10 +294,9 @@ cfg_show_causes(struct session *s)
 		return;
 	wp = s->curw->window->active;
 
-	wme = TAILQ_FIRST(&wp->modes);
-	if (wme == NULL || wme->mode != &window_view_mode)
-		window_pane_set_mode(wp, NULL, &window_view_mode, NULL, NULL,
-		    NULL);
+	r = window_pane_set_mode(wp, NULL, &window_view_mode, NULL, NULL, NULL);
+	if (r == -1)
+		return;
 	for (i = 0; i < cfg_ncauses; i++) {
 		window_copy_add(wp, 0, "%s", cfg_causes[i]);
 		free(cfg_causes[i]);
