@@ -1,4 +1,4 @@
-/* $OpenBSD: tmux.h,v 1.1547 2026/12/22 08:55:21 nicm Exp $ */
+/* $OpenBSD: tmux.h,v 1.1548 2026/12/22 12:43:25 nicm Exp $ */
 
 /*
  * Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -2184,6 +2184,7 @@ struct cmd_find_state {
 #define CMD_FIND_EXACT_SESSION 0x10
 #define CMD_FIND_EXACT_WINDOW 0x20
 #define CMD_FIND_CANFAIL 0x40
+#define CMD_FIND_BEST_WINDOW 0x80
 
 /* List of commands. */
 struct cmd_list {
