@@ -1,4 +1,4 @@
-/* $OpenBSD: input.c,v 1.307 2026/12/21 11:59:48 nicm Exp $ */
+/* $OpenBSD: input.c,v 1.308 2026/12/22 08:55:21 nicm Exp $ */
 
 /*
  * Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -1084,6 +1084,7 @@ input_parse_buffer(struct window_pane *wp, const u_char *buf, size_t len)
 
 	if (len == 0)
 		return;
+	server_busy = 1;
 
 	wp->output_generation++;
 	window_update_activity(wp->window);

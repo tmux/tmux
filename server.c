@@ -1,4 +1,4 @@
-/* $OpenBSD: server.c,v 1.220 2026/12/21 08:45:33 nicm Exp $ */
+/* $OpenBSD: server.c,v 1.221 2026/12/22 08:55:21 nicm Exp $ */
 
 /*
  * Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -46,7 +46,7 @@ static int		 server_fd = -1;
 static uint64_t		 server_client_flags;
 static int		 server_exit;
 static struct event	 server_ev_accept;
-static struct event	 server_ev_tidy;
+static struct event	 server_ev_idle;
 static struct event	 server_ev_visibility;
 
 struct cmd_find_state	 marked_pane;
@@ -55,6 +55,11 @@ static u_int		 message_next;
 struct message_list	 message_log;
 
 time_t			 current_time;
+static time_t		 last_hour_time;
+int			 server_busy;
+
+#define SERVER_IDLE_DELAY 1000
+#define SERVER_IDLE_NEXT 100
 
 static int	server_loop(void);
 static void	server_send_exit(void);
@@ -155,22 +160,46 @@ fail:
 	return (-1);
 }
 
-/* Tidy up every hour. */
+/* Run once an hour when the server is idle. */
 static void
-server_tidy_event(__unused int fd, __unused short events, __unused void *data)
+server_each_hour(void)
 {
-    struct timeval	tv = { .tv_sec = 3600 };
-    uint64_t		t = get_timer();
+	uint64_t	t = get_timer();
 
-    format_tidy_jobs();
-
+	format_tidy_jobs();
 #ifdef HAVE_MALLOC_TRIM
-    malloc_trim(0);
+	malloc_trim(0);
 #endif
+	last_hour_time = time(NULL);
 
-    log_debug("%s: took %llu milliseconds", __func__,
-        (unsigned long long)(get_timer() - t));
-    evtimer_add(&server_ev_tidy, &tv);
+	t = get_timer() - t;
+	log_debug("%s: %llu milliseconds", __func__, (unsigned long long)t);
+}
+
+/* Wait for the server to be idle. */
+static void
+server_idle_start(u_int ms)
+{
+	struct timeval	tv;
+
+	tv.tv_sec = ms / 1000;
+	tv.tv_usec = (ms % 1000) * 1000;
+	evtimer_add(&server_ev_idle, &tv);
+}
+
+/* Do anything that needs to happen when idle. */
+static void
+server_idle_event(__unused int fd, __unused short events, __unused void *data)
+{
+	if (server_busy)
+		return;
+
+	if (grid_needs_compact())
+		grid_compact();
+	if (time(NULL) - last_hour_time >= 3600)
+		server_each_hour();
+	if (grid_needs_compact())
+		server_idle_start(SERVER_IDLE_NEXT);
 }
 
 /* Wake up server loop after visibility changes. */
@@ -189,7 +218,6 @@ server_start(struct tmuxproc *client, uint64_t flags, struct event_base *base,
 	sigset_t	 set, oldset;
 	struct client	*c = NULL;
 	char		*cause = NULL;
-	struct timeval	 tv = { .tv_sec = 3600 };
 
 	sigfillset(&set);
 	sigprocmask(SIG_BLOCK, &set, &oldset);
@@ -263,8 +291,8 @@ server_start(struct tmuxproc *client, uint64_t flags, struct event_base *base,
 	if ((~flags & CLIENT_NOFORK) && c == NULL)
 		exit(1);
 
-	evtimer_set(&server_ev_tidy, server_tidy_event, NULL);
-	evtimer_add(&server_ev_tidy, &tv);
+	last_hour_time = start_time.tv_sec;
+	evtimer_set(&server_ev_idle, server_idle_event, NULL);
 	evtimer_set(&server_ev_visibility, server_visibility_event, NULL);
 
 	server_acl_init();
@@ -299,6 +327,12 @@ server_loop(void)
 
 	if (server_client_loop())
 		event_active(&server_ev_visibility, EV_TIMEOUT, 1);
+
+	if (grid_needs_compact() || current_time - last_hour_time >= 3600) {
+		if (server_busy || !evtimer_pending(&server_ev_idle, NULL))
+			server_idle_start(SERVER_IDLE_DELAY);
+	}
+	server_busy = 0;
 
 	if (!options_get_number(global_options, "exit-empty") && !server_exit)
 		return (0);

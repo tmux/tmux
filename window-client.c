@@ -1,4 +1,4 @@
-/* $OpenBSD: window-client.c,v 1.57 2026/12/08 12:46:09 nicm Exp $ */
+/* $OpenBSD: window-client.c,v 1.58 2026/12/22 08:55:21 nicm Exp $ */
 
 /*
  * Copyright (c) 2017 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -145,7 +145,6 @@ static const char *window_client_info_lines[] = {
 	"#[fg=themelightgrey]escape-time   #[#{E:tree-mode-border-style},acs]x#[default] "
 	"#{escape-time} ms",
 };
-
 
 static const struct menu_item window_client_menu_items[] = {
 	{ "Detach", 'd', NULL },

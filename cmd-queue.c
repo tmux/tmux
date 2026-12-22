@@ -1,4 +1,4 @@
-/* $OpenBSD: cmd-queue.c,v 1.130 2026/12/09 12:05:03 nicm Exp $ */
+/* $OpenBSD: cmd-queue.c,v 1.131 2026/12/22 09:11:41 nicm Exp $ */
 
 /*
  * Copyright (c) 2013 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -38,6 +38,7 @@ enum cmdq_guard_state {
 	CMDQ_GUARD_NONE,
 	CMDQ_GUARD_PENDING,
 	CMDQ_GUARD_OPEN,
+	CMDQ_GUARD_ERROR,
 };
 
 /*
@@ -473,7 +474,9 @@ cmdq_continue(struct cmdq_item *item)
 {
 	struct cmdq_seq	*root = item->seq->root;
 
-	if (item->guard != CMDQ_GUARD_NONE)
+	if (item->guard == CMDQ_GUARD_ERROR)
+		cmdq_close_guard(item, "error");
+	else if (item->guard != CMDQ_GUARD_NONE)
 		cmdq_close_guard(item, "end");
 	if (item->queue->waiting == item)
 		item->queue->waiting = NULL;
@@ -999,6 +1002,8 @@ cmdq_error(struct cmdq_item *item, const char *fmt, ...)
 	log_debug("%s: %s", __func__, msg);
 
 	cmdq_open_guard(item);
+	if (item->guard == CMDQ_GUARD_OPEN)
+		item->guard = CMDQ_GUARD_ERROR;
 	if (c == NULL) {
 		cmd_get_source(cmd, &file, &line);
 		if (!cfg_finished) {

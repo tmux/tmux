@@ -1,4 +1,4 @@
-.\" $OpenBSD: tmux.1,v 1.1228 2026/12/21 11:42:59 nicm Exp $
+.\" $OpenBSD: tmux.1,v 1.1229 2026/12/22 09:11:41 nicm Exp $
 .\"
 .\" Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
 .\"
@@ -14,7 +14,7 @@
 .\" IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING
 .\" OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 .\"
-.Dd $Mdocdate: December 21 2026 $
+.Dd $Mdocdate: December 22 2026 $
 .Dt TMUX 1
 .Os
 .Sh NAME
@@ -9227,8 +9227,9 @@ or the current pane if omitted) after the command finishes.
 If the command fails, the exit status is also displayed.
 .Tg wait
 .It Xo Ic wait\-for
-.Op Fl ELSUlv
-.Op Fl F Ar format
+.Op Fl ELSUlsv
+.Op Fl F Ar filter
+.Op Fl o Ar format
 .Op Fl w Ar waiter
 .Ar name
 .Xc
@@ -9260,13 +9261,34 @@ or
 If
 .Fl F
 is given,
-.Ar format
+.Ar filter
 must also be true.
 If
-.Fl v
-is given, event payload keys are printed (whether or not
+.Fl o
+is given,
 .Ar format
-is true).
+is expanded and printed for each matching event.
+Both
+.Ar filter
+and
+.Ar format
+can use event payload keys with or without the
+.Ql event_
+prefix.
+.Pp
+If
+.Fl s
+is given,
+.Nm
+prints the name of each matching event, or the format given with
+.Fl o ,
+and continues waiting until the client exits or is woken with
+.Fl w .
+If
+.Fl v
+is given, event payload keys are printed even when
+.Ar filter
+is false.
 .Pp
 .Fl l
 list the waiters for
