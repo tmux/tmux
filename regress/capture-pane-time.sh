@@ -1,5 +1,7 @@
 #!/bin/sh
 
+. ./regress-common.inc
+
 # capture-pane -I line timestamps
 
 PATH=/bin:/usr/bin
@@ -13,7 +15,7 @@ $TMUX kill-server 2>/dev/null
 
 before=$(date +%s)
 $TMUX new-session -d -x 40 -y 5 'seq 1 12; sleep 10' || exit 1
-sleep 1
+wait_for_text 12 $TMUX capture-pane -p || exit 1
 after=$(date +%s)
 
 $TMUX capture-pane -pILF -S - -E - >"$TMP" || exit 1

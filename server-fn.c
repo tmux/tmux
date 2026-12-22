@@ -1,4 +1,4 @@
-/* $OpenBSD: server-fn.c,v 1.159 2026/12/18 07:47:54 nicm Exp $ */
+/* $OpenBSD: server-fn.c,v 1.160 2026/12/21 08:45:33 nicm Exp $ */
 
 /*
  * Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -422,6 +422,7 @@ server_destroy_pane(struct window_pane *wp, int notify)
 		wp->base.mode &= ~MODE_CURSOR;
 
 		wp->flags |= PANE_REDRAW;
+		window_pane_wait_finish(wp);
 		return;
 	}
 

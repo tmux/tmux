@@ -1,4 +1,4 @@
-/* $OpenBSD: tty-keys.c,v 1.232 2026/12/16 21:27:37 nicm Exp $ */
+/* $OpenBSD: tty-keys.c,v 1.233 2026/12/21 12:35:59 nicm Exp $ */
 
 /*
  * Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -651,15 +651,22 @@ tty_keys_find1(struct tty_key *tk, const char *buf, size_t len, size_t *size)
 	return (tty_keys_find1(tk, buf, len, size));
 }
 
+/*
+ * Look for the end of a bracketed paste. Returns 0 for success, -1 for failure,
+ * 1 for partial.
+ */
 static int
-tty_keys_partial_paste_end(const char *buf, size_t len)
+tty_keys_paste_end(const char *buf, size_t len, size_t *size)
 {
 	static const char	paste_end[] = "\033[201~";
 	size_t			paste_end_len = (sizeof paste_end) - 1;
 
-	if (len == 0 || len >= paste_end_len)
-		return (0);
-	return (memcmp(buf, paste_end, len) == 0);
+	if (len < paste_end_len)
+		return (memcmp(buf, paste_end, len) == 0 ? 1 : -1);
+	if (memcmp(buf, paste_end, paste_end_len) != 0)
+		return (-1);
+	*size = paste_end_len;
+	return (0);
 }
 
 /*
@@ -714,6 +721,26 @@ tty_keys_next1(struct tty *tty, const char *buf, size_t len,
 	    (int)len, buf, expired);
 	memset(kp, 0, sizeof *kp);
 
+	/*
+	 * Inside a paste, look only for the end marker and UTF-8. Anything
+	 * else, including a terminal reply, is pasted text.
+	 */
+	if (c->flags & CLIENT_BRACKETPASTE) {
+		switch (tty_keys_paste_end(buf, len, &kp->size)) {
+		case 0:		/* yes */
+			kp->key = KEYC_PASTE_END|KEYC_IMPLIED_META;
+			kp->flags |= TTY_KEY_PARSE_NO_META;
+			return (0);
+		case -1:	/* no */
+			break;
+		case 1:		/* partial */
+			if (!expired)
+				return (1);
+			break;
+		}
+		goto utf8;
+	}
+
 	/* Is this a terminal reply, mouse event or extended key? */
 	switch (tty_keys_reply(tty, buf, len, kp)) {
 	case 0:		/* yes */
@@ -755,6 +782,7 @@ tty_keys_next1(struct tty *tty, const char *buf, size_t len,
 	if (tk != NULL && !expired)
 		return (1);
 
+utf8:
 	/* Is this valid UTF-8? */
 	more = utf8_open(&ud, (u_char)*buf);
 	if (more == UTF8_MORE) {
@@ -959,7 +987,7 @@ partial_key:
 	if (delay == 0)
 		delay = 1;
 	if ((c->flags & CLIENT_BRACKETPASTE) &&
-	    tty_keys_partial_paste_end(buf, len)) {
+	    tty_keys_paste_end(buf, len, &size) == 1) {
 		log_debug("%s: increasing delay (partial paste end)", c->name);
 		if (delay < 500)
 			delay = 500;
@@ -1021,12 +1049,13 @@ complete_key:
 		event->key = kp.key;
 		memcpy(&event->m, &kp.m, sizeof event->m);
 
-		if ((c->flags & CLIENT_BRACKETPASTE) && !KEYC_IS_PASTE(kp.key))
+		/* Include the end marker even after clearing the paste flag. */
+		if ((c->flags & CLIENT_BRACKETPASTE) || KEYC_IS_PASTE(kp.key))
 			event->key |= KEYC_PASTE;
 
 		event->buf = xmalloc(kp.size);
 		event->len = kp.size;
-		memcpy (event->buf, buf, event->len);
+		memcpy(event->buf, buf, event->len);
 
 		if (!server_client_handle_key(c, event)) {
 			free(event->buf);

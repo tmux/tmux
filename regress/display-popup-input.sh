@@ -39,7 +39,6 @@ click()
 {
 	seq=$(printf '\033[<0;%s;%sM\033[<0;%s;%sm' "$1" "$2" "$1" "$2")
 	$TMUX2 send-keys -t "$OUTER" -l "$seq" 2>/dev/null
-	sleep 1
 }
 
 click_status()
@@ -72,7 +71,7 @@ setup()
 	    "sh -c 'printf POPUP-%s HERE; exec cat'"
 	$TMUX2 new-session -d -x 80 -y 25 "$TMUX attach -t s" || exit 1
 	$TMUX2 set -g status off
-	sleep 1
+	wait_for_clients 1 $TMUX || exit 1
 	OUTER=$($TMUX2 list-panes -F '#{pane_id}' | head -1)
 	CLIENT=$($TMUX list-clients -F '#{client_name}' | head -1)
 	LEFT=$(fmt s:zero.0 '#{pane_id}')
@@ -81,32 +80,32 @@ setup()
 # Status click while a popup opened by a key binding is open.
 setup
 $TMUX2 send-keys -t "$OUTER" C-b P
-sleep 1
-popup_shown || bad "1a: popup did not open"
+wait_until popup_shown || bad "1a: popup did not open"
 click_status "1:one"
+sleep 1
 [ "$(fmt s: '#{window_index}')" = 0 ] ||
 	bad "1a: status click switched windows while popup was open"
 $TMUX2 send-keys -t "$OUTER" C-c
-sleep 1
+wait_for_output '' fmt s:zero '#{window_modal_pane}' ||
+	bad "popup did not close"
 [ "$(fmt s: '#{window_index}')" = 0 ] ||
 	bad "1a: queued status click switched windows after popup closed"
 
 # Click on another pane while a popup opened by a key binding is open.
 setup
 $TMUX2 send-keys -t "$OUTER" C-b P
-sleep 1
-popup_shown || bad "1b: popup did not open"
+wait_until popup_shown || bad "1b: popup did not open"
 click 75 3
 $TMUX2 send-keys -t "$OUTER" C-c
-sleep 1
+wait_for_output '' fmt s:zero '#{window_modal_pane}' ||
+	bad "popup did not close"
 [ "$(fmt s:zero '#{pane_id}')" = "$LEFT" ] ||
 	bad "1b: queued click selected another pane after popup closed"
 
 # Wheel over the status line while a popup opened by a key binding is open.
 setup
 $TMUX2 send-keys -t "$OUTER" C-b P
-sleep 1
-popup_shown || bad "1c: popup did not open"
+wait_until popup_shown || bad "1c: popup did not open"
 line=$(screen | grep -n -- "0:zero" | tail -1)
 seq=$(printf '\033[<65;%s;%sM' 9 "${line%%:*}")
 $TMUX2 send-keys -t "$OUTER" -l "$seq" 2>/dev/null
@@ -114,7 +113,8 @@ sleep 1
 [ "$(fmt s: '#{window_index}')" = 0 ] ||
 	bad "1c: status wheel switched windows while popup was open"
 $TMUX2 send-keys -t "$OUTER" C-c
-sleep 1
+wait_for_output '' fmt s:zero '#{window_modal_pane}' ||
+	bad "popup did not close"
 [ "$(fmt s: '#{window_index}')" = 0 ] ||
 	bad "1c: queued status wheel switched windows after popup closed"
 
@@ -122,9 +122,9 @@ sleep 1
 setup
 $TMUX display-popup -c "$CLIENT" -w 30 -h 6 -E \
     "sh -c 'printf POPUP-%s HERE; exec cat'" &
-sleep 1
-popup_shown || bad "2: popup did not open"
+wait_until popup_shown || bad "2: popup did not open"
 click_status "1:one"
+sleep 1
 [ "$(fmt s: '#{window_index}')" = 0 ] ||
 	bad "2: status click switched windows while popup was open"
 popup_shown || bad "2: popup was left behind in window 0"
@@ -137,25 +137,20 @@ printf '%s\n' "printf '\033[?1000h\033[?1006hPOPUP-%s' HERE" \
 setup
 $TMUX bind M display-popup -w 30 -h 6 -E "sh $PROG"
 $TMUX2 send-keys -t "$OUTER" C-b M
-sleep 1
-popup_shown || bad "4: popup did not open"
+wait_until popup_shown || bad "4: popup did not open"
 click 40 12
-case "$(screen)" in
-*'[<0;'*) ;;
-*) bad "4: click inside popup did not reach its program" ;;
-esac
+wait_for_text '[<0;' screen ||
+	bad "4: click inside popup did not reach its program"
 $TMUX2 send-keys -t "$OUTER" C-c
-sleep 1
+wait_for_output '' fmt s:zero '#{window_modal_pane}' ||
+	bad "popup did not close"
 
 # Control: a popup opened by another client already receives this click.
 setup
 $TMUX display-popup -c "$CLIENT" -w 30 -h 6 -E "sh $PROG" &
-sleep 1
-popup_shown || bad "4b: popup did not open"
+wait_until popup_shown || bad "4b: popup did not open"
 click 40 12
-case "$(screen)" in
-*'[<0;'*) ;;
-*) bad "4b: click inside externally opened popup did not reach program" ;;
-esac
+wait_for_text '[<0;' screen ||
+	bad "4b: click inside externally opened popup did not reach program"
 
 exit $FAILED

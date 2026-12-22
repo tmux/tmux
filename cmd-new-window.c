@@ -1,4 +1,4 @@
-/* $OpenBSD: cmd-new-window.c,v 1.106 2026/12/11 20:42:52 nicm Exp $ */
+/* $OpenBSD: cmd-new-window.c,v 1.107 2026/12/21 14:50:19 nicm Exp $ */
 
 /*
  * Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -96,9 +96,8 @@ cmd_new_window_exec(struct cmd *self, struct cmdq_item *item)
 		if (idx != -1)
 			new_wl = winlink_find_by_index(&s->windows, idx);
 		else if (wname != NULL) {
-			expanded = format_single(item, wname, c, s, NULL, NULL);
 			RB_FOREACH(wl, winlinks, &s->windows) {
-				if (strcmp(wl->window->name, expanded) != 0)
+				if (strcmp(wl->window->name, wname) != 0)
 					continue;
 				if (new_wl == NULL) {
 					new_wl = wl;
@@ -107,10 +106,8 @@ cmd_new_window_exec(struct cmd *self, struct cmdq_item *item)
 				cmdq_error(item, "multiple windows named %s",
 				    wname);
 				free(wname);
-				free(expanded);
 				return (CMD_RETURN_ERROR);
 			}
-			free(expanded);
 		}
 	}
 

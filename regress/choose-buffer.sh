@@ -39,62 +39,22 @@ fail()
 	exit 1
 }
 
-# capture the screen rendered by the inner client
+# Capture the screen shown by the inner client.
 capture()
 {
 	$TMUX2 capture-pane -p -t out:0 2>/dev/null
 }
 
-# wait_for $marker
-#
-# Wait (up to ~10s) until the rendered screen contains $marker, so the
-# capture is known to show the mode instance under test.
-wait_for()
-{
-	i=0
-	while [ "$i" -lt 50 ]; do
-		CAPTURED=$(capture)
-		if printf '%s\n' "$CAPTURED" | grep -F -q "$1"; then
-			return 0
-		fi
-		sleep 0.2
-		i=$((i + 1))
-	done
-	fail "timed out waiting for '$1'"
-}
-
-# wait_gone $marker
-#
-# Wait (up to ~10s) until the rendered screen no longer contains $marker.
 wait_gone()
 {
-	i=0
-	while [ "$i" -lt 50 ]; do
-		CAPTURED=$(capture)
-		if ! printf '%s\n' "$CAPTURED" | grep -F -q "$1"; then
-			return 0
-		fi
-		sleep 0.2
-		i=$((i + 1))
-	done
-	fail "timed out waiting for '$1' to disappear"
+	wait_until capture_has_count "$1" 0 "$TMP/capture" capture ||
+		fail "timed out waiting for '$1' to disappear"
 }
 
-# wait_count $marker $n
-#
-# Wait (up to ~10s) until exactly $n rendered lines contain $marker. The
-# matching capture is left in CAPTURED.
 wait_count()
 {
-	i=0
-	while [ "$i" -lt 50 ]; do
-		CAPTURED=$(capture)
-		c=$(printf '%s\n' "$CAPTURED" | grep -F -c "$1")
-		[ "$c" -eq "$2" ] && return 0
-		sleep 0.2
-		i=$((i + 1))
-	done
-	fail "timed out waiting for $2 lines of '$1' (have $c)"
+	wait_until capture_has_count "$1" "$2" "$TMP/capture" capture ||
+		fail "timed out waiting for $2 lines of '$1'"
 }
 
 # wait_buffers $n
@@ -102,22 +62,8 @@ wait_count()
 # Wait (up to ~10s) until the test server has exactly $n paste buffers.
 wait_buffers()
 {
-	i=0
-	while [ "$i" -lt 50 ]; do
-		c=$($TMUX list-buffers -F x 2>/dev/null | grep -c x)
-		[ "$c" -eq "$1" ] && return 0
-		sleep 0.5
-		i=$((i + 1))
-	done
-	fail "expected $1 buffers, have $c"
-}
-
-# wait_clients $n
-#
-# Wait (up to ~10s) until the test server has exactly $n clients attached.
-wait_clients()
-{
-	wait_for_clients "$1" $TMUX || fail "expected $1 clients"
+	wait_until capture_has_count x "$1" "$TMP/buffers" \
+	    $TMUX list-buffers -F x || fail "expected $1 buffers"
 }
 
 # wait_mode $target $state
@@ -125,18 +71,9 @@ wait_clients()
 # Wait (up to ~10s) until a pane enters or leaves mode.
 wait_mode()
 {
-	t=$1
-	want=$2
-
-	i=0
-	while [ "$i" -lt 50 ]; do
-		got=$($TMUX display-message -p -t "$t" '#{pane_in_mode}' \
-		    2>/dev/null)
-		[ "$got" = "$want" ] && return 0
-		sleep 0.2
-		i=$((i + 1))
-	done
-	fail "pane $t mode state is $got, expected $want"
+	wait_for_output "$2" $TMUX display-message -p -t "$1" \
+	    '#{pane_in_mode}' ||
+		fail "expected pane $1 mode state to be $2"
 }
 
 exit_mode()
@@ -152,7 +89,7 @@ exit_mode()
 $TMUX new-session -d -s aaa -x 80 -y 24 'cat' || exit 1
 
 $TMUX2 new-session -d -s out -x 80 -y 24 "$TMUX attach -t aaa" || exit 1
-wait_clients 1 || fail "no client attached to test server"
+wait_for_clients 1 $TMUX || fail "no client attached to test server"
 
 # Two named buffers with distinct contents; bufa is created first.
 $TMUX set-buffer -b bufa "hello buffer" || exit 1
@@ -161,12 +98,11 @@ $TMUX set-buffer -b bufz "other buffer" || exit 1
 # --- filter by buffer name ---------------------------------------------------
 $TMUX choose-buffer -t aaa:0 -F 'B1' -f '#{==:#{buffer_name},bufa}' || exit 1
 wait_count ': B1' 1
-out=$CAPTURED
-printf '%s\n' "$out" | grep -F -q 'bufa: B1' || \
+grep -F -q 'bufa: B1' "$TMP/capture" || \
 	fail "bufa missing when it matches"
-printf '%s\n' "$out" | grep -F -q 'bufz: B1' && \
+grep -F -q 'bufz: B1' "$TMP/capture" && \
 	fail "bufz shown but does not match"
-[ "$(printf '%s\n' "$out" | grep -F -c ': B1')" -eq 1 ] || \
+[ "$(grep -F -c ': B1' "$TMP/capture")" -eq 1 ] || \
 	fail "expected 1 buffer"
 exit_mode ': B1' q
 
@@ -174,22 +110,20 @@ exit_mode ': B1' q
 $TMUX choose-buffer -t aaa:0 -F 'B2' -f '#{m:*hello*,#{buffer_sample}}' || \
 	exit 1
 wait_count ': B2' 1
-out=$CAPTURED
-printf '%s\n' "$out" | grep -F -q 'bufa: B2' || \
+grep -F -q 'bufa: B2' "$TMP/capture" || \
 	fail "bufa missing when content matches"
-printf '%s\n' "$out" | grep -F -q 'bufz: B2' && \
+grep -F -q 'bufz: B2' "$TMP/capture" && \
 	fail "bufz shown but content not matched"
 exit_mode ': B2' q
 
 # --- no filter shows both buffers ---------------------------------------------
 $TMUX choose-buffer -t aaa:0 -F 'B3' || exit 1
 wait_count ': B3' 2
-out=$CAPTURED
-printf '%s\n' "$out" | grep -F -q 'bufa: B3' || \
+grep -F -q 'bufa: B3' "$TMP/capture" || \
 	fail "bufa missing with no filter"
-printf '%s\n' "$out" | grep -F -q 'bufz: B3' || \
+grep -F -q 'bufz: B3' "$TMP/capture" || \
 	fail "bufz missing with no filter"
-[ "$(printf '%s\n' "$out" | grep -F -c ': B3')" -eq 2 ] || \
+[ "$(grep -F -c ': B3' "$TMP/capture")" -eq 2 ] || \
 	fail "expected 2 buffers"
 exit_mode ': B3' q
 
@@ -199,12 +133,11 @@ exit_mode ': B3' q
 $TMUX choose-buffer -t aaa:0 -F 'B4' -f '#{==:#{buffer_name},nosuch}' || \
 	exit 1
 wait_count ': B4' 2
-out=$CAPTURED
-printf '%s\n' "$out" | grep -F -q 'bufa: B4' || \
+grep -F -q 'bufa: B4' "$TMP/capture" || \
 	fail "bufa missing with no-match filter"
-printf '%s\n' "$out" | grep -F -q 'bufz: B4' || \
+grep -F -q 'bufz: B4' "$TMP/capture" || \
 	fail "bufz missing with no-match filter"
-printf '%s\n' "$out" | grep -F -q 'no matches' || \
+grep -F -q 'no matches' "$TMP/capture" || \
 	fail "no matches indicator missing"
 exit_mode ': B4' q
 
@@ -213,14 +146,14 @@ exit_mode ': B4' q
 # By name bufa sorts first and -r reverses.
 $TMUX choose-buffer -t aaa:0 -F 'B5' -O name || exit 1
 wait_count ': B5' 2
-printf '%s\n' "$CAPTURED" | grep -F ': B5' | head -1 | \
+grep -F ': B5' "$TMP/capture" | head -1 | \
 	grep -F -q 'bufa: B5' || \
 	fail "bufa not first with -O name"
 exit_mode ': B5' q
 
 $TMUX choose-buffer -t aaa:0 -F 'B6' -O name -r || exit 1
 wait_count ': B6' 2
-printf '%s\n' "$CAPTURED" | grep -F ': B6' | head -1 | \
+grep -F ': B6' "$TMP/capture" | head -1 | \
 	grep -F -q 'bufz: B6' || \
 	fail "bufz not first with -O name -r"
 exit_mode ': B6' q
@@ -229,7 +162,7 @@ exit_mode ': B6' q
 #
 # The filter leaves only bufz listed and selected; d deletes it.
 $TMUX choose-buffer -t aaa:0 -F 'G1' -f '#{==:#{buffer_name},bufz}' || exit 1
-wait_for 'bufz: G1'
+wait_for_text 'bufz: G1' capture || fail "missing bufz: G1"
 $TMUX send-keys -t aaa:0 d
 wait_buffers 1
 $TMUX list-buffers -F '#{buffer_name}' | grep -F -q 'bufa' || \
@@ -254,13 +187,7 @@ $TMUX set-buffer -b bufa "hello buffer" || exit 1
 $TMUX choose-buffer -t aaa:0 -F 'G3' || exit 1
 wait_count ': G3' 1
 exit_mode ': G3' Enter
-i=0
-while [ "$i" -lt 50 ]; do
-	$TMUX capture-pane -p -t aaa:0 | grep -F -q 'hello buffer' && \
-		break
-	sleep 0.2
-	i=$((i + 1))
-done
-[ "$i" -lt 50 ] || fail "buffer not pasted into pane"
+wait_for_text 'hello buffer' $TMUX capture-pane -p -t aaa:0 ||
+	fail "buffer not pasted into pane"
 
 exit 0

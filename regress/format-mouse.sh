@@ -1,5 +1,7 @@
 #!/bin/sh
 
+. ./regress-common.inc
+
 # Tests of the mouse format variables (mouse_x, mouse_y, mouse_word,
 # mouse_line, ...).  These are only populated while a mouse key binding is being
 # dispatched, so the test drives a real mouse event:
@@ -33,17 +35,22 @@ fail()
 	exit 1
 }
 
-# click COL ROW
+# click COL ROW [OPTION]
 #
 # Write an SGR mouse press then release (button 0) at 1-based COL/ROW to the
 # outer pane holding the inner client.
 click()
 {
+	# Let the previous click expire before sending another press.
+	sleep 0.4
+	option=${3:-@m}
+	$TMUX set -g "$option" '' || exit 1
 	col="$1"
 	row="$2"
 	seq=$(printf '\033[<0;%s;%sM\033[<0;%s;%sm' "$col" "$row" "$col" "$row")
 	$TMUX2 send-keys -t "$OUTER" -l "$seq" 2>/dev/null
-	sleep 1
+	wait_for_text 'x=' $TMUX show -gv "$option" ||
+		fail "click was not handled"
 }
 
 cleanup
@@ -52,9 +59,8 @@ cleanup
 # we send it.
 $TMUX new-session -d -s cov -x 80 -y 24 'cat' || exit 1
 $TMUX set -g mouse on
-sleep 1
 $TMUX send-keys -t cov:0.0 'alpha beta gamma' Enter
-sleep 1
+wait_for_text 'alpha beta gamma' $TMUX capture-pane -pt cov:0.0 || exit 1
 
 # Record every pane mouse variable when the pane is clicked.
 $TMUX bind -n MouseDown1Pane run-shell \
@@ -63,7 +69,7 @@ $TMUX bind -n MouseDown1Pane run-shell \
 # Attach a real client inside an outer tmux pane.  Clicks all target the first
 # row, which lines up with the inner client regardless of the outer status line.
 $TMUX2 new-session -d -x 80 -y 24 "$TMUX attach -t cov" || exit 1
-sleep 1
+wait_for_clients 1 $TMUX || fail "inner client did not attach"
 OUTER=$($TMUX2 list-panes -F '#{pane_id}' | head -1)
 [ -n "$OUTER" ] || fail "No outer pane."
 
@@ -106,15 +112,13 @@ esac
 $TMUX bind -T copy-mode MouseDown1Pane run-shell \
     "$TMUX set -g @cm 'x=#{mouse_x} word=#{mouse_word} line=#{mouse_line}'"
 $TMUX copy-mode -t cov:0.0
-sleep 1
-click 8 1
+click 8 1 @cm
 CM=$($TMUX show -gv @cm 2>/dev/null)
 case "$CM" in
 *"word=beta"*) ;;
 *) fail "Unexpected copy-mode mouse_word in: $CM" ;;
 esac
 $TMUX send-keys -t cov:0.0 -X cancel
-sleep 1
 
 # Hyperlinks: a new window whose pane emits an OSC 8 hyperlink over the text
 # "LINKED".  Clicking it reports the target URL via mouse_hyperlink (this drives
@@ -128,9 +132,8 @@ exec cat
 EOF
 chmod +x "$LINKSH"
 $TMUX neww -t cov: -n link "$LINKSH"
-sleep 1
 $TMUX select-window -t cov:link
-sleep 1
+wait_for_text LINKED $TMUX2 capture-pane -p || fail "link did not appear"
 click 3 1
 M=$($TMUX show -gv @m 2>/dev/null)
 rm -f "$LINKSH"

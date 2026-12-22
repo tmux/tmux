@@ -41,31 +41,17 @@ wait_channel()
 
 	$TMUX wait-for "$channel" &
 	pid=$!
-	i=0
-	while kill -0 "$pid" 2>/dev/null; do
-		[ $i -lt 50 ] || {
-			kill "$pid" 2>/dev/null || true
-			fail "wait-for $channel timed out"
-		}
-		i=$((i + 1))
-		sleep 0.2
-	done
+	wait_for_exit "$pid" || {
+		kill "$pid" 2>/dev/null || true
+		fail "wait-for $channel timed out"
+	}
 	wait "$pid" || fail "wait-for $channel failed"
 }
 
 wait_for()
 {
-	option=$1
-	expected=$2
-	i=0
-
-	while [ $i -lt 30 ]; do
-		value=$($TMUX show -gqv "$option" 2>/dev/null || true)
-		[ "$value" = "$expected" ] && return 0
-		i=$((i + 1))
-		sleep 0.2
-	done
-	fail "expected $option to be '$expected' but got '$value'"
+	wait_for_output "$2" $TMUX show -gqv "$1" ||
+		fail "expected $1 to be '$2'"
 }
 
 assert_unchanged()

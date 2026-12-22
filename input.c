@@ -1,4 +1,4 @@
-/* $OpenBSD: input.c,v 1.305 2026/12/15 22:45:11 nicm Exp $ */
+/* $OpenBSD: input.c,v 1.308 2026/12/22 08:55:21 nicm Exp $ */
 
 /*
  * Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -920,6 +920,7 @@ input_reset(struct input_ctx *ictx, int clear)
 	input_clear(ictx);
 
 	ictx->state = &input_state_ground;
+	input_ground(ictx);
 	ictx->flags = 0;
 }
 
@@ -971,10 +972,15 @@ input_try_multiple(struct input_ctx *ictx, const struct input_transition *itr,
 static void
 input_add_pending(struct input_ctx *ictx)
 {
+	if (ictx->since_ground_len >= input_buffer_size)
+		return;
 	if (ictx->since_ground_len == ictx->since_ground_space) {
-		ictx->since_ground_buf = xreallocarray(ictx->since_ground_buf,
-		    2, ictx->since_ground_space);
-		ictx->since_ground_space *= 2;
+		if (ictx->since_ground_space > input_buffer_size / 2)
+			ictx->since_ground_space = input_buffer_size;
+		else
+			ictx->since_ground_space *= 2;
+		ictx->since_ground_buf = xrealloc(ictx->since_ground_buf,
+		    ictx->since_ground_space);
 	}
 	ictx->since_ground_buf[ictx->since_ground_len++] = ictx->ch;
 }
@@ -1078,6 +1084,7 @@ input_parse_buffer(struct window_pane *wp, const u_char *buf, size_t len)
 
 	if (len == 0)
 		return;
+	server_busy = 1;
 
 	wp->output_generation++;
 	window_update_activity(wp->window);
@@ -4169,8 +4176,9 @@ input_request_reply(struct client *c, enum input_request_type type, void *data)
 	char					*reply = NULL;
 
 	TAILQ_FOREACH_SAFE(ir, &c->input_requests, centry, ir1) {
-		if (ir->type == type &&
-		    (type != INPUT_REQUEST_PALETTE || pd->idx == ir->idx)) {
+		if (ir->type != type)
+			continue;
+		if (type != INPUT_REQUEST_PALETTE || pd->idx == ir->idx) {
 			found = ir;
 			break;
 		}

@@ -1,5 +1,7 @@
 #!/bin/sh
 
+. ./regress-common.inc
+
 # Split formats into lines, preserve headers and footers while scrolling,
 # and clip wide or combining characters at the side status boundary.
 
@@ -38,13 +40,8 @@ check()
 		printf '       │\n' >>"$DIR/expected"
 		n=$((n + 1))
 	done
-	i=0
-	while [ "$i" -lt 50 ]; do
-		$TMUX2 capture-pane -p -t outer:0.0 >"$DIR/actual" || exit 1
-		cmp -s "$DIR/actual" "$DIR/expected" && return
-		sleep 0.1
-		i=$((i + 1))
-	done
+	wait_until capture_matches_file "$DIR/expected" "$DIR/actual" \
+	    $TMUX2 capture-pane -p -t outer:0.0 && return
 	echo "format '$format' at height $HEIGHT differs:" >&2
 	diff -u "$DIR/expected" "$DIR/actual" >&2
 	exit 1
@@ -64,7 +61,6 @@ $TMUX2 new-session -d -s outer -x 40 -y 8 'sleep 100' || exit 1
 $TMUX2 set -g status off || exit 1
 $TMUX2 set -g window-size manual || exit 1
 $TMUX2 respawn-pane -k -t outer:0.0 "$TMUX attach -t inner" || exit 1
-sleep 1
 
 # Empty, consecutive, leading and trailing breaks, with both spellings.
 check ''

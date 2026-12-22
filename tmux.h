@@ -1,4 +1,4 @@
-/* $OpenBSD: tmux.h,v 1.1544 2026/12/18 08:33:08 nicm Exp $ */
+/* $OpenBSD: tmux.h,v 1.1548 2026/12/22 12:43:25 nicm Exp $ */
 
 /*
  * Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -117,8 +117,9 @@ struct winlink;
 #define WINDOW_MINIMUM PANE_MINIMUM
 #define WINDOW_MAXIMUM 10000
 
-/* Maximum length of a hyperlink URI. */
+/* Maximum lengths of a hyperlink URI and internal ID after escaping. */
 #define MAX_HYPERLINK_URI 4096
+#define MAX_HYPERLINK_ID 4096
 
 /* Automatic name refresh interval, in microseconds. Must be < 1 second. */
 #define NAME_INTERVAL 500000
@@ -1021,6 +1022,7 @@ struct grid_line {
 struct grid {
 	int			 flags;
 #define GRID_HISTORY 0x1 /* scroll lines into history */
+#define GRID_COMPACT 0x2 /* waiting to compact history */
 
 	u_int			 sx;
 	u_int			 sy;
@@ -1033,6 +1035,9 @@ struct grid {
 	u_int			 scroll_collected;
 	u_int			 scroll_generation;
 	u_int			 resize_generation;
+
+	u_int			 compact_lines;
+	TAILQ_ENTRY(grid)	 compact_entry;
 
 	struct grid_line	*linedata;
 #ifdef ENABLE_IMAGES
@@ -1137,7 +1142,6 @@ enum screen_cursor_style {
 	SCREEN_CURSOR_UNDERLINE,
 	SCREEN_CURSOR_BAR
 };
-
 
 /* Progress bar, OSC 9;4. */
 enum progress_bar_state {
@@ -2179,6 +2183,7 @@ struct cmd_find_state {
 #define CMD_FIND_EXACT_SESSION 0x10
 #define CMD_FIND_EXACT_WINDOW 0x20
 #define CMD_FIND_CANFAIL 0x40
+#define CMD_FIND_BEST_WINDOW 0x80
 
 /* List of commands. */
 struct cmd_list {
@@ -3524,6 +3529,7 @@ extern struct clients clients;
 extern struct cmd_find_state marked_pane;
 extern struct message_list message_log;
 extern time_t current_time;
+extern int server_busy;
 void	 server_set_marked(struct session *, struct winlink *,
 	     struct window_pane *);
 void	 server_clear_marked(void);
@@ -3726,7 +3732,9 @@ const char *grid_line_flags_string(int);
 const char *grid_cell_flags_string(int);
 const char *grid_cell_attr_string(int);
 time_t	 grid_line_time(const struct grid_line *);
-void	 grid_compact_lines(struct grid *, u_int, u_int);
+void	 grid_compact_history(struct grid *, u_int);
+int	 grid_needs_compact(void);
+void	 grid_compact(void);
 void	 grid_collect_history(struct grid *, int);
 void	 grid_remove_history(struct grid *, u_int );
 void	 grid_scroll_history(struct grid *, u_int);
@@ -4382,7 +4390,6 @@ struct session_group *session_group_contains(struct session *);
 struct session_group *session_group_find(const char *);
 struct session_group *session_group_new(const char *);
 void		 session_group_add(struct session_group *, struct session *);
-void		 session_group_synchronize_to(struct session *);
 void		 session_group_synchronize_from(struct session *);
 u_int		 session_group_count(struct session_group *);
 u_int		 session_group_attached_count(struct session_group *);

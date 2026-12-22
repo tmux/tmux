@@ -34,17 +34,7 @@ $TMUX set-hook -g pane-died 'copy-mode -S' ||
 	fail "setting pane-died hook failed"
 $TMUX respawn-pane -k -t test:0 'exit 0' || fail "respawn-pane failed"
 
-i=0
-while [ "$i" -lt 50 ]; do
-	$TMUX has-session -t test 2>/dev/null || \
-		fail "server died in copy-mode -S"
-	[ "$($TMUX display-message -p -t test:0 '#{pane_dead}' 2>/dev/null)" = 1 ] && \
-		break
-	sleep 0.1
-	i=$((i + 1))
-done
-[ "$i" -lt 50 ] || fail "pane-died hook was not triggered"
-sleep 0.5
-$TMUX has-session -t test || fail "server died after copy-mode -S"
+wait_for_output 1:copy-mode $TMUX display-message -p -t test:0 \
+    '#{pane_dead}:#{pane_mode}' || fail "pane-died did not enter copy mode"
 
 exit 0

@@ -34,24 +34,10 @@ fail()
 	exit 1
 }
 
-settle()
-{
-	sleep 0.5
-}
-
 wait_option()
 {
-	option=$1
-	expected=$2
-	i=0
-
-	while [ "$i" -lt 30 ]; do
-		value=$($IN show -gqv "$option" 2>/dev/null || true)
-		[ "$value" = "$expected" ] && return 0
-		i=$((i + 1))
-		sleep 0.2
-	done
-	fail "expected $option to be '$expected' but got '$value'"
+	wait_for_output "$2" $IN show -gqv "$1" ||
+		fail "expected $1 to be '$2'"
 }
 
 accept_prompt()
@@ -60,10 +46,8 @@ accept_prompt()
 	value=$2
 
 	$OUT send-keys "$key" || exit 1
-	settle
 	$OUT send-keys -l "$value" || exit 1
 	$OUT send-keys Enter || exit 1
-	settle
 }
 
 accept_two_prompts()
@@ -73,13 +57,10 @@ accept_two_prompts()
 	second=$3
 
 	$OUT send-keys "$key" || exit 1
-	settle
 	$OUT send-keys -l "$first" || exit 1
 	$OUT send-keys Enter || exit 1
-	settle
 	$OUT send-keys -l "$second" || exit 1
 	$OUT send-keys Enter || exit 1
-	settle
 }
 
 reset_options()
@@ -123,7 +104,7 @@ $OUT set -g status off || exit 1
 $OUT set -g window-size manual || exit 1
 $OUT send-keys -l "$IN attach" || exit 1
 $OUT send-keys Enter || exit 1
-sleep 1
+wait_for_clients 1 $IN || fail "inner client did not attach"
 
 reset_options
 

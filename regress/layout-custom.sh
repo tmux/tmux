@@ -1,5 +1,7 @@
 #!/bin/sh
 
+. ./regress-common.inc
+
 # Tests of the custom layout dumper and evaluator in layout-custom.c, and of
 # the JSON tokenizer and parser in json.c that the current layout format is
 # built on.
@@ -1083,15 +1085,10 @@ trap cleanup EXIT
 # Wait for $text to appear in a control client's output.
 wait_for()
 {
-	i=0
-	while [ "$i" -lt 6 ]; do
-		grep -F -- "$2" "$1" >/dev/null 2>&1 && return 0
-		sleep 1
-		i=$((i + 1))
-	done
-	echo "missing from $1: $2" >&2
-	cat "$1" >&2
-	return 1
+	wait_until grep -Fq -- "$2" "$1" || {
+		cat "$1" >&2
+		return 1
+	}
 }
 
 mkfifo "$OLDIN" "$NEWIN" || fail 'Could not make the control client fifos'

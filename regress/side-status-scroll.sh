@@ -1,5 +1,7 @@
 #!/bin/sh
 
+. ./regress-common.inc
+
 # With more windows than rows, the default side status format scrolls the
 # window list to keep the current window visible and replaces the first and
 # last visible rows with up and down markers.
@@ -13,12 +15,12 @@ export PATH TERM LC_ALL
 TMUX="$TEST_TMUX -LtestA$$ -f/dev/null"
 TMUX2="$TEST_TMUX -LtestB$$ -f/dev/null"
 
-TMP=$(mktemp) || exit 1
+TMP=$(test_tmpdir) || exit 1
 cleanup()
 {
 	$TMUX2 kill-server >/dev/null 2>&1
 	$TMUX kill-server >/dev/null 2>&1
-	rm -f "$TMP"
+	rm -rf "$TMP"
 }
 trap cleanup 0 1 15
 
@@ -34,15 +36,15 @@ $TMUX select-window -t inner:7 || exit 1
 $TMUX2 new-session -d -s outer -x 60 -y 10 'sleep 100' || exit 1
 $TMUX2 set -g status off || exit 1
 $TMUX2 respawn-pane -k -t outer:0.0 "$TMUX attach -t inner" || exit 1
-sleep 1
 
 # Compare the outer pane with the expected rows on standard input.
 compare()
 {
-	$TMUX2 capture-pane -p -t outer:0.0 >"$TMP" || exit 1
-	if ! cmp -s - "$TMP"; then
+	cat >"$TMP/expected" || exit 1
+	if ! wait_until capture_matches_file "$TMP/expected" "$TMP/actual" \
+	    $TMUX2 capture-pane -p -t outer:0.0; then
 		echo "$1 differs:" >&2
-		cat "$TMP" >&2
+		diff -u "$TMP/expected" "$TMP/actual" >&2
 		exit 1
 	fi
 }
@@ -64,7 +66,6 @@ EOF
 # other rows.
 $TMUX rename-window -t inner:0 dotfiles-repo || exit 1
 $TMUX select-window -t inner:0 || exit 1
-sleep 1
 compare "first row" <<EOF
 0:dotfiles-re│
 1:w1         │
@@ -87,7 +88,6 @@ $TMUX set -g side-status-format '#[list=on]#[list=left-marker]^#[nl]'\
     exit 1
 $TMUX rename-window -t inner:0 w0 || exit 1
 $TMUX select-window -t inner:7 || exit 1
-sleep 1
 compare "status line order" <<EOF
 ^            │
 3:w3         │
@@ -108,7 +108,6 @@ $TMUX set -g side-status-format \
     exit 1
 $TMUX rename-window -t inner:0 dotfiles-repo || exit 1
 $TMUX select-window -t inner:0 || exit 1
-sleep 1
 compare "list=on rows" <<EOF
 0:dotfiles-re│
 1:w1         │
@@ -127,20 +126,17 @@ $TMUX set -gu side-status-format || exit 1
 $TMUX rename-window -t inner:0 w0 || exit 1
 $TMUX select-window -t inner:7 || exit 1
 $TMUX2 resize-window -t outer -y 2 || exit 1
-sleep 1
 compare "two rows" <<EOF
 ↑            │
 7:w7*        │
 EOF
 $TMUX select-window -t inner:1 || exit 1
-sleep 1
 compare "two rows at the top" <<EOF
 0:w0         │
 1:w1*        │
 EOF
 $TMUX select-window -t inner:7 || exit 1
 $TMUX2 resize-window -t outer -y 1 || exit 1
-sleep 1
 compare "one row" <<EOF
 7:w7*        │
 EOF

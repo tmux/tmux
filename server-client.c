@@ -1,4 +1,4 @@
-/* $OpenBSD: server-client.c,v 1.558 2026/12/17 10:44:34 nicm Exp $ */
+/* $OpenBSD: server-client.c,v 1.560 2026/12/21 20:55:39 nicm Exp $ */
 
 /*
  * Copyright (c) 2009 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -1712,6 +1712,12 @@ server_client_paste(struct window_pane *wp, struct key_event *event)
 	char	*cp, *end, ch;
 	size_t	 i;
 
+	/* Leave bracketed paste markers intact. */
+	if (KEYC_IS_PASTE(event->key)) {
+		window_pane_paste(wp, event->key, event->buf, event->len);
+		return;
+	}
+
 	cp = end = xreallocarray(NULL, event->len + 1, 4);
 	for (i = 0; i < event->len; i++) {
 		ch = event->buf[i];
@@ -1860,8 +1866,17 @@ server_client_key_callback(struct cmdq_item *item, void *data)
 		fatal("gettimeofday failed");
 	session_update_activity(s, &c->activity_time);
 
-	/* Write paste keys. */
+	/*
+	 * Write paste keys without looking at key bindings. A paste cancels the
+	 * prefix and key repeat, as a key with no binding does.
+	 */
 	if (key & KEYC_PASTE) {
+		if (!server_client_is_default_key_table(c, c->keytable) ||
+		    (c->flags & CLIENT_REPEAT)) {
+			server_client_set_key_table(c, NULL);
+			c->flags &= ~CLIENT_REPEAT;
+			server_status_client(c);
+		}
 		wp = wl->window->active;
 		if (wp != NULL && (~c->flags & CLIENT_READONLY))
 			server_client_paste(wp, event);
@@ -3726,8 +3741,8 @@ server_client_print(struct client *c, int parse, struct evbuffer *evb)
 	void				*data = EVBUFFER_DATA(evb);
 	size_t				 size = EVBUFFER_LENGTH(evb);
 	struct window_pane		*wp;
-	struct window_mode_entry	*wme;
 	char				*sanitized, *msg, *line, empty = '\0';
+	int				 r;
 
 	if (!parse) {
 		utf8_stravisx(&msg, data, size,
@@ -3762,12 +3777,11 @@ server_client_print(struct client *c, int parse, struct evbuffer *evb)
 		}
 		goto out;
 	}
-
 	wp = c->session->curw->window->active;
-	wme = TAILQ_FIRST(&wp->modes);
-	if (wme == NULL || wme->mode != &window_view_mode)
-		window_pane_set_mode(wp, NULL, &window_view_mode, NULL, NULL,
-		    NULL);
+
+	r = window_pane_set_mode(wp, NULL, &window_view_mode, NULL, NULL, NULL);
+	if (r == -1)
+		goto out;
 	if (parse) {
 		do {
 			line = evbuffer_readln(evb, NULL, EVBUFFER_EOL_LF);

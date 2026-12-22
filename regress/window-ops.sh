@@ -140,6 +140,12 @@ check_ok new-window -S -t W: -n w3
 check_windows W '0:wB 1:w0 2:w1 3:wA 4:w2 5:w3 9:w9k'
 check_fmt 'W:' '#{window_index}:#{window_name}' '5:w3'
 
+# -S expands the window name only once.
+check_ok new-window -S -d -t W: -n '##S'
+check_ok new-window -S -t W: -n '##S'
+check_fmt 'W:' '#{window_index}:#{window_name}' '6:#S'
+check_ok kill-window -t W:6
+
 # -S with a target-window that already exists selects it directly, ignoring
 # -n (with -d it does not switch).
 check_ok select-window -t W:0

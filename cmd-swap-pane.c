@@ -1,4 +1,4 @@
-/* $OpenBSD: cmd-swap-pane.c,v 1.60 2026/12/17 10:46:27 nicm Exp $ */
+/* $OpenBSD: cmd-swap-pane.c,v 1.61 2026/12/21 08:17:29 nicm Exp $ */
 
 /*
  * Copyright (c) 2009 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -60,7 +60,8 @@ cmd_swap_pane_prev_tiled_pane(struct window_pane *wp)
 }
 
 static void
-cmd_swap_pane_select(struct window *w, struct window_pane *wp, int keep_zoom)
+cmd_swap_pane_select(struct window *w, struct window_pane *wp,
+    struct window_pane *gone, int keep_zoom)
 {
 	if (keep_zoom) {
 		if (!window_pane_is_visible(wp))
@@ -70,6 +71,7 @@ cmd_swap_pane_select(struct window *w, struct window_pane *wp, int keep_zoom)
 	} else
 		window_redraw_active_switch(w, wp, 1);
 	window_set_active_pane(w, wp, 1);
+	window_pane_stack_remove(&w->last_panes, gone);
 }
 
 static enum cmd_retval
@@ -175,15 +177,21 @@ cmd_swap_pane_exec(struct cmd *self, struct cmdq_item *item)
 			window_fix_pane_zindex(dst_w);
 	}
 
+	if (src_w != dst_w) {
+		window_pane_stack_remove(&src_w->last_panes, src_wp);
+		window_pane_stack_remove(&dst_w->last_panes, dst_wp);
+	}
 	if (!args_has(args, 'd')) {
-		cmd_swap_pane_select(src_w, dst_wp, keep_zoom);
-		if (src_w != dst_w)
-			cmd_swap_pane_select(dst_w, src_wp, keep_zoom);
+		if (src_w != dst_w) {
+			cmd_swap_pane_select(src_w, dst_wp, src_wp, keep_zoom);
+			cmd_swap_pane_select(dst_w, src_wp, dst_wp, keep_zoom);
+		} else
+			cmd_swap_pane_select(src_w, dst_wp, NULL, keep_zoom);
 	} else if (src_w != dst_w) {
 		if (src_w->active == src_wp)
-			cmd_swap_pane_select(src_w, dst_wp, keep_zoom);
+			cmd_swap_pane_select(src_w, dst_wp, src_wp, keep_zoom);
 		if (dst_w->active == dst_wp)
-			cmd_swap_pane_select(dst_w, src_wp, keep_zoom);
+			cmd_swap_pane_select(dst_w, src_wp, dst_wp, keep_zoom);
 	}
 
 	if (src_w != dst_w) {
@@ -191,8 +199,6 @@ cmd_swap_pane_exec(struct cmd *self, struct cmdq_item *item)
 			src_w->modal_last = NULL;
 		if (dst_w->modal_last == dst_wp)
 			dst_w->modal_last = NULL;
-		window_pane_stack_remove(&src_w->last_panes, src_wp);
-		window_pane_stack_remove(&dst_w->last_panes, dst_wp);
 		colour_palette_from_option(&src_wp->palette, src_wp->options);
 		colour_palette_from_option(&dst_wp->palette, dst_wp->options);
 		window_update_panes(src_w, NULL);

@@ -1,14 +1,16 @@
 #!/bin/sh
 
-# Moving, resizing and reordering an over-zoom float must leave the tiled
-# pane zoomed, and the changes must survive an explicit unzoom.
+# Check floating pane position, stacking and selection across zoom changes.
+
+. ./regress-common.inc
 
 PATH=/bin:/usr/bin
 TERM=screen
 
 [ -z "$TEST_TMUX" ] && TEST_TMUX=$(readlink -f ../tmux)
 TMUX="$TEST_TMUX -LtestA$$ -f/dev/null"
-trap '$TMUX kill-server 2>/dev/null' 0
+TMUX2="$TEST_TMUX -LtestB$$ -f/dev/null"
+trap 'stop_servers' 0
 trap 'exit 1' 1 2 15
 
 fail()
@@ -207,5 +209,111 @@ run new-pane -d
 run swap-pane -d -s "$top" -t "$other"
 [ "$(run display -p -t "$top" '#{pane_z}')" = 0 ] ||
     fail 'always-on-top lost across windows'
+
+# Selecting an always-on-top pane or switching the client to it must
+# leave the tiled pane zoomed.
+run set -g mouse on
+$TMUX2 new-session -d -x 80 -y 24 "$TMUX attach" || exit 1
+wait_for_clients 1 $TMUX || fail "client did not attach"
+client=$(run list-clients -F '#{client_name}') || exit 1
+base=$(run new-window -dPF '#{pane_id}' 'cat') || exit 1
+run split-window -dh -t "$base" 'cat'
+run resize-pane -Z -t "$base"
+float=$(run new-pane -APF '#{pane_id}' -t "$base" \
+    -x 20 -y 5 -X 20 -Y 10 'cat') || exit 1
+check "$float" '#{pane_floating_flag}:#{pane_active}' 1:1
+flags=$(run display -p -t "$float" '#{pane_flags}') || exit 1
+case "$flags" in
+*A*) ;;
+*) fail "always-on-top pane flags do not include A" ;;
+esac
+check "$base" '#{window_zoomed_flag}:#{pane_zoomed_flag}' 1:1
+for pane in "$base" "$float"; do
+	run select-pane -t "$pane"
+	check "$pane" '#{window_zoomed_flag}:#{pane_active}' 1:1
+done
+for pane in "$base" "$float"; do
+	run switch-client -c "$client" -t "$pane"
+	check "$pane" '#{window_zoomed_flag}:#{pane_active}' 1:1
+done
+run kill-pane -t "$float"
+check "$base" '#{window_zoomed_flag}:#{pane_zoomed_flag}' 1:1
+run resize-pane -Z -t "$base"
+
+# A tiled pane ignores -A.
+tiled=$(run new-pane -ALdPF '#{pane_id}' -t "$base" 'cat') || exit 1
+flags=$(run display -p -t "$tiled" '#{pane_flags}') || exit 1
+case "$flags" in
+*A*) fail "tiled pane flags include A" ;;
+esac
+
+# Only the always-on-top pane stays visible when zooming a tiled pane.
+base=$(run new-window -PF '#{pane_id}' 'cat') || exit 1
+run split-window -dh -t "$base" 'cat'
+float=$(run new-pane -AdPF '#{pane_id}' -t "$base" \
+    -x 20 -y 5 -X 20 -Y 10 'cat') || exit 1
+hidden=$(run new-pane -dPF '#{pane_id}' -t "$base" \
+    -x 15 -y 4 -X 2 -Y 2 'cat') || exit 1
+run resize-pane -Z -t "$base"
+check "$float" '#{pane_floating_flag}:#{pane_visible}' 1:1
+check "$hidden" '#{pane_floating_flag}:#{pane_visible}' 1:0
+check "$base" '#{window_zoomed_flag}:#{pane_zoomed_flag}' 1:1
+
+# Alt-drag the pane five columns right and two rows down. Its new
+# position must survive unzooming.
+run select-pane -t "$float"
+position='#{pane_left}:#{pane_top}'
+check "$float" "$position" 21:11
+drag=$(printf '\033[<8;23;13M\033[<40;28;15M\033[<8;28;15m')
+$TMUX2 send-keys -l "$drag" || exit 1
+wait_for_output 26:13 $TMUX display -p -t "$float" "$position" ||
+    fail "floating pane did not move"
+check "$base" '#{window_zoomed_flag}:#{pane_zoomed_flag}' 1:1
+run resize-pane -Z -t "$base"
+check "$float" "$position" 26:13
+check "$hidden" '#{pane_floating_flag}:#{pane_visible}' 1:1
+
+# Resizing with the floating pane active restores the original zoom target.
+run resize-pane -Z -t "$base"
+run select-pane -t "$float"
+run resize-window -x 90 -y 30
+check "$base" '#{window_width}x#{window_height}' 90x30
+check "$base" '#{window_zoomed_flag}:#{pane_zoomed_flag}' 1:1
+check "$float" '#{pane_floating_flag}:#{pane_active}' 1:1
+
+# Natural pane exit uses a different removal path from kill-pane.
+panes=$(run list-panes -F '#{pane_id}') || exit 1
+dying=$(run new-pane -AdPF '#{pane_id}' -t "$base" \
+    -x 12 -y 4 -X 4 -Y 3 'true') || exit 1
+[ -n "$dying" ] || fail "short-lived floating pane was not created"
+wait_for_output "$panes" $TMUX list-panes -F '#{pane_id}' ||
+    fail "pane list was not restored after $dying exited"
+check "$base" '#{window_zoomed_flag}:#{pane_zoomed_flag}' 1:1
+
+# Zooming an ordinary floating pane puts it behind the always-on-top pane.
+# Unzooming restores its original stacking order with either pane active.
+base=$(run new-window -PF '#{pane_id}' 'cat') || exit 1
+run split-window -dh -t "$base" 'cat'
+target=$(run new-pane -dPF '#{pane_id}' -t "$base" \
+    -x 30 -y 10 -X 10 -Y 5 'cat') || exit 1
+float=$(run new-pane -AdPF '#{pane_id}' -t "$base" \
+    -x 15 -y 5 -X 15 -Y 8 'cat') || exit 1
+for pane in "$float" "$target"; do
+	run select-pane -t "$target"
+	check "$target" '#{pane_z}' 1
+	check "$float" '#{pane_z}' 0
+	run resize-pane -Z -t "$target"
+	check "$target" '#{window_zoomed_flag}:#{pane_zoomed_flag}' 1:1
+	check "$target" '#{pane_floating_flag}:#{pane_z}' 1:1
+	check "$float" '#{pane_floating_flag}:#{pane_z}' 1:0
+	if [ "$pane" = "$float" ]; then
+		run select-pane -t "$float"
+	fi
+	check "$pane" '#{window_zoomed_flag}:#{pane_active}' 1:1
+	run resize-pane -Z -t "$target"
+	check "$pane" '#{window_zoomed_flag}:#{pane_active}' 0:1
+	check "$target" '#{pane_floating_flag}:#{pane_z}' 1:1
+	check "$float" '#{pane_z}' 0
+done
 
 exit 0

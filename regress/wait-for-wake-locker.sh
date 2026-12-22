@@ -10,9 +10,9 @@ PATH=/bin:/usr/bin
 TERM=screen
 
 [ -z "$TEST_TMUX" ] && TEST_TMUX=$(readlink -f ../tmux)
-TMUX="$TEST_TMUX -LtestA$$ -f/dev/null"
-stop_server $TMUX || exit 1
-trap 'stop_server $TMUX' 0
+OUT=$(test_tmpdir) || exit 1
+TMUX="$TEST_TMUX -S$OUT/socket -f/dev/null"
+trap 'stop_server $TMUX || exit 1; rm -rf "$OUT"' 0
 trap 'exit 1' 1 2 15
 
 fail()
@@ -21,39 +21,37 @@ fail()
 	exit 1
 }
 
-# Wait until channel $1 has a waiter and print its name.
-waiter()
-{
-	i=0
-	while :; do
-		name=$($TMUX wait-for -l $1)
-		[ -n "$name" ] && break
-		[ $i -lt 50 ] || fail "nothing waiting on $1"
-		sleep 0.1
-		i=$((i + 1))
-	done
-	echo "$name"
-}
-
 $TMUX new-session -d || exit 1
 
 # A plain waiter woken with -w succeeds.
 $TMUX wait-for w &
 pid=$!
-$TMUX wait-for -w "$(waiter w)" w || fail "wait-for -w on waiter failed"
+wait_for_output "client-$pid" $TMUX wait-for -l w || fail "no waiter on w"
+$TMUX wait-for -w "client-$pid" w || fail "wait-for -w on waiter failed"
 wait $pid || fail "woken waiter failed"
 
 # A locker woken with -w fails and does not get the lock.
 $TMUX wait-for -L l || fail "first lock failed"
 $TMUX wait-for -L l 2>/dev/null &
 pid=$!
-$TMUX wait-for -w "$(waiter l)" l || fail "wait-for -w on locker failed"
+wait_for_output "client-$pid" $TMUX wait-for -l l || fail "no waiter on l"
+$TMUX wait-for -w "client-$pid" l || fail "wait-for -w on locker failed"
 wait $pid && fail "woken locker succeeded"
+
+# A control client gets the lock error inside a reply ending with %error.
+$TMUX -C wait-for -L l </dev/null >"$OUT/control" &
+pid=$!
+wait_for_output "client-$pid" $TMUX wait-for -l l || fail "no control locker"
+$TMUX wait-for -w "client-$pid" l || fail "wake control locker failed"
+wait_for_exit "$pid" || fail "control locker did not exit"
+wait "$pid" && fail "woken control locker succeeded"
+control_reply_has "$OUT/control" "channel l still locked" %error ||
+	fail "unexpected control reply: $(cat "$OUT/control")"
 
 # The channel is still locked, so another locker must wait for the unlock.
 $TMUX wait-for -L l &
 pid=$!
-waiter l >/dev/null
+wait_for_output "client-$pid" $TMUX wait-for -l l || fail "no second locker"
 kill -0 $pid 2>/dev/null || fail "second locker did not wait"
 $TMUX wait-for -U l || fail "first unlock failed"
 wait $pid || fail "second locker failed"

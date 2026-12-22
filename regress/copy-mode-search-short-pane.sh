@@ -27,11 +27,10 @@ check()
 	$TMUX send -X history-top || exit 1
 	$TMUX send -X search-forward zz || exit 1
 
-	out=$($TMUX display -p '#{copy_cursor_y}') || exit 1
-	[ "$out" -eq $(($1 - 1)) ] || exit 1
+	fmt='#{copy_cursor_line}:#{copy_cursor_y}'
+	output_is "zz:$(($1 - 1))" $TMUX display -p "$fmt" || exit 1
 	$TMUX send -X cursor-down || exit 1
-	out=$($TMUX display -p '#{copy_cursor_y}') || exit 1
-	[ "$out" -eq $(($1 - 1)) ] || exit 1
+	output_is "zz:$(($1 - 1))" $TMUX display -p "$fmt" || exit 1
 }
 
 check 1

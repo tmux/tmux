@@ -56,29 +56,14 @@ wait_clients()
 
 wait_for()
 {
-	i=0
-	while [ "$i" -lt 50 ]; do
-		capture | grep -F -q "$1" && return 0
-		sleep 0.2
-		i=$((i + 1))
-	done
-	fail "timed out waiting for '$1'"
+	wait_for_text "$1" capture || fail "timed out waiting for '$1'"
 }
 
 wait_mode()
 {
-	t=$1
-	want=$2
-
-	i=0
-	while [ "$i" -lt 50 ]; do
-		got=$($TMUX display-message -p -t "$t" '#{pane_in_mode}' \
-		    2>/dev/null)
-		[ "$got" = "$want" ] && return 0
-		sleep 0.2
-		i=$((i + 1))
-	done
-	fail "pane $t mode state is $got, expected $want"
+	wait_for_output "$2" $TMUX display-message -p -t "$1" \
+	    '#{pane_in_mode}' ||
+		fail "expected pane $1 mode state to be $2"
 }
 
 repeat_key()

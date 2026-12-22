@@ -1,5 +1,7 @@
 #!/bin/sh
 
+. ./regress-common.inc
+
 # With clear-on-attach disabled tmux must preserve the terminal contents by
 # scrolling them away, rather than entering and clearing the alternate screen.
 # Capture the bytes written by a real attached client for both settings.
@@ -32,17 +34,6 @@ cleanup()
 }
 trap cleanup 0 1 15
 
-wait_for_client()
-{
-	i=0
-	while [ "$i" -lt 50 ]; do
-		$current_inner list-clients 2>/dev/null | grep -q . && return 0
-		sleep 0.1
-		i=$((i + 1))
-	done
-	fail "inner client did not attach"
-}
-
 capture_attach()
 {
 	setting=$1
@@ -65,7 +56,7 @@ capture_attach()
 	$current_outer set-option -g status off || exit 1
 	$current_outer pipe-pane -O "cat >'$output'" || exit 1
 	touch "$go"
-	wait_for_client
+	wait_for_clients 1 $current_inner || fail "inner client did not attach"
 	sleep 0.5
 	$current_outer pipe-pane -O || exit 1
 }

@@ -1,4 +1,4 @@
-/* $OpenBSD: session.c,v 1.112 2026/12/07 11:17:14 nicm Exp $ */
+/* $OpenBSD: session.c,v 1.113 2026/12/21 08:23:53 nicm Exp $ */
 
 /*
  * Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -597,8 +597,12 @@ session_group_fire(const char *name, struct session_group *sg,
 void
 session_group_add(struct session_group *sg, struct session *s)
 {
+	struct session	*target = TAILQ_FIRST(&sg->sessions);
+
 	if (session_group_contains(s) == NULL) {
 		TAILQ_INSERT_TAIL(&sg->sessions, s, gentry);
+		if (target != NULL)
+			session_group_synchronize1(target, s);
 		session_group_fire("session-added-to-group", sg, s);
 	}
 }
@@ -644,25 +648,6 @@ session_group_attached_count(struct session_group *sg)
 	TAILQ_FOREACH(s, &sg->sessions, gentry)
 		n += s->attached;
 	return (n);
-}
-
-/* Synchronize a session to its session group. */
-void
-session_group_synchronize_to(struct session *s)
-{
-	struct session_group	*sg;
-	struct session		*target;
-
-	if ((sg = session_group_contains(s)) == NULL)
-		return;
-
-	target = NULL;
-	TAILQ_FOREACH(target, &sg->sessions, gentry) {
-		if (target != s)
-			break;
-	}
-	if (target != NULL)
-		session_group_synchronize1(target, s);
 }
 
 /* Synchronize a session group to a session. */
@@ -720,8 +705,6 @@ session_group_synchronize1(struct session *target, struct session *s)
 	/* Fix up the current window. */
 	if (s->curw != NULL)
 		s->curw = winlink_find_by_index(&s->windows, s->curw->idx);
-	else if (target->curw != NULL)
-		s->curw = winlink_find_by_index(&s->windows, target->curw->idx);
 	if (s->curw == NULL)
 		s->curw = RB_MIN(winlinks, &s->windows);
 

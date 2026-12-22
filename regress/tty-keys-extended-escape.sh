@@ -1,5 +1,7 @@
 #!/bin/sh
 
+. ./regress-common.inc
+
 # An Escape followed by an extended key must remain a separate key. The
 # sequence's leading Escape must not be consumed as the second half of
 # M-Escape.
@@ -36,12 +38,7 @@ $INNER unbind-key -a -T root || exit 1
 $OUTER new-session -d -s outer -x80 -y10 "$INNER attach -t inner" || exit 1
 $OUTER set-option -g assume-paste-time 0 || exit 1
 
-i=0
-while [ -z "$($INNER list-clients -F '#{client_name}')" ]; do
-	[ "$i" -lt 100 ] || fail 'inner client did not attach'
-	sleep 0.05
-	i=$((i + 1))
-done
+wait_for_clients 1 $INNER || fail 'inner client did not attach'
 
 bind_key()
 {
@@ -63,6 +60,11 @@ send_raw()
 	$OUTER send-keys -H $bytes || exit 1
 }
 
+capture()
+{
+	$INNER capture-pane -p | tr -d '\n'
+}
+
 assert_events()
 {
 	name=$1
@@ -72,14 +74,8 @@ assert_events()
 		sleep 0.05
 		send_raw "$4"
 	fi
-	i=0
-	while [ "$i" -lt 100 ]; do
-		actual=$($INNER capture-pane -p | tr -d '\n')
-		[ "$actual" = "$expected_output" ] && return 0
-		sleep 0.05
-		i=$((i + 1))
-	done
-	fail "$name: got '$actual', expected '$expected_output'"
+	wait_for_output "$expected_output" capture ||
+		fail "$name: expected '$expected_output'"
 }
 
 assert_events 'CSI u' C "$(printf '\033[97;5u')"

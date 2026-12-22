@@ -1,4 +1,4 @@
-.\" $OpenBSD: tmux.1,v 1.1225 2026/12/16 09:36:39 nicm Exp $
+.\" $OpenBSD: tmux.1,v 1.1230 2026/12/22 12:43:25 nicm Exp $
 .\"
 .\" Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
 .\"
@@ -14,7 +14,7 @@
 .\" IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING
 .\" OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 .\"
-.Dd $Mdocdate: December 16 2026 $
+.Dd $Mdocdate: December 22 2026 $
 .Dt TMUX 1
 .Os
 .Sh NAME
@@ -793,7 +793,9 @@ pattern which is matched against the session name.
 .El
 .Pp
 If the session name is prefixed with an
-.Ql = ,
+.Ql =
+or
+.Ql {exact} ,
 only an exact match is accepted (so
 .Ql =mysess
 will only match exactly
@@ -843,7 +845,17 @@ pattern matched against the window name.
 .Pp
 Like sessions, a
 .Ql =
+or
+.Ql {exact}
 prefix will do an exact match only.
+If more than one window matches, it is an error unless the window is prefixed
+with
+.Ql {best} ,
+in which case the current window is chosen if it matches, then the most
+recently used, then the one with the lowest index.
+.Ql {best}
+must come first, for example
+.Ql {best}{exact}vim .
 An empty window name specifies the next unused index if appropriate (for
 example the
 .Ic new\-window
@@ -2253,6 +2265,8 @@ Move to the next paragraph.
 .It Xo
 .Ic next\-prompt
 .Op Fl o
+(vi: ])
+(emacs: M\-C\-Down)
 .Xc
 Move to the next prompt.
 .It Xo
@@ -2379,6 +2393,8 @@ Move to the previous paragraph.
 .It Xo
 .Ic previous\-prompt
 .Op Fl o
+(vi: [)
+(emacs: M\-C\-Up)
 .Xc
 Move to the previous prompt.
 .It Xo
@@ -2826,8 +2842,8 @@ The same as
 .Cm main\-vertical
 but mirrored so the main pane is on the right of the window.
 .It Cm tiled
-By default, panes are spread out as evenly as possible over the window in both rows and
-columns.
+By default, panes are spread out as evenly as possible over the window in both
+rows and columns.
 The
 .Em tiled\-layout\-min\-columns
 and
@@ -2976,8 +2992,9 @@ preserves trailing spaces and joins any wrapped lines;
 implies
 .Fl T .
 .Fl P
-captures only any output that the pane has received that is the beginning of an
-as-yet incomplete escape sequence.
+captures only the beginning of an incomplete escape sequence, up to
+.Ic input\-buffer\-size
+bytes.
 .Fl L
 includes the line number at the start of each line and
 .Fl I
@@ -7754,6 +7771,8 @@ The following variables are available, where appropriate:
 .It Sy "Variable name" Ta Sy "Alias" Ta Sy "Replaced with"
 .It Li "active_window_index" Ta "" Ta "Index of active window in session"
 .It Li "alternate_on" Ta "" Ta "1 if pane is in alternate screen"
+.It Li "alternate_saved_height" Ta "" Ta "Height of saved screen in alternate screen"
+.It Li "alternate_saved_width" Ta "" Ta "Width of saved screen in alternate screen"
 .It Li "alternate_saved_x" Ta "" Ta "Saved cursor X in alternate screen"
 .It Li "alternate_saved_y" Ta "" Ta "Saved cursor Y in alternate screen"
 .It Li "bracket_paste_flag" Ta "" Ta "Pane bracketed paste flag"
@@ -7821,6 +7840,7 @@ The following variables are available, where appropriate:
 .It Li "history_collected" Ta "" Ta "Number of oldest pane history lines discarded at the history limit"
 .It Li "history_generation" Ta "" Ta "Generation incremented when pane history is cleared or reflowed"
 .It Li "history_limit" Ta "" Ta "Maximum window history lines"
+.It Li "history_scrolled" Ta "" Ta "Number of history lines a taller pane may restore"
 .It Li "history_size" Ta "" Ta "Size of history in lines"
 .It Li "hook" Ta "" Ta "Name of running hook, if any"
 .It Li "hook_client" Ta "" Ta "Name of client where hook was run, if any"
@@ -9262,8 +9282,9 @@ or the current pane if omitted) after the command finishes.
 If the command fails, the exit status is also displayed.
 .Tg wait
 .It Xo Ic wait\-for
-.Op Fl ELSUlv
-.Op Fl F Ar format
+.Op Fl ELSUlsv
+.Op Fl F Ar filter
+.Op Fl o Ar format
 .Op Fl w Ar waiter
 .Ar name
 .Xc
@@ -9295,13 +9316,34 @@ or
 If
 .Fl F
 is given,
-.Ar format
+.Ar filter
 must also be true.
 If
-.Fl v
-is given, event payload keys are printed (whether or not
+.Fl o
+is given,
 .Ar format
-is true).
+is expanded and printed for each matching event.
+Both
+.Ar filter
+and
+.Ar format
+can use event payload keys with or without the
+.Ql event_
+prefix.
+.Pp
+If
+.Fl s
+is given,
+.Nm
+prints the name of each matching event, or the format given with
+.Fl o ,
+and continues waiting until the client exits or is woken with
+.Fl w .
+If
+.Fl v
+is given, event payload keys are printed even when
+.Ar filter
+is false.
 .Pp
 .Fl l
 list the waiters for

@@ -1,5 +1,7 @@
 #!/bin/sh
 
+. ./regress-common.inc
+
 # new-pane -Z must finish the zoom, including for floating panes. Check the
 # flags and the actual terminal, then unzoom and compare with an ordinary
 # floating pane to check that the saved geometry and background are restored.
@@ -37,15 +39,11 @@ check()
 
 wait_capture()
 {
-	i=0
-	while [ "$i" -lt 50 ]; do
-		$OUTER capture-pane -p >"$DIR/capture" || exit 1
-		cmp -s "$1" "$DIR/capture" && return 0
-		sleep 0.1
-		i=$((i + 1))
-	done
-	diff -u "$1" "$DIR/capture" >&2
-	fail "terminal did not match $1"
+	wait_until capture_matches_file "$1" "$DIR/capture" \
+	    $OUTER capture-pane -p || {
+		diff -u "$1" "$DIR/capture" >&2
+		fail "terminal did not match $1"
+	}
 }
 
 $INNER new-session -d -x 60 -y 20 'sleep 100' || exit 1
@@ -67,10 +65,9 @@ $OUTER respawn-pane -k "$INNER attach-session" || exit 1
 # Build a reference with the requested floating geometry, without zoom.
 float=$($INNER new-pane -PF '#{pane_id}' -x 80% -y 80% -X 10% -Y 10% '') ||
 	exit 1
-sleep 1
-$OUTER capture-pane -p >"$DIR/floating" || exit 1
+wait_until capture_has_text '┌' "$DIR/floating" $OUTER capture-pane -p ||
+	fail "missing floating border"
 grep -q LEFT_BASE "$DIR/floating" || fail "missing background"
-grep -q '┌' "$DIR/floating" || fail "missing floating border"
 $INNER kill-pane -t "$float" || exit 1
 
 # The zoomed pane is empty and must cover the whole terminal.

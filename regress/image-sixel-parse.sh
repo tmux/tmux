@@ -66,4 +66,24 @@ with image_test(sys.argv[1]) as test:
         assert test.run('display-message', '-p', '#{cursor_x},#{cursor_y}') == '0,0'
         test.redraw()
         assert not client.images(), ('invalid image retained', body[:80])
+
+    # Start with one visible pixel so even blank repeats and empty bands
+    # would leave an image if the parser accepted the sequence.
+    test.run('set-option', '-su', 'image-size-limit')
+    last_band = b'-' * 1666  # The last band starts at y = 9996.
+    for suffix, accepted in [
+        (b'!9999?', True),
+        (b'!10000?', False),
+        (b'!9999??!1?', False),  # Already past the width before the repeat.
+        (last_band, True),
+        (last_band + b'-', False),
+        (b'!9998?@', True),      # Paint at x = 9999.
+        (b'!9999?@', False),
+        (last_band + b'G', True),  # Paint at y = 9999.
+        (last_band + b'O', False),
+    ]:
+        test.emit(b'\033[2J\033[H\033P9;1q#0@' + suffix + b'\033\\')
+        assert bool(client.images()) == accepted, (len(suffix), suffix[-12:])
+        if not accepted:
+            assert test.run('display-message', '-p', '#{cursor_x},#{cursor_y}') == '0,0'
 PY

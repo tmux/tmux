@@ -1,4 +1,4 @@
-/* $OpenBSD: tty.c,v 1.519 2026/12/18 08:26:47 nicm Exp $ */
+/* $OpenBSD: tty.c,v 1.520 2026/12/22 08:55:21 nicm Exp $ */
 
 /*
  * Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -210,6 +210,7 @@ tty_read_callback(__unused int fd, __unused short events, void *data)
 		return;
 	}
 	log_debug("%s: read %d bytes (already %zu)", name, nread, size);
+	server_busy = 1;
 
 	while (tty_keys_next(tty))
 		;

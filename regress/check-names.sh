@@ -1,5 +1,7 @@
 #!/bin/sh
 
+. ./regress-common.inc
+
 # Name validation policy.
 
 PATH=/bin:/usr/bin
@@ -111,11 +113,10 @@ must_fail $TMUX set-buffer -b "bad${invalid}name" data
 $TMUX select-pane -T 'title#:.ok' || fail "command title rejected"
 must_equal "$($TMUX display-message -p '#{pane_title}')" 'title#:.ok'
 $TMUX send-keys "printf '\\033]2;title#[fg=red]ok\\007'" Enter || exit 1
-sleep 1
-must_equal "$($TMUX display-message -p '#{pane_title}')" 'title#[fg=red]ok'
+wait_for_output 'title#[fg=red]ok' $TMUX display-message -p '#{pane_title}' ||
+	exit 1
 $TMUX send-keys "printf '\\033]2;title#(bad)\\007'" Enter || exit 1
-sleep 1
-must_equal "$($TMUX display-message -p '#{pane_title}')" 'title_(bad)'
+wait_for_output 'title_(bad)' $TMUX display-message -p '#{pane_title}' || exit 1
 
 # Buffer names allow '#', ':' and '.'.
 $TMUX set-buffer -b 'buffer#:.ok' data || fail "buffer name rejected"
@@ -123,13 +124,12 @@ must_equal "$($TMUX list-buffers -F '#{buffer_name}')" 'buffer#:.ok'
 
 # Window names from escape sequences allow '#' except in '#('.
 $TMUX send-keys "printf '\\033kescape#:.ok\\033\\\\'" Enter || exit 1
-sleep 1
-must_equal "$($TMUX display-message -p '#{window_name}')" 'escape#:.ok'
+wait_for_output 'escape#:.ok' $TMUX display-message -p '#{window_name}' ||
+	exit 1
 
 # Titles from escape sequences allow '#' except in '#('.
 $TMUX send-keys "printf '\\033]2;escape#:.ok\\007'" Enter || exit 1
-sleep 1
-must_equal "$($TMUX display-message -p '#{pane_title}')" 'escape#:.ok'
+wait_for_output 'escape#:.ok' $TMUX display-message -p '#{pane_title}' || exit 1
 
 # Invalid UTF-8 from escape sequences is ignored.
 $TMUX rename-window 'before-invalid' || exit 1
@@ -158,9 +158,8 @@ $TMUX set-buffer -b 'buffer#:.ok' -n 'back\slash' || exit 1
 must_equal "$($TMUX list-buffers -F '#{buffer_name}')" 'back\slash'
 $TMUX send-keys "printf '\\033]2;esc\\\\ape\\007\\033kesc\\\\ape\\033\\\\'" \
 	Enter || exit 1
-sleep 1
-must_equal "$($TMUX display-message -p '#{pane_title}')" 'esc\ape'
-must_equal "$($TMUX display-message -p '#{window_name}')" 'esc\ape'
+wait_for_output 'esc\ape' $TMUX display-message -p '#{pane_title}' || exit 1
+wait_for_output 'esc\ape' $TMUX display-message -p '#{window_name}' || exit 1
 
 # Control characters are still made visible.
 $TMUX rename-window "$(printf 'tab\there')" || exit 1

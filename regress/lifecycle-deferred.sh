@@ -1,5 +1,7 @@
 #!/bin/sh
 
+. ./regress-common.inc
+
 PATH=/bin:/usr/bin
 TERM=screen
 LC_ALL=C.UTF-8
@@ -49,36 +51,6 @@ run_tmux()
 send_control()
 {
 	printf '%s\n' "$1" >&3 || fail "failed to write control command: $1"
-}
-
-wait_clients()
-{
-	want=$1
-	i=0
-
-	while [ "$i" -lt 50 ]; do
-		have=$($TMUX list-clients -F x 2>/dev/null | grep -c x)
-		[ "$have" -eq "$want" ] && return 0
-		sleep 0.2
-		i=$((i + 1))
-	done
-	return 1
-}
-
-wait_format()
-{
-	target=$1
-	format=$2
-	want=$3
-	i=0
-
-	while [ "$i" -lt 50 ]; do
-		have=$($TMUX display-message -p -t "$target" "$format" 2>/dev/null)
-		[ "$have" = "$want" ] && return 0
-		sleep 0.2
-		i=$((i + 1))
-	done
-	return 1
 }
 
 assert_alive()
@@ -154,20 +126,21 @@ $TMUX2 new-session -d -s outer -n prompt -x 80 -y 24 "$TMUX attach -t life" \
     || fail "failed to start first attached client"
 $TMUX2 new-window -t outer -n tree "$TMUX attach -t life" \
     || fail "failed to start second attached client"
-wait_clients 2 || fail "normal clients did not attach"
+wait_for_clients 2 $TMUX || fail "normal clients did not attach"
 
 $TMUX2 send-keys -t outer:prompt M-p || fail "failed to open command prompt"
 sleep 1
 run_tmux choose-tree -t life:tree.0 \
     -F 'tree #{session_name}:#{window_id}:#{pane_id}' >/dev/null
-wait_format life:tree.0 '#{pane_mode}' tree-mode || \
+wait_for_output tree-mode $TMUX display-message -p -t life:tree.0 \
+    '#{pane_mode}' ||
     fail "choose-tree did not enter tree-mode"
 
 mkfifo "$IN" || fail "failed to create control fifo"
 (cat "$IN" | $TMUX -C attach -t life >"$OUT" 2>&1) &
 CONTROL_PID=$!
 exec 3>"$IN"
-wait_clients 3 || fail "control client did not attach"
+wait_for_clients 3 $TMUX || fail "control client did not attach"
 
 CONTROL_CLIENT=$($TMUX list-clients -F '#{client_name} #{client_control_mode}' |
     awk '$2 == 1 { print $1; exit }')

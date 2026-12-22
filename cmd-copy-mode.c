@@ -1,4 +1,4 @@
-/* $OpenBSD: cmd-copy-mode.c,v 1.56 2026/10/09 13:12:14 nicm Exp $ */
+/* $OpenBSD: cmd-copy-mode.c,v 1.57 2026/12/21 20:55:39 nicm Exp $ */
 
 /*
  * Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -66,7 +66,7 @@ cmd_copy_mode_exec(struct cmd *self, struct cmdq_item *item)
 	struct session		*s;
 	struct window_pane	*wp = target->wp, *swp;
 	u_int			 tty_ox, tty_oy, tty_sx, tty_sy;
-	int			 line_numbers;
+	int			 line_numbers, r;
 
 	if (args_has(args, 'q')) {
 		window_pane_reset_mode_all(wp);
@@ -93,13 +93,12 @@ cmd_copy_mode_exec(struct cmd *self, struct cmdq_item *item)
 	line_numbers = 1;
 	if (event != NULL && KEYC_IS_MOUSE(event->key))
 		line_numbers = 0;
-	if (!window_pane_set_mode(wp, swp, &window_copy_mode, item, NULL,
-	    args)) {
-		window_copy_set_line_numbers(wp, line_numbers);
-		if (args_has(args, 'M'))
-			window_copy_start_drag(c, &event->m);
-	} else
-		window_copy_set_line_numbers(wp, line_numbers);
+	r = window_pane_set_mode(wp, swp, &window_copy_mode, item, NULL, args);
+	if (r == -1)
+		return (CMD_RETURN_NORMAL);
+	window_copy_set_line_numbers(wp, line_numbers);
+	if (r == 0 && args_has(args, 'M'))
+		window_copy_start_drag(c, &event->m);
 	if (args_has(args, 'u'))
 		window_copy_pageup(wp, 0);
 	if (args_has(args, 'd'))

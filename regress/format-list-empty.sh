@@ -1,5 +1,7 @@
 #!/bin/sh
 
+. ./regress-common.inc
+
 # Text before and after an empty or completely trimmed list is drawn with
 # the selected alignment, including mouse ranges in the surviving text.
 
@@ -22,15 +24,10 @@ trap cleanup 0 1 15
 check()
 {
 	$TMUX set -g 'status-format[0]' "$1" || exit 1
-	i=0
-	while [ "$i" -lt 50 ]; do
-		got=$($TMUX2 capture-pane -p -t outer:0.0 | head -n 1)
-		[ "$got" = "$2" ] && return
-		sleep 0.1
-		i=$((i + 1))
-	done
-	echo "format '$1': got '$got', expected '$2'" >&2
-	exit 1
+	wait_for_output "$2" $TMUX2 capture-pane -p -t outer:0.0 -S 0 -E 0 || {
+		echo "format '$1': expected '$2'" >&2
+		exit 1
+	}
 }
 
 click()
@@ -38,15 +35,8 @@ click()
 	$TMUX set -g @clicked none || exit 1
 	seq=$(printf '\033[<0;%s;1M\033[<0;%s;1m' "$1" "$1")
 	$TMUX2 send-keys -t outer:0.0 -l "$seq" || exit 1
-	i=0
-	while [ "$i" -lt 50 ]; do
-		got=$($TMUX show -gv @clicked)
-		[ "$got" = "$2" ] && break
-		sleep 0.1
-		i=$((i + 1))
-	done
-	[ "$got" = "$2" ] || {
-		echo "column $1: range '$got', expected '$2'" >&2
+	wait_for_output "$2" $TMUX show -gv @clicked || {
+		echo "column $1: expected range '$2'" >&2
 		exit 1
 	}
 	sleep 0.5
@@ -60,7 +50,7 @@ $TMUX bind -n MouseDown1Status \
 $TMUX2 new-session -d -s outer -x 20 -y 8 'sleep 100' || exit 1
 $TMUX2 set -g status off || exit 1
 $TMUX2 respawn-pane -k -t outer:0.0 "$TMUX attach -t inner" || exit 1
-sleep 1
+wait_for_clients 1 $TMUX || exit 1
 
 for align in left centre right; do
 	case "$align" in

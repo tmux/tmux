@@ -1,4 +1,4 @@
-/* $OpenBSD: layout.c,v 1.117 2026/12/15 14:44:09 nicm Exp $ */
+/* $OpenBSD: layout.c,v 1.118 2026/12/22 08:55:21 nicm Exp $ */
 
 /*
  * Copyright (c) 2009 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -1056,7 +1056,6 @@ layout_cell_get_neighbour(struct layout_cell *lc)
 
 	return (lcother);
 }
-
 
 /* Destroy a cell and redistribute the space. */
 void

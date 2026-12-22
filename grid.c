@@ -1,4 +1,4 @@
-/* $OpenBSD: grid.c,v 1.180 2026/12/18 08:33:08 nicm Exp $ */
+/* $OpenBSD: grid.c,v 1.183 2026/12/22 08:55:21 nicm Exp $ */
 
 /*
  * Copyright (c) 2008 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -52,6 +52,13 @@ static const struct grid_cell grid_padding_cell = {
 static const struct grid_cell_entry grid_cleared_entry = {
 	{ .data = { 0, 8, 8, ' ' } }, GRID_FLAG_CLEARED
 };
+
+/* How long in milliseconds to spend compacting. */
+#define GRID_COMPACT_TIME 5
+
+/* Queue of grids that need to be compacted. */
+static TAILQ_HEAD(, grid) grid_compact_queue =
+    TAILQ_HEAD_INITIALIZER(grid_compact_queue);
 
 /* Cache discarded cell buffers. */
 static struct {
@@ -192,25 +199,36 @@ grid_extended_cell(struct grid_line *gl, struct grid_cell_entry *gce,
 	return (grid_store_extended_cell(gl, gce, gc, uc));
 }
 
-/* Free up unused extended cells. */
+/*
+ * Compact a history line. Keep the full size of wrapped lines for copy mode
+ * and only drop trailing cells cleared with the default background.
+ */
 static void
 grid_compact_line(struct grid_line *gl)
 {
-	u_int			 new_extdsize = 0;
+	u_int			 new_extdsize = 0, sx = gl->cellsize;
 	struct grid_extd_entry	*new_extddata;
-	struct grid_cell_entry	*gce;
+	struct grid_cell_entry	*gce, *new_data = NULL;
 	struct grid_extd_entry	*gee;
 	u_int			 px, idx;
 
-	if (gl->cellalloc > gl->cellsize) {
-		if (gl->cellsize == 0) {
-			free(gl->celldata);
-			gl->celldata = NULL;
-		} else {
-			gl->celldata = xreallocarray(gl->celldata,
-			    gl->cellsize, sizeof *gl->celldata);
+	if (~gl->flags & GRID_LINE_WRAPPED) {
+		while (sx > gl->cellused) {
+			gce = &gl->celldata[sx - 1];
+			if (memcmp(gce, &grid_cleared_entry, sizeof *gce) != 0)
+				break;
+			sx--;
 		}
-		gl->cellalloc = gl->cellsize;
+	}
+
+	if (sx != gl->cellalloc) {
+		if (sx != 0) {
+			new_data = xreallocarray(NULL, sx, sizeof *new_data);
+			memcpy(new_data, gl->celldata, sx * sizeof *new_data);
+		}
+		free(gl->celldata);
+		gl->celldata = new_data;
+		gl->cellsize = gl->cellalloc = sx;
 	}
 
 	if (gl->extdsize == 0)
@@ -259,14 +277,65 @@ grid_compact_line(struct grid_line *gl)
 	gl->extdalloc = new_extdsize;
 }
 
-/* Free up unused extended cells in a set of lines. */
-void
-grid_compact_lines(struct grid *gd, u_int py, u_int ny)
+/* Check if any grids need to be compacted. */
+int
+grid_needs_compact(void)
 {
-	u_int	yy;
+	return (!TAILQ_EMPTY(&grid_compact_queue));
+}
 
-	for (yy = py; yy < py + ny; yy++)
-		grid_compact_line(&gd->linedata[yy]);
+/* Compact any grids on the list. */
+void
+grid_compact(void)
+{
+	struct grid	*gd, *gd1;
+	uint64_t	 start = get_timer();
+	u_int		 n = 0, yy;
+	int		 expired = 0;
+
+	TAILQ_FOREACH_SAFE(gd, &grid_compact_queue, compact_entry, gd1) {
+		/*
+		 * Lines are added to the history at the end, so the lines
+		 * to be compacted are always the newest.
+		 */
+		if (gd->compact_lines > gd->hsize)
+			gd->compact_lines = gd->hsize;
+		while (gd->compact_lines != 0) {
+			yy = gd->hsize - gd->compact_lines;
+			grid_compact_line(&gd->linedata[yy]);
+			gd->compact_lines--;
+
+			if (++n % 100 != 0)
+				continue;
+			if (get_timer() - start >= GRID_COMPACT_TIME) {
+				expired = 1;
+				break;
+			}
+		}
+		if (gd->compact_lines == 0) {
+			TAILQ_REMOVE(&grid_compact_queue, gd, compact_entry);
+			gd->flags &= ~GRID_COMPACT;
+		}
+		if (expired)
+			break;
+	}
+}
+
+/* Queue the newest lines of the history to be compacted later. */
+void
+grid_compact_history(struct grid *gd, u_int ny)
+{
+	if (ny == 0)
+		return;
+
+	gd->compact_lines += ny;
+	if (gd->compact_lines > gd->hsize)
+		gd->compact_lines = gd->hsize;
+
+	if (gd->flags & GRID_COMPACT)
+		return;
+	gd->flags |= GRID_COMPACT;
+	TAILQ_INSERT_TAIL(&grid_compact_queue, gd, compact_entry);
 }
 
 /* Get line data. */
@@ -477,6 +546,8 @@ grid_create(u_int sx, u_int sy, u_int hlimit)
 void
 grid_destroy(struct grid *gd)
 {
+	if (gd->flags & GRID_COMPACT)
+		TAILQ_REMOVE(&grid_compact_queue, gd, compact_entry);
 	grid_free_lines(gd, 0, gd->hsize + gd->sy);
 #ifdef ENABLE_IMAGES
 	image_grid_free(gd);
@@ -571,6 +642,10 @@ grid_remove_history(struct grid *gd, u_int ny)
 		grid_free_line(gd, start + yy);
 	memset(&gd->linedata[start], 0, ny * sizeof *gd->linedata);
 	gd->hsize -= ny;
+	if (gd->hscrolled > ny)
+		gd->hscrolled -= ny;
+	else
+		gd->hscrolled = 0;
 }
 
 /*
@@ -588,10 +663,10 @@ grid_scroll_history(struct grid *gd, u_int bg)
 	grid_empty_line(gd, yy, bg);
 
 	gd->hscrolled++;
-	grid_compact_line(&gd->linedata[gd->hsize]);
 	grid_line_set_time(&gd->linedata[gd->hsize]);
 	gd->hsize++;
 	gd->scroll_added++;
+	grid_compact_history(gd, 1);
 }
 
 /* Clear the history. */
@@ -631,7 +706,6 @@ grid_scroll_history_region(struct grid *gd, u_int upper, u_int lower, u_int bg)
 
 	/* Move the line into the history. */
 	memcpy(gl_history, gl_upper, sizeof *gl_history);
-	grid_compact_line(gl_history);
 	grid_line_set_time(gl_history);
 
 	/* Then move the region up and clear the bottom line. */
@@ -642,6 +716,7 @@ grid_scroll_history_region(struct grid *gd, u_int upper, u_int lower, u_int bg)
 	gd->hscrolled++;
 	gd->hsize++;
 	gd->scroll_added++;
+	grid_compact_history(gd, 1);
 }
 
 /* Limit a cell range. */
@@ -1273,7 +1348,7 @@ grid_string_cells_add_hyperlink(char *buf, size_t len, const char *id,
 {
 	char	*tmp;
 
-	if (strlen(uri) + strlen(id) + 17 >= len)
+	if (strlen(buf) + strlen(uri) + strlen(id) + 17 >= len)
 		return (0);
 
 	if (flags & GRID_STRING_ESCAPE_SEQUENCES)
@@ -1419,7 +1494,7 @@ grid_string_cells(struct grid *gd, u_int px, u_int py, u_int nx,
 	struct grid_cell	 gc;
 	static struct grid_cell	 lastgc1;
 	const char		*data;
-	char			*buf, code[8192];
+	char			*buf, code[16384];
 	size_t			 len, off, size, codelen;
 	u_int			 xx, end;
 	int			 has_link = 0;
@@ -1508,6 +1583,7 @@ grid_string_cells(struct grid *gd, u_int px, u_int py, u_int nx,
 	}
 
 	if (has_link) {
+		*code = '\0';
 		grid_string_cells_add_hyperlink(code, sizeof code, "", "",
 		    flags);
 		if (lastgc != NULL)
@@ -1958,7 +2034,8 @@ grid_reflow(struct grid *gd, u_int sx)
 	free(gd->linedata);
 	gd->linedata = target->linedata;
 	free(target);
-	grid_compact_lines(gd, 0, gd->hsize);
+	gd->compact_lines = 0;
+	grid_compact_history(gd, gd->hsize);
 	gd->scroll_generation++;
 }
 

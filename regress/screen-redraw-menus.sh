@@ -88,7 +88,7 @@ setup() {
 	$TMUX set -g window-size manual || exit 1
 	$TMUX set -g default-terminal "tmux-256color" || exit 1
 	wait_for_clients 1 $TMUX2 || fail "inner client did not attach"
-	sleep 1
+	wait_for_text MENU12 $TMUX capturep -p || fail "missing menu background"
 }
 
 menu() {
@@ -97,7 +97,6 @@ menu() {
 	    "Beta item" b "" \
 	    "" "" "" \
 	    "Gamma item" g "" || exit 1
-	sleep 1
 }
 
 # Basic menu over a single pane.
@@ -119,7 +118,6 @@ $TMUX2 display-menu -T "This title must not reserve width" -C 1 \
     "Beta item" b "" \
     "" "" "" \
     "Gamma item" g "" || exit 1
-sleep 1
 compare menu-noborder
 
 # Menu border style follows the explicitly targeted window, not the current

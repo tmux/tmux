@@ -1,5 +1,7 @@
 #!/bin/sh
 
+. ./regress-common.inc
+
 # Regression test for a floating-pane drag bug: cmd_resize_pane_redraw_floating()
 # (cmd-resize-pane.c) reported damage for just a dragged floating pane's
 # content rectangle, not the one-cell border frame drawn around it (see the
@@ -74,13 +76,14 @@ FLEFT=$($TMUX display-message -p -t "$FLOAT" '#{pane_left}')
 FWIDTH=$($TMUX display-message -p -t "$FLOAT" '#{pane_width}')
 
 $TMUX2 new-session -d -x 60 -y 20 "$TMUX attach -t inner" || exit 1
-sleep 1
+wait_for_clients 1 $TMUX || fail "inner client did not attach"
 OUTER=$($TMUX2 list-panes -F '#{pane_id}' | head -1)
 [ -n "$OUTER" ] || fail "No outer pane."
 
 # Sanity check: exactly one floating pane, so exactly one top-left corner,
 # before dragging anything.
-$TMUX2 capturep -p -t "$OUTER" >$TMP || fail "capture failed"
+wait_until capture_has_text '┌' "$TMP" $TMUX2 capturep -p -t "$OUTER" ||
+	fail "floating pane did not appear"
 n=$(grep -o '┌' $TMP | wc -l)
 [ "$n" -eq 1 ] || fail "sanity: expected 1 corner before drag, found $n"
 

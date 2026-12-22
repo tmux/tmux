@@ -36,28 +36,6 @@ cleanup()
 }
 trap cleanup 0 1 15
 
-wait_for_file()
-{
-	i=0
-	while [ "$i" -lt 50 ] && [ ! -e "$1" ]; do
-		sleep 0.1
-		i=$((i + 1))
-	done
-	[ -e "$1" ] || fail "$2"
-}
-
-wait_for_clients()
-{
-	i=0
-	while [ "$i" -lt 50 ]; do
-		n=$($INNER list-clients 2>/dev/null | wc -l)
-		[ "$n" -eq "$1" ] && return 0
-		sleep 0.1
-		i=$((i + 1))
-	done
-	fail "client $1 did not attach"
-}
-
 cat >"$EMITTER" <<'PERL'
 use strict;
 use warnings;
@@ -98,17 +76,17 @@ for name in a b; do
 	    "$TEST_TMUX -Li$$ -f/dev/null attach-session -t inner" || exit 1
 	$OUTER set-option -t $name status off || exit 1
 	if [ "$name" = a ]; then
-		wait_for_clients 1
+		wait_for_clients 1 $INNER || fail "client 1 did not attach"
 	fi
 done
 $OUTER set-option -g window-size manual || exit 1
-wait_for_clients 2
+wait_for_clients 2 $INNER || fail "client 2 did not attach"
 B=$($OUTER display-message -p -t b: '#{pane_tty}') || exit 1
 
-wait_for_file "$DIR/painted" "application did not paint"
+wait_until test -e "$DIR/painted" || fail "application did not paint"
 sleep 1
 : >"$CONTROL"
-wait_for_file "$DIR/scrolled" "application did not scroll"
+wait_until test -e "$DIR/scrolled" || fail "application did not scroll"
 sleep 0.2
 
 # Redraw only the second client while the update is still in progress.

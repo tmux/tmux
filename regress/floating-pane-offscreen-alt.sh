@@ -1,5 +1,7 @@
 #!/bin/sh
 
+. ./regress-common.inc
+
 # Returning from the alternate screen must redraw the visible part of a
 # floating pane clipped at the left edge, the top edge, or both.
 
@@ -33,15 +35,9 @@ trap cleanup 0 1 15
 
 wait_outer_has()
 {
-	marker=$1
-	i=0
-	while [ "$i" -lt 50 ]; do
-		$OUTER capture-pane -p -t outer:0.0 >"$CAPTURE" 2>/dev/null || true
-		grep -q "$marker" "$CAPTURE" && return 0
-		sleep 0.1
-		i=$((i + 1))
-	done
-	fail "outer client did not show $marker"
+	wait_until capture_has_text "$1" "$CAPTURE" \
+	    $OUTER capture-pane -p -t outer:0.0 ||
+		fail "outer client did not show $1"
 }
 
 cat >"$EMITTER" <<'PERL'

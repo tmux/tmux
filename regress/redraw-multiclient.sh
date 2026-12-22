@@ -1,5 +1,7 @@
 #!/bin/sh
 
+. ./regress-common.inc
+
 # Redraw a moved floating pane on both attached clients viewing the same
 # window. Window redraw work must not be consumed by only one client.
 #
@@ -40,30 +42,11 @@ cleanup()
 }
 trap cleanup 0 1 15
 
-wait_for_clients()
-{
-	i=0
-	while [ "$i" -lt 50 ]; do
-		count=$($INNER list-clients 2>/dev/null | wc -l)
-		[ "$count" -eq 2 ] && return 0
-		sleep 0.1
-		i=$((i + 1))
-	done
-	fail "two inner clients did not attach"
-}
-
 wait_outer_has()
 {
-	target=$1
-	marker=$2
-	i=0
-	while [ "$i" -lt 50 ]; do
-		$OUTER capture-pane -p -t "$target" >"$CAPTURE" 2>/dev/null || true
-		grep -q "$marker" "$CAPTURE" && return 0
-		sleep 0.1
-		i=$((i + 1))
-	done
-	fail "outer pane $target did not show $marker"
+	wait_until capture_has_text "$2" "$CAPTURE" \
+	    $OUTER capture-pane -p -t "$1" ||
+		fail "outer pane $1 did not show $2"
 }
 
 wait_float_left()
@@ -152,7 +135,7 @@ $OUTER respawn-pane -k -t "$RIGHT" \
     "$TEST_TMUX -Lredraw-multi-inner-$$ -f/dev/null attach-session -t inner" ||
     exit 1
 
-wait_for_clients
+wait_for_clients 2 $INNER || fail "two inner clients did not attach"
 wait_outer_has "$LEFT" BG-ROW-19
 wait_outer_has "$RIGHT" BG-ROW-19
 $OUTER capture-pane -p -t "$LEFT" >"$DIR/base-left" || exit 1

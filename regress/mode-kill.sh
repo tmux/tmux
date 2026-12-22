@@ -54,36 +54,18 @@ capture()
 	$TMUX2 capture-pane -p -t out:0 2>/dev/null
 }
 
-# wait_clients $n: wait until the test server has exactly $n clients.
-wait_clients()
-{
-	wait_for_clients "$1" $TMUX || fail "expected $1 clients"
-}
-
 # wait_mode $target $state: wait until a pane enters (1) or leaves (0) mode.
 wait_mode()
 {
-	i=0
-	while [ "$i" -lt 50 ]; do
-		got=$($TMUX display-message -p -t "$1" '#{pane_in_mode}' \
-		    2>/dev/null)
-		[ "$got" = "$2" ] && return 0
-		sleep 0.2
-		i=$((i + 1))
-	done
-	fail "pane $1 mode state is '$got', expected '$2'"
+	wait_for_output "$2" $TMUX display-message -p -t "$1" \
+	    '#{pane_in_mode}' ||
+		fail "expected pane $1 mode state to be $2"
 }
 
 # wait_for $marker: wait until the rendered screen contains $marker.
 wait_for()
 {
-	i=0
-	while [ "$i" -lt 50 ]; do
-		capture | grep -F -q "$1" && return 0
-		sleep 0.2
-		i=$((i + 1))
-	done
-	fail "timed out waiting for '$1' to render"
+	wait_for_text "$1" capture || fail "timed out waiting for '$1'"
 }
 
 # pane_gone $pane-id: true if the pane no longer exists. (display-message -t
@@ -105,17 +87,18 @@ open_window()
 	active=$($TMUX display-message -p -t m:w '#{pane_id}')
 }
 
+# Start display-panes without a timeout in a fresh window.
+start_display_panes()
+{
+	open_window
+	$TMUX display-panes -k -d 0 -t m:w || fail "display-panes -k failed"
+}
+
 # check_killed $label: wait for the active pane to be killed, leaving only the
 # other pane, then drop the window.
 check_killed()
 {
-	i=0
-	while [ "$i" -lt 50 ]; do
-		pane_gone "$active" && break
-		sleep 0.2
-		i=$((i + 1))
-	done
-	pane_gone "$active" || fail "$1: pane not killed on exit"
+	wait_until pane_gone "$active" || fail "$1: pane not killed on exit"
 	panes=$($TMUX list-panes -t m:w -F '#{pane_id}' | tr '\n' ' ')
 	[ "$panes" = "$other " ] || \
 	    fail "$1: expected only $other left, have $panes"
@@ -144,6 +127,20 @@ wait_mode "$active" 0
 pane_gone "$active" && fail 'copy-mode: pane killed without -k'
 $TMUX kill-window -t m:w 2>/dev/null
 
+# Replace display-panes -k before attaching a client so the client's redraw
+# scene cannot keep a reference to the killed pane.
+start_display_panes
+$TMUX find-window -t "$active" no-match || fail "find-window replacement failed"
+check_killed 'find-window replacement with -k'
+
+start_display_panes
+$TMUX copy-mode -t "$active" || fail "copy-mode replacement failed"
+check_killed 'copy-mode replacement with -k'
+
+start_display_panes
+$TMUX run-shell -t "$active" 'echo test' || fail "run-shell replacement failed"
+check_killed 'view-mode replacement with -k'
+
 # --- choose-tree -k, choose-buffer -k, and display-panes -k kill the pane ---
 #
 # These need the client to draw the mode before a key acts, so attach one now.
@@ -152,7 +149,7 @@ $TMUX kill-window -t m:w 2>/dev/null
 # only sent once the mode is drawn.
 $TMUX set-buffer 'mode-kill buffer' || exit 1
 $TMUX2 new-session -d -s out -x 80 -y 24 "$TMUX attach -t m" || exit 1
-wait_clients 1
+wait_for_clients 1 $TMUX || fail "client did not attach"
 open_window
 $TMUX choose-tree -k -F 'TREEMARK' -t m:w || fail "choose-tree -k failed"
 wait_for 'TREEMARK'
@@ -165,9 +162,8 @@ wait_for 'BUFMARK'
 $TMUX send-keys -t m:w q || fail "choose-buffer exit failed"
 check_killed 'choose-buffer -k'
 
-open_window
 $TMUX set -g display-panes-format 'DPMARK' || fail "set display-panes-format"
-$TMUX display-panes -k -d 0 -t m:w || fail "display-panes -k failed"
+start_display_panes
 wait_for 'DPMARK'
 $TMUX send-keys -t m:w q || fail "display-panes exit failed"
 check_killed 'display-panes -k'

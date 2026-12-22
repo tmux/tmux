@@ -1,5 +1,7 @@
 #!/bin/sh
 
+. ./regress-common.inc
+
 # With the side status line off, a full redraw after changing window still
 # draws pane border status lines that have not changed.
 
@@ -27,8 +29,8 @@ fail()
 
 check()
 {
-	got=$($TMUX2 capture-pane -p -t outer:0.0 | head -n 1)
-	[ "$got" = "$2" ] || fail "$1: top row is '$got', expected '$2'"
+	wait_for_output "$2" $TMUX2 capture-pane -p -t outer:0.0 -S0 -E0 ||
+	    fail "$1: expected top row '$2'"
 }
 
 $TMUX new-session -d -s inner -x 40 -y 10 'sleep 100' || exit 1
@@ -41,15 +43,14 @@ $TMUX select-window -t:0 || exit 1
 $TMUX2 new-session -d -s outer -x 40 -y 10 'sleep 100' || exit 1
 $TMUX2 set -g status off || exit 1
 $TMUX2 respawn-pane -k -t outer:0.0 "$TMUX attach -t inner" || exit 1
-sleep 1
 
 SPLIT='── 0 ───────────────┬── 1 ──────────────'
 check attach "$SPLIT"
 
 $TMUX select-window -t:1 || exit 1
-sleep 0.5
+wait_for_text '── 0 ────────────────────' $TMUX2 capture-pane -p -S0 -E0 ||
+    fail "single-pane window did not appear"
 $TMUX select-window -t:0 || exit 1
-sleep 0.5
 check "after select-window" "$SPLIT"
 
 exit 0

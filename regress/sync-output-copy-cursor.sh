@@ -36,42 +36,11 @@ cleanup()
 }
 trap cleanup 0 1 15
 
-wait_for_client()
-{
-	i=0
-	while [ "$i" -lt 50 ]; do
-		$INNER list-clients -F '#{client_termfeatures}' 2>/dev/null |
-		    grep -q 'sync' && return 0
-		sleep 0.1
-		i=$((i + 1))
-	done
-	fail "sync-capable client did not attach"
-}
-
-wait_for_sync()
-{
-	i=0
-	while [ "$i" -lt 50 ]; do
-		[ "$($INNER display-message -p \
-		    '#{synchronized_output_flag}' 2>/dev/null)" = 1 ] &&
-		    return 0
-		sleep 0.1
-		i=$((i + 1))
-	done
-	fail "application did not enter synchronized output"
-}
-
 wait_for_cursor_position()
 {
 	position=$(printf '\033[%d;%dH' "$2" "$1")
-	i=0
-	while [ "$i" -lt 20 ]; do
-		grep -Fq "$position" "$CLIENT_BYTES" 2>/dev/null &&
-		    return 0
-		sleep 0.1
-		i=$((i + 1))
-	done
-	fail "copy-mode cursor position did not reach client"
+	wait_until grep -Fq "$position" "$CLIENT_BYTES" ||
+		fail "copy-mode cursor position did not reach client"
 }
 
 cat >"$EMITTER" <<'PERL'
@@ -109,14 +78,11 @@ $OUTER new-session -d -s outer -x 80 -y 24 \
     "$TEST_TMUX -Li$$ -f/dev/null attach-session -t inner" || exit 1
 $OUTER set-option -g status off || exit 1
 $OUTER set-option -g window-size manual || exit 1
-wait_for_client
+wait_for_text sync $INNER list-clients -F '#{client_termfeatures}' ||
+	fail "sync-capable client did not attach"
 
-i=0
-while [ "$i" -lt 50 ] && [ ! -e "$DIR/ready" ]; do
-	sleep 0.1
-	i=$((i + 1))
-done
-[ -e "$DIR/ready" ] || fail "application emitter did not become ready"
+wait_until test -e "$DIR/ready" ||
+	fail "application emitter did not become ready"
 
 $INNER copy-mode -t inner:0.0 || exit 1
 before=$($INNER display-message -p -t inner:0.0 '#{copy_cursor_x}') ||
@@ -124,7 +90,8 @@ before=$($INNER display-message -p -t inner:0.0 '#{copy_cursor_x}') ||
 [ "$before" -gt 0 ] || fail "copy-mode cursor started at left edge"
 
 : >"$CONTROL"
-wait_for_sync
+wait_for_output 1 $INNER display-message -p '#{synchronized_output_flag}' ||
+	fail "application did not enter synchronized output"
 sleep 0.5
 
 $OUTER pipe-pane -O -t outer:0.0 "cat >'$CLIENT_BYTES'" || exit 1
