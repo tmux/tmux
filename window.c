@@ -773,9 +773,8 @@ window_set_active_pane(struct window *w, struct window_pane *wp, int notify)
 		return (0);
 	if (!window_pane_is_visible(wp)) {
 		/*
-		 * The pane is covered by a zoomed pane. A tiled pane that is
-		 * not zoomed can only be reached by unzooming (any floats
-		 * stay); anything else can be raised above the zoom.
+		 * A floating or zoomed pane can be raised. To show a covered
+		 * tiled pane, unzoom the window.
 		 */
 		if (window_pane_is_floating(wp)) {
 			window_raise_pane(wp);
@@ -894,8 +893,8 @@ window_get_active_at(struct window *w, u_int x, u_int y)
 	}
 
 	/*
-	 * A floating pane or a zoomed pane is above every tiled pane, including
-	 * their status lines, so check those first. They are in stacking order.
+	 * Check floating and zoomed panes from front to back in Z order.
+	 * They also cover the status lines of tiled panes below them.
 	 */
 	TAILQ_FOREACH(wp, &w->z_index, zentry) {
 		if (window_pane_is_floating(wp) &&
@@ -1134,7 +1133,7 @@ window_fix_pane_zindex(struct window *w)
 	}
 }
 
-/* Get the first visible pane in stacking order, excluding a departing pane. */
+/* Find the frontmost visible pane, skipping exclude if given. */
 struct window_pane *
 window_get_top_pane(struct window *w, struct window_pane *exclude)
 {
@@ -1147,7 +1146,7 @@ window_get_top_pane(struct window *w, struct window_pane *exclude)
 	return (wp);
 }
 
-/* Clear the zoom state after a pane's normal cell has been installed. */
+/* Clear the zoom flag and move a tiled pane to the back of the Z order. */
 void
 window_unzoom_placement(struct window_pane *wp)
 {
@@ -1160,7 +1159,7 @@ window_unzoom_placement(struct window_pane *wp)
 	}
 }
 
-/* Restore one zoomed pane's normal placement. */
+/* Restore floating geometry or return the pane to the tiled layout. */
 static void
 window_unzoom_one(struct window_pane *wp, int ordered)
 {
@@ -1192,7 +1191,7 @@ window_fix_pane_focus(struct window *w)
 	}
 }
 
-/* Apply final geometry and focus after placements and stacking are settled. */
+/* Update pane sizes, offsets and focus after changing the layout or Z order. */
 void
 window_update_panes(struct window *w, struct window_pane *preferred)
 {
@@ -1216,7 +1215,7 @@ window_notify_zoom(struct window *w, int was_zoomed)
 		events_fire_window("window-zoomed", w);
 }
 
-/* Reconcile focus and geometry after restoring panes. */
+/* Update pane geometry and focus after unzooming. */
 static void
 window_unzoom_finish(struct window *w, int notify)
 {
@@ -1227,7 +1226,7 @@ window_unzoom_finish(struct window *w, int notify)
 	}
 }
 
-/* Prepare the zoomed cell before updating focus and stacking. */
+/* Record how to restore the pane, then size its cell to fill the window. */
 void
 window_zoom_place(struct window_pane *wp)
 {
@@ -1237,7 +1236,7 @@ window_zoom_place(struct window_pane *wp)
 	u_int			 i, n;
 
 	if (!window_pane_is_floating(wp)) {
-		/* Record removal order independently of z-index. */
+		/* Remember the zoom order so it survives changes in Z order. */
 		lc->zoom_order = 0;
 		TAILQ_FOREACH(other, &w->panes, entry) {
 			if (other->layout_cell->zoom_order > lc->zoom_order)
@@ -1259,7 +1258,7 @@ window_zoom_place(struct window_pane *wp)
 	layout_set_size(lc, w->sx, w->sy, 0, 0);
 }
 
-/* Complete a zoom after all pane placements have been updated. */
+/* Raise the zoomed pane, update focus and report the layout change. */
 static void
 window_zoom_finish(struct window_pane *wp, int was_zoomed)
 {
@@ -1300,7 +1299,7 @@ window_unzoom_pane(struct window_pane *wp, int notify)
 	return (0);
 }
 
-/* Unzoom every pane without changing the relative order of ordinary floats. */
+/* Unzoom every pane, keeping floating panes in their relative Z order. */
 int
 window_unzoom(struct window *w, int notify)
 {
@@ -1323,13 +1322,13 @@ window_unzoom(struct window *w, int notify)
 	if (!changed && n == 0)
 		return (-1);
 
-	/* A caller replacing the layout reconciles its final geometry. */
+	/* Callers replacing the layout update sizes and focus afterwards. */
 	if (notify)
 		window_unzoom_finish(w, 1);
 	return (0);
 }
 
-/* Get the first zoomed pane in stacking order. */
+/* Find the frontmost zoomed pane in Z order. */
 struct window_pane *
 window_zoomed_pane(struct window *w)
 {

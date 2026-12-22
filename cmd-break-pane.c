@@ -150,8 +150,10 @@ cmd_break_pane_exec(struct cmd *self, struct cmdq_item *item)
 		return (CMD_RETURN_ERROR);
 	}
 
-	is_floating = window_pane_is_floating(wp) &&
-	    (~lc->flags & LAYOUT_CELL_ZOOMEDTILED);
+	if (~lc->flags & LAYOUT_CELL_ZOOMEDTILED)
+		is_floating = window_pane_is_floating(wp);
+	else
+		is_floating = 0;
 	if (is_floating) {
 		if (wp->flags & PANE_ZOOMED)
 			memcpy(&floating, &lc->fg, sizeof floating);
