@@ -96,6 +96,33 @@ wait_for_exit()
 	wait_until process_exited "$1"
 }
 
+# Check a single control command's reply for a line and its closing guard.
+control_reply_has()
+{
+	awk -v line="$2" -v end="$3" '
+	/^%begin / {
+		if (started)
+			bad = 1
+		started = 1
+		guard = $2 " " $3 " " $4
+		next
+	}
+	/^%(end|error) / {
+		if (!started || closed || $0 != end " " guard)
+			bad = 1
+		closed = 1
+		next
+	}
+	started && !closed {
+		if ($0 ~ /^%/)
+			bad = 1
+		if ($0 == line)
+			found = 1
+	}
+	END { exit !(found && closed && !bad) }
+	' "$1"
+}
+
 # kill-server can return before the old server has closed its socket and
 # reaped its panes. Wait for the process, not merely for the socket to vanish.
 # Pass the tmux command and its flags, for example: stop_server $TMUX.
