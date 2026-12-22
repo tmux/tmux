@@ -1,4 +1,4 @@
-/* $OpenBSD: arguments.c,v 1.68 2026/12/06 10:46:15 nicm Exp $ */
+/* $OpenBSD: arguments.c,v 1.69 2026/12/22 08:55:21 nicm Exp $ */
 
 /*
  * Copyright (c) 2010 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -794,7 +794,6 @@ args_make_commands_prepare(struct cmd *self, struct cmdq_item *item, u_int idx,
 			fatalx("argument out of range");
 		cmd = default_command;
 	}
-
 
 	if (expand)
 		state->cmd = format_single_from_target(item, cmd);

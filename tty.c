@@ -1,4 +1,4 @@
-/* $OpenBSD: tty.c,v 1.519 2026/12/18 08:26:47 nicm Exp $ */
+/* $OpenBSD: tty.c,v 1.520 2026/12/22 08:55:21 nicm Exp $ */
 
 /*
  * Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -84,6 +84,9 @@ static void	tty_draw_pane(struct tty *, const struct tty_ctx *, u_int);
 #define TTY_QUERY_TIMEOUT 5
 #define TTY_REQUEST_LIMIT 30
 
+#define TTY_KITTY_GRAPHICS_QUERY \
+	"\033_Gi=31,s=1,v=1,a=q,t=d,f=24,o=z;eJxjYGAAAAADAAE=\033\\"
+
 static struct tty_style_ctx tty_default_style_ctx = {
 	&grid_default_cell, NULL, 0, NULL
 };
@@ -149,12 +152,6 @@ tty_resize(struct tty *tty)
 			ypixel = 0;
 		} else
 			ypixel = ws.ws_ypixel / sy;
-
-		if ((xpixel == 0 || ypixel == 0) &&
-		    (tty->flags & TTY_STARTED) &&
-		    !(tty->flags & (TTY_WINSZQUERY|TTY_WINSZPIXELS)) &&
-		    (tty->term->flags & TERM_VT100LIKE))
-			tty_send_size_query(tty, 0);
 	} else {
 		sx = 80;
 		sy = 24;
@@ -170,11 +167,11 @@ tty_resize(struct tty *tty)
 int
 tty_set_size(struct tty *tty, u_int sx, u_int sy, u_int xpixel, u_int ypixel)
 {
- 	if (tty->sx == sx &&
-            tty->sy == sy &&
-            tty->xpixel == xpixel &&
-            tty->ypixel == ypixel)
-                return (0);
+	if (tty->sx == sx &&
+	    tty->sy == sy &&
+	    tty->xpixel == xpixel &&
+	    tty->ypixel == ypixel)
+		return (0);
 	tty->sx = sx;
 	tty->sy = sy;
 	tty->xpixel = xpixel;
@@ -202,6 +199,7 @@ tty_read_callback(__unused int fd, __unused short events, void *data)
 		return;
 	}
 	log_debug("%s: read %d bytes (already %zu)", name, nread, size);
+	server_busy = 1;
 
 	while (tty_keys_next(tty))
 		;

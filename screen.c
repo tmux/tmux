@@ -1,4 +1,4 @@
-/* $OpenBSD: screen.c,v 1.116 2026/12/11 20:42:52 nicm Exp $ */
+/* $OpenBSD: screen.c,v 1.117 2026/12/22 08:55:21 nicm Exp $ */
 
 /*
  * Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -349,7 +349,6 @@ screen_set_progress_bar(struct screen *s, enum progress_bar_state pbs, int p)
 		s->progress_bar.progress = p;
 }
 
-
 /* Resize screen with options. */
 void
 screen_resize_cursor(struct screen *s, u_int sx, u_int sy, int reflow,
@@ -449,9 +448,9 @@ screen_resize_y(struct screen *s, u_int sy, int eat_empty, u_int *cy)
 		 */
 		available = s->cy;
 		if (gd->flags & GRID_HISTORY) {
-			grid_compact_lines(gd, gd->hsize, needed);
 			gd->hscrolled += needed;
 			gd->hsize += needed;
+			grid_compact_history(gd, needed);
 		} else if (needed > 0 && available > 0) {
 			if (available > needed)
 				available = needed;

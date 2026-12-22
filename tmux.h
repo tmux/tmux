@@ -1,4 +1,4 @@
-/* $OpenBSD: tmux.h,v 1.1546 2026/12/21 11:49:50 nicm Exp $ */
+/* $OpenBSD: tmux.h,v 1.1547 2026/12/22 08:55:21 nicm Exp $ */
 
 /*
  * Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -1005,12 +1005,14 @@ struct grid_line {
 	struct osc133_data	 osc133_data;
 	u_short			 flags;
 	u_short			 cellalloc;
+
 };
 
 /* Entire grid of cells. */
 struct grid {
 	int			 flags;
 #define GRID_HISTORY 0x1 /* scroll lines into history */
+#define GRID_COMPACT 0x2 /* waiting to compact history */
 
 	u_int			 sx;
 	u_int			 sy;
@@ -1023,6 +1025,9 @@ struct grid {
 	u_int			 scroll_collected;
 	u_int			 scroll_generation;
 	u_int			 resize_generation;
+
+	u_int			 compact_lines;
+	TAILQ_ENTRY(grid)	 compact_entry;
 
 	struct grid_line	*linedata;
 };
@@ -1124,7 +1129,6 @@ enum screen_cursor_style {
 	SCREEN_CURSOR_UNDERLINE,
 	SCREEN_CURSOR_BAR
 };
-
 
 /* Progress bar, OSC 9;4. */
 enum progress_bar_state {
@@ -3495,6 +3499,7 @@ extern struct clients clients;
 extern struct cmd_find_state marked_pane;
 extern struct message_list message_log;
 extern time_t current_time;
+extern int server_busy;
 void	 server_set_marked(struct session *, struct winlink *,
 	     struct window_pane *);
 void	 server_clear_marked(void);
@@ -3697,7 +3702,9 @@ const char *grid_line_flags_string(int);
 const char *grid_cell_flags_string(int);
 const char *grid_cell_attr_string(int);
 time_t	 grid_line_time(const struct grid_line *);
-void	 grid_compact_lines(struct grid *, u_int, u_int);
+void	 grid_compact_history(struct grid *, u_int);
+int	 grid_needs_compact(void);
+void	 grid_compact(void);
 void	 grid_collect_history(struct grid *, int);
 void	 grid_remove_history(struct grid *, u_int );
 void	 grid_scroll_history(struct grid *, u_int);
