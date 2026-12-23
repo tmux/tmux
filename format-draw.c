@@ -1634,9 +1634,7 @@ format_width(const char *expanded)
 		} else if (utf8_read(&ud, &cp) == UTF8_DONE) {
 			cp = format_join_cluster(&ud, cp, &sy);
 			width += ud.width;
-		} else if (ud.have != 0)
-			cp += ud.have;
-		else if (*cp > 0x1f && *cp < 0x7f) {
+		} else if (*cp > 0x1f && *cp < 0x7f) {
 			width++;
 			cp++;
 		} else
