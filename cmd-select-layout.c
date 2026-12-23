@@ -123,12 +123,12 @@ cmd_select_layout_exec(struct cmd *self, struct cmdq_item *item)
 		}
 	}
 
+	free(w->old_layout);
+	w->old_layout = layout_dump_window(w, flags);
 	if (next || previous || spread || layout != -1)
 		unzoomed = (window_unzoom(w, 0) == 0);
 	else if (pctx == NULL)
 		server_unzoom_window(w);
-	free(w->old_layout);
-	w->old_layout = layout_dump_window(w, flags);
 	if (next)
 		layout_set_next(w);
 	else if (previous)

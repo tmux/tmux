@@ -248,7 +248,7 @@ spawn_pane(struct spawn_context *sc, char **cause)
 	struct session		 *s = sc->s;
 	struct session		 *ts;
 	struct window		 *w = sc->wl->window;
-	struct window_pane	 *new_wp, *zoom;
+	struct window_pane	 *new_wp, *zoom = NULL;
 	struct environ		 *child;
 	struct environ_entry	 *ee;
 	char			**argv, *cp, **argvp, *argv0, *cwd, *new_cwd;
@@ -608,15 +608,13 @@ complete:
 	if (sc->flags & SPAWN_RESPAWN)
 		return (new_wp);
 
-	/*
-	 * After splitting a zoomed pane with -Z, zoom the new pane (or the
-	 * modal pane) before changing focus so the tiled panes stay covered.
-	 */
-	if (sc->edit != NULL && (sc->flags & SPAWN_ZOOM)) {
+	if (sc->flags & SPAWN_ZOOM) {
 		zoom = new_wp;
 		if (w->modal != NULL)
 			zoom = w->modal;
-		if (~zoom->flags & PANE_ZOOMED) {
+
+		/* Keep tiled panes covered when splitting a zoomed pane. */
+		if (sc->edit != NULL && (~zoom->flags & PANE_ZOOMED)) {
 			window_zoom_place(zoom);
 			window_raise_pane(zoom);
 		}
@@ -639,8 +637,8 @@ complete:
 	if (sc->edit != NULL) {
 		window_update_panes(w, NULL);
 		window_notify_zoom(w, was_zoomed);
-	} else if (sc->flags & SPAWN_ZOOM)
-		window_zoom(w->active);
+	} else if (zoom != NULL)
+		window_zoom(zoom);
 	if (~sc->flags & SPAWN_NONOTIFY)
 		events_fire_window("window-layout-changed", w);
 	return (new_wp);

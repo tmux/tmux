@@ -417,9 +417,7 @@ cmd_join_pane_tile(struct cmdq_item *item, struct args *args, struct window *w,
 
 	if (!args_has(args, 'd'))
 		window_set_active_pane(w, wp, 1);
-	layout_fix_offsets(w);
-	layout_fix_panes(w, NULL);
-	redraw_invalidate_scene(w);
+	window_update_panes(w, NULL);
 	events_fire_window("window-layout-changed", w);
 	server_redraw_window(w);
 

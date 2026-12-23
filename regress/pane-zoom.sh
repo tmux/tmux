@@ -348,6 +348,11 @@ check "$A" '#{pane_active}:#{pane_zoomed_flag}' '0:1'
 run select-pane -Z -t "$A"
 check "$X" '#{pane_active}:#{pane_zoomed_flag}' '1:1'
 
+# new-pane -Z zooms the new pane even when it cannot take focus.
+Y=$(run new-pane -ZPF '#{pane_id}' '') || exit 1
+check "$Y" '#{pane_active}:#{pane_zoomed_flag}' '0:1'
+check "$X" '#{pane_active}:#{pane_zoomed_flag}' '1:1'
+
 # Failed geometry must leave both windows, focus and zoom hooks unchanged.
 reset
 D=$(run new-window -dPF '#{pane_id}' 'sleep 100')

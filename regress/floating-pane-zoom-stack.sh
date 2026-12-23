@@ -294,6 +294,17 @@ check "$B" '#{pane_floating_flag}:#{pane_zoomed_flag}' '1:1'
 run join-pane -s "$B" -t "$B"
 check "$B" '#{pane_floating_flag}:#{pane_zoomed_flag}' '0:0'
 
+# Tiling the active pane with -d leaves focus on the pane covering it.
+for command in join-pane move-pane; do
+	reset
+	run resize-pane -Z -t "$A"
+	X=$(run new-pane -PF '#{pane_id}' '') || exit 1
+	check "$X" '#{pane_active}' 1
+	run "$command" -d -s "$X" -t "$X"
+	check "$X" '#{pane_floating_flag}:#{pane_active}' '0:0'
+	check "$A" '#{pane_zoomed_flag}:#{pane_active}' '1:1'
+done
+
 # A float covered by a zoomed pane can still be moved and resized without
 # unzooming anything.
 reset

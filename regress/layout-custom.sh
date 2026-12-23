@@ -802,6 +802,10 @@ must_equal 'Nested zoomed layout round trip' \
     "$(raw_layout L:zoom-nested)" "$saved"
 must_equal 'Legacy nested layout after reloading the zoomed layout' \
     "$(v1_layout L:zoom-nested)" "$legacy"
+check_ok select-layout -t L:zoom-nested even-horizontal
+check_ok select-layout -o -t L:zoom-nested
+must_equal 'Undoing a preset layout restores both zoomed panes' \
+    "$(raw_layout L:zoom-nested)" "$saved"
 check_ok resize-pane -aZ -t L:zoom-nested
 must_equal 'Nested tiled allocation after unzooming' \
     "$(v1_layout L:zoom-nested)" "$legacy"
