@@ -469,6 +469,12 @@ v1body="80x24,0,0{40x24,0,0,${q0#%},39x24,41,0,${q1#%}}"
 
 # A control client that has not asked for new layouts is dumped v1.
 must_equal 'v1 dump' "$(v1_layout L:two)" "$(v1 "$v1body")"
+legacy=$(v1_layout L:two)
+check_ok resize-pane -Z -t L:two.0
+check_ok resize-pane -Z -t L:two.1
+must_equal 'Legacy layout with both panes zoomed' "$(v1_layout L:two)" "$legacy"
+check_ok resize-pane -aZ -t L:two
+
 
 # With the new-layouts flag the same client is dumped v2 instead. The flag is
 # set with "attach -f" rather than refresh-client because refresh-client needs
@@ -749,16 +755,28 @@ for flags in '' A mixed; do
 		legacy=$(v1_layout L:zoom)
 		check_ok resize-pane -Z -t "L:zoom.$pane"
 		during=$(raw_layout L:zoom)
-		must_equal 'Layout while zoomed' "$during" "$before"
 		must_equal 'Legacy layout while zoomed' \
 		    "$(v1_layout L:zoom)" "$legacy"
+		must_contain 'Zoomed pane position' "$during" '"Z":'
+		if [ "$pane" != 0 ]; then
+			must_contain 'Zoomed floating pane order' "$during" '"o":0'
+		fi
+		underlying=$(printf '%s' "$during" |
+		    sed 's/,"Z":[0-9]*//g; s/,"o":[0-9]*//g')
+		must_equal 'Underlying v2 layout while zoomed' \
+		    "$underlying" "$before"
 		must_equal 'Zoom after dumping layout' \
 		    "$($TMUX display-message -p -t L:zoom '#{window_zoomed_flag}')" 1
 		must_differ 'Visible layout while zoomed' \
 		    "$(visible_layout L:zoom)" "$(layout L:zoom)"
 		check_ok select-layout -t L:zoom "$during"
 		must_equal 'Round trip from zoomed layout' \
-		    "$(raw_layout L:zoom)" "$before"
+		    "$(raw_layout L:zoom)" "$during"
+		check_ok resize-pane -a -Z -t L:zoom
+		must_equal 'Restored pane placement' \
+		    "$($TMUX display-message -p -t "L:zoom.$pane" \
+		    '#{pane_floating_flag}')" \
+		    "$([ "$pane" = 0 ] && echo 0 || echo 1)"
 	done
 	# A legacy layout counts only tiled panes while a float is zoomed.
 	check_ok resize-pane -Z -t L:zoom.3
@@ -767,6 +785,105 @@ for flags in '' A mixed; do
 	    "$legacy"
 	check_ok kill-window -t L:zoom
 done
+
+# Reload an uneven nested layout with both panes of one group zoomed.
+check_ok new-window -d -t L: -n zoom-nested
+check_ok resize-window -t L:zoom-nested -x 121 -y 41
+check_ok split-window -dh -l 41 -t L:zoom-nested.0
+check_ok split-window -dv -l 11 -t L:zoom-nested.1
+legacy=$(v1_layout L:zoom-nested)
+check_ok resize-pane -Z -t L:zoom-nested.1
+check_ok resize-pane -Z -t L:zoom-nested.2
+saved=$(raw_layout L:zoom-nested)
+check_ok resize-pane -aZ -t L:zoom-nested
+check_ok select-layout -t L:zoom-nested even-horizontal
+check_ok select-layout -t L:zoom-nested "$saved"
+must_equal 'Nested zoomed layout round trip' \
+    "$(raw_layout L:zoom-nested)" "$saved"
+must_equal 'Legacy nested layout after reloading the zoomed layout' \
+    "$(v1_layout L:zoom-nested)" "$legacy"
+check_ok select-layout -t L:zoom-nested even-horizontal
+check_ok select-layout -o -t L:zoom-nested
+must_equal 'Undoing a preset layout restores both zoomed panes' \
+    "$(raw_layout L:zoom-nested)" "$saved"
+check_ok resize-pane -aZ -t L:zoom-nested
+must_equal 'Nested tiled allocation after unzooming' \
+    "$(v1_layout L:zoom-nested)" "$legacy"
+check_ok kill-window -t L:zoom-nested
+
+# Detached windows restore layout dimensions with all tiled panes zoomed.
+check_ok new-window -d -t L: -n zoom-size
+target=L:zoom-size
+for count in one two; do
+	check_ok resize-window -t "$target" -x 80 -y 24
+	check_ok resize-pane -Z -t "$target.0"
+	if [ "$count" = two ]; then
+		check_ok resize-pane -Z -t "$target.1"
+	fi
+	saved=$(raw_layout "$target")
+	check_ok resize-window -t "$target" -x 100 -y 30
+	check_ok set-option -w -t "$target" window-size latest
+	check_ok select-layout -t "$target" "$saved"
+	size=$($TMUX display -p -t "$target" '#{window_width}x#{window_height}')
+	must_equal 'Zoomed layout restores window dimensions' "$size" 80x24
+	check_ok resize-pane -aZ -t "$target"
+	if [ "$count" = one ]; then
+		check_ok split-window -dh -t "$target.0"
+	fi
+done
+check_ok kill-window -t "$target"
+
+# A saved stack must respect the stacking classes of the current panes.
+check_ok new-window -d -t L: -n zoom-priority
+target=L:zoom-priority
+check_ok new-pane -d -t "$target" -x 20 -y 8
+legacy=$(v1_layout "$target")
+check_ok resize-pane -Z -t "$target.0"
+saved=$(raw_layout "$target")
+check_ok kill-pane -t "$target.1"
+check_ok new-pane -Ad -t "$target" -x 20 -y 8
+check_ok select-layout -t "$target" "$saved"
+must_equal 'Always-on-top after layout reload' \
+    "$($TMUX display -p -t "$target.1" '#{pane_z}:#{pane_active}')" '0:0'
+must_equal 'Zoomed pane remains behind always-on-top pane' \
+    "$($TMUX display -p -t "$target.0" '#{pane_z}:#{pane_zoomed_flag}')" '1:1'
+
+# Rejecting a saved layout leaves the stack of zoomed panes and hooks alone.
+check_ok resize-pane -Z -t "$target.1"
+saved=$(raw_layout "$target")
+check_ok set -g @zoom-event none
+check_ok set-hook -g window-unzoomed 'set -g @zoom-event unzoomed'
+check_ok set-hook -g window-zoomed 'set -g @zoom-event zoomed'
+check_fail select-layout -t "$target" invalid-layout
+invalid='{"V":2,"L":{"t":"p","w":80,"h":24,"x":0,"y":0,"i":0}}'
+check_fail select-layout -t "$target" "$invalid"
+must_equal 'Zoomed layout after a rejected layout' \
+    "$(raw_layout "$target")" "$saved"
+duplicate=$(printf '%s' "$saved" | sed 's/"Z":[0-9]*/"Z":0/g')
+check_fail select-layout -t "$target" "$duplicate"
+outside=$(printf '%s' "$saved" | sed 's/"Z":0/"Z":99/')
+check_fail select-layout -t "$target" "$outside"
+must_equal 'Invalid zoom positions leave the stack intact' \
+    "$(raw_layout "$target")" "$saved"
+must_equal 'No zoom transition after rejection' \
+    "$($TMUX show -gv @zoom-event)" none
+
+# Reloading the same stack must leave the window zoomed throughout.
+check_ok select-layout -t "$target" "$saved"
+must_equal 'No zoom transition after reloading zoomed panes' \
+    "$($TMUX show -gv @zoom-event)" none
+check_ok select-layout -t "$target" "$legacy"
+must_equal 'Legacy layout restores the underlying tiled pane' \
+    "$(v1_layout "$target")" "$legacy"
+must_equal 'Unzooming fires the hook' "$($TMUX show -gv @zoom-event)" unzoomed
+check_ok select-layout -o -t "$target"
+must_equal 'Old layout restores stack of zoomed panes' \
+    "$(raw_layout "$target")" "$saved"
+must_equal 'Restoring zoom fires the hook' \
+    "$($TMUX show -gv @zoom-event)" zoomed
+check_ok set-hook -gu window-unzoomed
+check_ok set-hook -gu window-zoomed
+check_ok kill-window -t "$target"
 
 # ---------------------------------------------------------------------------
 # Floating panes and the legacy (v1) format.
@@ -1012,6 +1129,19 @@ wait_for "$NEWOUT" "%layout-change $wid $v2now $v2now " ||
 	fail 'No v2 %layout-change for the client with new-layouts'
 wait_for "$OLDOUT" "%layout-change $wid $v1now $v1now " ||
 	fail 'No v1 %layout-change for the client without new-layouts'
+
+# A new-layouts client can ignore the zoom fields and keep its two tiled panes.
+check_ok select-pane -t "$q0"
+before=$(raw_layout L:two)
+check_ok resize-pane -Z -t "$q0"
+during=$(raw_layout L:two)
+visible=$($TMUX display -p -t L:two '#{window_visible_layout}')
+wait_for "$NEWOUT" "%layout-change $wid $during $visible " ||
+	fail 'Missing v2 zoom notification'
+must_contain 'Frontmost zoomed pane' "$during" '"Z":0'
+underlying=$(printf '%s' "$during" | sed 's/,"Z":0,"o":[0-9]*//')
+must_equal 'Control client underlying split' "$underlying" "$before"
+check_ok resize-pane -Z -t "$q0"
 
 # How many notifications one layout change produces, which differs by format
 # on purpose. cmd_select_layout_exec() fires window-layout-changed for any

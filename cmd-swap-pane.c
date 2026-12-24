@@ -60,9 +60,16 @@ cmd_swap_pane_prev_tiled_pane(struct window_pane *wp)
 }
 
 static void
-cmd_swap_pane_set_active(struct window *w, struct window_pane *wp,
-    struct window_pane *gone)
+cmd_swap_pane_select(struct window *w, struct window_pane *wp,
+    struct window_pane *gone, int keep_zoom)
 {
+	if (keep_zoom) {
+		if (!window_pane_is_visible(wp))
+			wp = window_get_top_pane(w, NULL);
+		if (wp == NULL)
+			return;
+	} else
+		window_redraw_active_switch(w, wp, 1);
 	window_set_active_pane(w, wp, 1);
 	window_pane_stack_remove(&w->last_panes, gone);
 }
@@ -76,8 +83,7 @@ cmd_swap_pane_exec(struct cmd *self, struct cmdq_item *item)
 	struct window		*src_w, *dst_w;
 	struct window_pane	*tmp_wp, *src_wp, *dst_wp;
 	struct layout_cell	*src_lc, *dst_lc;
-	u_int			 sx, sy, xoff, yoff;
-	int			 src_idx, dst_idx;
+	int			 src_idx, dst_idx, keep_zoom;
 
 	dst_w = target->wl->window;
 	dst_wp = target->wp;
@@ -85,19 +91,17 @@ cmd_swap_pane_exec(struct cmd *self, struct cmdq_item *item)
 	src_w = source->wl->window;
 	src_wp = source->wp;
 	src_idx = source->wl->idx;
+	keep_zoom = args_has(args, 'Z');
 
 	if (src_wp == src_w->modal || dst_wp == dst_w->modal) {
 		cmdq_error(item, "pane is modal");
 		return (CMD_RETURN_ERROR);
 	}
 
-	if (window_push_zoom(dst_w, 0, args_has(args, 'Z')))
-		server_redraw_window(dst_w);
-
 	if (args_has(args, 'D')) {
 		if (window_pane_is_floating(dst_wp)) {
 			cmdq_error(item, "cannot swap down on floating pane");
-			goto error;
+			return (CMD_RETURN_ERROR);
 		}
 		src_w = dst_w;
 		src_wp = TAILQ_NEXT(dst_wp, entry);
@@ -109,7 +113,7 @@ cmd_swap_pane_exec(struct cmd *self, struct cmdq_item *item)
 	} else if (args_has(args, 'U')) {
 		if (window_pane_is_floating(dst_wp)) {
 			cmdq_error(item, "cannot swap up on floating pane");
-			goto error;
+			return (CMD_RETURN_ERROR);
 		}
 		src_w = dst_w;
 		src_wp = TAILQ_PREV(dst_wp, window_panes, entry);
@@ -120,11 +124,8 @@ cmd_swap_pane_exec(struct cmd *self, struct cmdq_item *item)
 		}
 	}
 
-	if (src_w != dst_w && window_push_zoom(src_w, 0, args_has(args, 'Z')))
-		server_redraw_window(src_w);
-
-	if (src_wp == dst_wp)
-		goto out;
+	if (src_wp == NULL || src_wp == dst_wp)
+		return (CMD_RETURN_NORMAL);
 
 	server_client_remove_pane(src_wp);
 	server_client_remove_pane(dst_wp);
@@ -149,6 +150,12 @@ cmd_swap_pane_exec(struct cmd *self, struct cmdq_item *item)
 	else
 		TAILQ_INSERT_AFTER(&dst_w->z_index, tmp_wp, src_wp, zentry);
 
+	/* Keep the same layout cell zoomed when its pane changes. */
+	if ((src_wp->flags ^ dst_wp->flags) & PANE_ZOOMED) {
+		src_wp->flags ^= PANE_ZOOMED;
+		dst_wp->flags ^= PANE_ZOOMED;
+	}
+
 	src_lc = src_wp->layout_cell;
 	dst_lc = dst_wp->layout_cell;
 	src_lc->wp = dst_wp;
@@ -163,13 +170,6 @@ cmd_swap_pane_exec(struct cmd *self, struct cmdq_item *item)
 	options_set_parent(dst_wp->options, src_w->options);
 	dst_wp->flags |= (PANE_STYLECHANGED|PANE_THEMECHANGED);
 
-	sx = src_wp->sx; sy = src_wp->sy;
-	xoff = src_wp->xoff; yoff = src_wp->yoff;
-	src_wp->xoff = dst_wp->xoff; src_wp->yoff = dst_wp->yoff;
-	window_pane_resize(src_wp, dst_wp->sx, dst_wp->sy);
-	dst_wp->xoff = xoff; dst_wp->yoff = yoff;
-	window_pane_resize(dst_wp, sx, sy);
-
 	/* Keep always-on-top panes above ordinary floating panes. */
 	if ((src_wp->flags ^ dst_wp->flags) & PANE_ALWAYSONTOP) {
 		window_fix_pane_zindex(src_w);
@@ -183,18 +183,17 @@ cmd_swap_pane_exec(struct cmd *self, struct cmdq_item *item)
 	}
 	if (!args_has(args, 'd')) {
 		if (src_w != dst_w) {
-			cmd_swap_pane_set_active(src_w, dst_wp, src_wp);
-			cmd_swap_pane_set_active(dst_w, src_wp, dst_wp);
-		} else {
-			tmp_wp = dst_wp;
-			window_set_active_pane(src_w, tmp_wp, 1);
-		}
+			cmd_swap_pane_select(src_w, dst_wp, src_wp, keep_zoom);
+			cmd_swap_pane_select(dst_w, src_wp, dst_wp, keep_zoom);
+		} else
+			cmd_swap_pane_select(src_w, dst_wp, NULL, keep_zoom);
 	} else if (src_w != dst_w) {
 		if (src_w->active == src_wp)
-			cmd_swap_pane_set_active(src_w, dst_wp, src_wp);
+			cmd_swap_pane_select(src_w, dst_wp, src_wp, keep_zoom);
 		if (dst_w->active == dst_wp)
-			cmd_swap_pane_set_active(dst_w, src_wp, dst_wp);
+			cmd_swap_pane_select(dst_w, src_wp, dst_wp, keep_zoom);
 	}
+
 	if (src_w != dst_w) {
 		if (src_w->modal_last == src_wp)
 			src_w->modal_last = NULL;
@@ -202,12 +201,10 @@ cmd_swap_pane_exec(struct cmd *self, struct cmdq_item *item)
 			dst_w->modal_last = NULL;
 		colour_palette_from_option(&src_wp->palette, src_wp->options);
 		colour_palette_from_option(&dst_wp->palette, dst_wp->options);
-		layout_fix_panes(src_w, NULL);
-		redraw_invalidate_scene(src_w);
+		window_update_panes(src_w, NULL);
 		server_redraw_window(src_w);
 	}
-	layout_fix_panes(dst_w, NULL);
-	redraw_invalidate_scene(dst_w);
+	window_update_panes(dst_w, NULL);
 	server_redraw_window(dst_w);
 
 	if (src_w != dst_w) {
@@ -218,15 +215,5 @@ cmd_swap_pane_exec(struct cmd *self, struct cmdq_item *item)
 	if (src_w != dst_w)
 		events_fire_window("window-layout-changed", dst_w);
 
-out:
-	if (window_pop_zoom(src_w))
-		server_redraw_window(src_w);
-	if (src_w != dst_w && window_pop_zoom(dst_w))
-		server_redraw_window(dst_w);
 	return (CMD_RETURN_NORMAL);
-
-error:
-	if (window_pop_zoom(dst_w))
-		server_redraw_window(dst_w);
-	return (CMD_RETURN_ERROR);
 }

@@ -60,19 +60,23 @@ cmd_rotate_window_exec(struct cmd *self, struct cmdq_item *item)
 	struct cmd_rotate_window_slot	*slots;
 	u_int				 i, n;
 
-	window_push_zoom(w, 0, args_has(args, 'Z'));
+	if (!args_has(args, 'Z'))
+		window_unzoom(w, 1);
 	active = w->active->layout_cell;
 	n = window_count_panes(w, 1);
 	slots = xcalloc(n, sizeof *slots);
 
+	/* Save the layout cells in Z order before rotating the panes. */
 	i = 0;
 	TAILQ_FOREACH(wp, &w->z_index, zentry)
 		slots[i++].stack = wp->layout_cell;
 	previous = NULL;
 	TAILQ_FOREACH(wp, &w->panes, entry) {
 		lc = wp->layout_cell;
-		if (!layout_cell_is_tiled(lc))
+		if (!layout_cell_is_tiled(lc) &&
+		    (~lc->flags & LAYOUT_CELL_ZOOMEDTILED)) {
 			continue;
+		}
 		if (previous == NULL)
 			first = wp;
 		else if (args_has(args, 'D'))
@@ -88,6 +92,7 @@ cmd_rotate_window_exec(struct cmd *self, struct cmdq_item *item)
 			previous->layout_cell->wp = first;
 	}
 
+	/* Keep the old pane order while assigning each pane its new cell. */
 	i = 0;
 	TAILQ_FOREACH(wp, &w->panes, entry)
 		slots[i++].cell = wp->layout_cell;
@@ -102,14 +107,16 @@ cmd_rotate_window_exec(struct cmd *self, struct cmdq_item *item)
 		wp = lc->wp;
 		TAILQ_INSERT_TAIL(&w->panes, wp, entry);
 		wp->layout_cell = lc;
+		if (lc->flags & LAYOUT_CELL_ZOOMEDTILED)
+			wp->flags |= PANE_ZOOMED;
+		else if (layout_cell_is_tiled(lc))
+			wp->flags &= ~PANE_ZOOMED;
 	}
 	free(slots);
 
-	layout_fix_panes(w, NULL);
-	window_set_active_pane(w, active->wp, 1);
+	window_fix_pane_zindex(w);
+	window_update_panes(w, active->wp);
 	cmd_find_from_winlink_pane(current, wl, w->active, 0);
-	window_pop_zoom(w);
-	redraw_invalidate_scene(w);
 	server_redraw_window(w);
 	return (CMD_RETURN_NORMAL);
 }
