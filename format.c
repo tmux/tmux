@@ -2114,6 +2114,19 @@ format_cb_mouse_button_flag(struct format_tree *ft)
 	return (NULL);
 }
 
+/* Callback for mouse_held_flag. */
+static void *
+format_cb_mouse_held_flag(struct format_tree *ft)
+{
+	if (ft->c != NULL && ft->wp != NULL) {
+		if (ft->c->held_event.valid &&
+		    ft->c->held_event.wp == (int)ft->wp->id)
+			return (xstrdup("1"));
+		return (xstrdup("0"));
+	}
+	return (NULL);
+}
+
 /* Callback for mouse_pane. */
 static void *
 format_cb_mouse_pane(struct format_tree *ft)
@@ -3918,6 +3931,9 @@ static const struct format_table_entry format_table[] = {
 	},
 	{ "mouse_button_flag", FORMAT_TABLE_STRING,
 	  format_cb_mouse_button_flag
+	},
+	{ "mouse_held_flag", FORMAT_TABLE_STRING,
+	  format_cb_mouse_held_flag
 	},
 	{ "mouse_hyperlink", FORMAT_TABLE_STRING,
 	  format_cb_mouse_hyperlink

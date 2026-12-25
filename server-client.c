@@ -1821,6 +1821,35 @@ server_client_handle_dead_key(struct window_pane *wp, key_code key)
 }
 
 /*
+ * Hold a mouse button 1 press until it is known if it is a click or a drag.
+ * Returns 1 if held. The next mouse event for the pane sends the press first.
+ */
+int
+server_client_hold_mouse(struct client *c, struct session *s,
+    struct window_pane *wp, key_code key, struct mouse_event *m)
+{
+	struct mouse_event	*held = &c->held_event;
+
+	switch (key) {
+	case KEYC_MOUSEDOWN1_PANE:
+	case KEYC_SECONDCLICK1_PANE:
+	case KEYC_TRIPLECLICK1_PANE:
+		if (!options_get_number(s->options, "mouse") ||
+		    !options_get_number(s->options, "mouse-drag-select") ||
+		    (wp->base.mode & ALL_MOUSE_MODES) == 0)
+			break;
+		memcpy(held, m, sizeof *held);
+		return (1);
+	}
+
+	if (held->valid && held->wp == (int)wp->id && !m->ignore) {
+		held->valid = 0;
+		input_key_pane(wp, held->key, held);
+	}
+	return (0);
+}
+
+/*
  * Handle data key input from client. This owns and can modify the key event it
  * is given and is responsible for freeing it.
  */
@@ -1905,6 +1934,13 @@ server_client_key_callback(struct cmdq_item *item, void *data)
 			goto out;
 		}
 		event->key = key;
+
+		/* Do not send the end of a drag if the start was not sent. */
+		if (KEYC_IS_TYPE(key, KEYC_TYPE_MOUSEDRAGEND) &&
+		    c->held_event.valid) {
+			c->held_event.valid = 0;
+			m->ignore = 1;
+		}
 	}
 
 	/* Find affected pane. */

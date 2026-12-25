@@ -2358,6 +2358,11 @@ window_pane_key(struct window_pane *wp, struct client *c, struct session *s,
 	if (wp->fd == -1 || wp->flags & PANE_INPUTOFF)
 		return (0);
 
+	if (KEYC_IS_MOUSE(key) &&
+	    c != NULL &&
+	    server_client_hold_mouse(c, s, wp, key, m))
+		return (0);
+
 	if (input_key_pane(wp, key, m) != 0)
 		return (-1);
 

@@ -2466,6 +2466,7 @@ struct client {
 	struct event		 exit_timer;
 	u_int			 click_button;
 	struct mouse_event	 click_event;
+	struct mouse_event	 held_event;
 
 	struct status_line	 status;
 	struct side_status_line	 side_status;
@@ -3540,6 +3541,8 @@ int	 server_client_ranges_is_empty(struct visible_ranges *);
 void	 server_client_set_key_table(struct client *, const char *);
 const char *server_client_get_key_table(struct client *);
 int	 server_client_check_nested(struct client *);
+int	 server_client_hold_mouse(struct client *, struct session *,
+	     struct window_pane *, key_code, struct mouse_event *);
 int	 server_client_handle_key(struct client *, struct key_event *);
 int	 server_client_handle_key_after(struct client *, struct key_event *,
 	     struct cmdq_item *, struct cmdq_item **);
