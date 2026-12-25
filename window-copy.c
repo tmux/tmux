@@ -4452,25 +4452,60 @@ window_copy_search_compare(struct grid *gd, u_int px, u_int py,
 	return (memcmp(ud->data, sud->data, ud->size) == 0);
 }
 
+/* Return the first character for a quick comparison, or zero. */
+static u_char
+window_copy_search_first(struct grid *sgd)
+{
+	struct grid_cell	gc;
+
+	grid_get_cell(sgd, 0, 0, &gc);
+	/* Spaces can also match cells beyond the end of the line. */
+	if (gc.data.size != 1 || *gc.data.data <= ' ' || *gc.data.data > '~')
+		return (0);
+	return (*gc.data.data);
+}
+
+/* Check cheaply if a match beginning with ch cannot start at this cell. */
+static int
+window_copy_search_skip(const struct grid_line *gl, u_int px, u_char ch,
+    int cis)
+{
+	const struct grid_cell_entry	*gce;
+
+	if (ch == 0)
+		return (0);
+	gce = &gl->celldata[px];
+	if (gce->flags & GRID_FLAG_PADDING)
+		return (1);
+	if (gce->flags & GRID_FLAG_EXTENDED)
+		return (0);
+	return ((cis ? tolower(gce->data.data) : gce->data.data) != ch);
+}
+
 static int
 window_copy_search_lr(struct grid *gd, struct grid *sgd, u_int *ppx, u_int py,
     u_int first, u_int last, int cis)
 {
 	u_int			 ax, bx, px, pywrap, endline, padding;
 	int			 matched;
-	struct grid_line	*gl;
+	const struct grid_line	*gl = grid_get_line(gd, py), *glwrap;
 	struct grid_cell	 gc;
+	u_char			 ch = window_copy_search_first(sgd);
 
+	if (ch != 0 && last > gl->cellsize)
+		last = gl->cellsize;
 	endline = gd->hsize + gd->sy - 1;
 	for (ax = first; ax < last; ax++) {
+		if (window_copy_search_skip(gl, ax, ch, cis))
+			continue;
 		padding = 0;
 		for (bx = 0; bx < sgd->sx; bx++) {
 			px = ax + bx + padding;
 			pywrap = py;
 			/* Wrap line. */
 			while (px >= gd->sx && pywrap < endline) {
-				gl = grid_get_line(gd, pywrap);
-				if (~gl->flags & GRID_LINE_WRAPPED)
+				glwrap = grid_get_line(gd, pywrap);
+				if (~glwrap->flags & GRID_LINE_WRAPPED)
 					break;
 				px -= gd->sx;
 				pywrap++;
@@ -4502,19 +4537,24 @@ window_copy_search_rl(struct grid *gd,
 {
 	u_int			 ax, bx, px, pywrap, endline, padding;
 	int			 matched;
-	struct grid_line	*gl;
+	const struct grid_line	*gl = grid_get_line(gd, py), *glwrap;
 	struct grid_cell	 gc;
+	u_char			 ch = window_copy_search_first(sgd);
 
+	if (ch != 0 && last > gl->cellsize)
+		last = gl->cellsize;
 	endline = gd->hsize + gd->sy - 1;
 	for (ax = last; ax > first; ax--) {
+		if (window_copy_search_skip(gl, ax - 1, ch, cis))
+			continue;
 		padding = 0;
 		for (bx = 0; bx < sgd->sx; bx++) {
 			px = ax - 1 + bx + padding;
 			pywrap = py;
 			/* Wrap line. */
 			while (px >= gd->sx && pywrap < endline) {
-				gl = grid_get_line(gd, pywrap);
-				if (~gl->flags & GRID_LINE_WRAPPED)
+				glwrap = grid_get_line(gd, pywrap);
+				if (~glwrap->flags & GRID_LINE_WRAPPED)
 					break;
 				px -= gd->sx;
 				pywrap++;
