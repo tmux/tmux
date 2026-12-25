@@ -637,7 +637,9 @@ mode_tree_set_height(struct mode_tree_data *mtd)
 	if (mtd->heightcb != NULL) {
 		height = mtd->heightcb(mtd, screen_size_y(s));
 		if (height < screen_size_y(s))
-		    mtd->height = screen_size_y(s) - height;
+			mtd->height = screen_size_y(s) - height;
+		else
+			mtd->height = screen_size_y(s);
 	} else {
 		if (mtd->preview == MODE_TREE_PREVIEW_NORMAL) {
 			mtd->height = (screen_size_y(s) / 3) * 2;
