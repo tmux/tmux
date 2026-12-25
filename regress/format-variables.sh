@@ -93,6 +93,7 @@ last_window_index
 mouse_all_flag
 mouse_any_flag
 mouse_button_flag
+mouse_held_flag
 mouse_hyperlink
 mouse_line
 mouse_pane
