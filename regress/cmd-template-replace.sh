@@ -161,4 +161,16 @@ accept_prompt M-n 'unused ; set -g @marker changed'
 wait_option @plain no-template-markers
 wait_option @marker unchanged
 
+# The default bindings use %1 in { }. The arguments are already parsed, so the
+# response is used exactly as typed.
+payload="it's \"a\" ; \\ \$HOME"
+$OUT send-keys C-b , C-u || exit 1
+$OUT send-keys -l "$payload" || exit 1
+$OUT send-keys Enter || exit 1
+wait_for_output "$payload" $IN display-message -p '#{window_name}' ||
+	fail "expected window name to be '$payload'"
+$OUT send-keys C-b / "'" || exit 1
+wait_for_text "Prompt for window index to select" $OUT capture-pane -p ||
+	fail "list-keys did not describe the ' key"
+
 exit 0
