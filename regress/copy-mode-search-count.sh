@@ -1,5 +1,7 @@
 #!/bin/sh
 
+. ./regress-common.inc
+
 PATH=/bin:/usr/bin
 TERM=screen
 
@@ -17,6 +19,7 @@ trap 'exit 1' 1 2 3 15
 $TMUX new -d -x40 -y10 \
 	"printf 'zero needle\none needle\ntwo needle\n'; cat" || exit 1
 $TMUX set -g window-size manual || exit 1
+wait_for_text 'two needle' $TMUX capture-pane -p || exit 1
 
 check_count()
 {
@@ -96,6 +99,19 @@ case "$($TMUX display-message -p '#{E:copy-mode-position-format}')" in
 	*'(0 matches)') ;;
 	*) exit 1 ;;
 esac
+$TMUX send-keys -X search-backward 'abs[ae]nt' || exit 1
+check_count /0
+$TMUX send-keys -X search-again || exit 1
+check_count /0
+$TMUX send-keys -X search-forward '[' || exit 1
+check_unsearched
+
+# Without wrapping, a failed jump can still leave matches behind the cursor.
+$TMUX set -g wrap-search off || exit 1
+$TMUX send-keys -X history-bottom || exit 1
+$TMUX send-keys -X search-forward-text needle || exit 1
+check_count /3
+$TMUX set -g wrap-search on || exit 1
 $TMUX send-keys -X search-forward-text one || exit 1
 check_count 1/1
 case "$($TMUX display-message -p '#{E:copy-mode-position-format}')" in
@@ -107,6 +123,7 @@ $TMUX send-keys -X cancel || exit 1
 # Backward searches can find an overlapping start inside a marked match.
 # The index must refer to the match after the cursor moves to its beginning.
 $TMUX new-window -n adjacent "printf 'aaaa'; cat" || exit 1
+wait_for_text aaaa $TMUX capture-pane -p || exit 1
 for keys in vi emacs; do
 	$TMUX set -g mode-keys "$keys" || exit 1
 	$TMUX copy-mode || exit 1
@@ -143,6 +160,7 @@ done
 $TMUX new-window -n scroll \
 	'i=0; while [ $i -lt 80 ]; do echo "line $i"; i=$((i + 1)); done; cat' ||
 	exit 1
+wait_for_text 'line 79' $TMUX capture-pane -p || exit 1
 $TMUX copy-mode -u || exit 1
 [ "$($TMUX display-message -p '#{scroll_position}')" -gt 0 ] || exit 1
 check_unsearched

@@ -5017,7 +5017,7 @@ window_copy_search_back_overlap(struct grid *gd, regex_t *preg, u_int *ppx,
  * Search for text stored in sgd starting from position fx,fy up to endline. If
  * found, jump to it. If cis then ignore case. The direction is 0 for searching
  * up, down otherwise. If wrap then go to begin/end of grid and try again if
- * not found.
+ * not found. Return -1 for an invalid regular expression.
  */
 static int
 window_copy_search_jump(struct window_mode_entry *wme, struct grid *gd,
@@ -5037,7 +5037,7 @@ window_copy_search_jump(struct window_mode_entry *wme, struct grid *gd,
 			cflags |= REG_ICASE;
 		if (regcomp(&reg, sbuf, cflags) != 0) {
 			free(sbuf);
-			return (0);
+			return (-1);
 		}
 		free(sbuf);
 	}
@@ -5118,6 +5118,16 @@ window_copy_move_after_search_mark(struct window_copy_mode_data *data,
 	}
 }
 
+/* Allocate positions for a full search, even if there are no matches. */
+static void
+window_copy_init_searchpos(struct window_copy_mode_data *data, u_int size)
+{
+	free(data->searchpos);
+	data->searchpos = xreallocarray(NULL, size, sizeof *data->searchpos);
+	data->searchposcount = 0;
+	data->searchpossize = size;
+}
+
 /*
  * Search in for text searchstr. If direction is 0 then search up, otherwise
  * down.
@@ -5144,8 +5154,7 @@ window_copy_search(struct window_mode_entry *wme, int direction, int regex)
 		return (0);
 
 	if (data->searchall || wp->searchstr == NULL ||
-	    data->searchpos == NULL ||
-	    wp->searchregex != regex) {
+	    data->searchpos == NULL || wp->searchregex != regex) {
 		visible_only = 0;
 		data->searchall = 0;
 	} else
@@ -5200,7 +5209,7 @@ window_copy_search(struct window_mode_entry *wme, int direction, int regex)
 
 	found = window_copy_search_jump(wme, gd, ss.grid, fx, fy, endline, cis,
 	    wrapflag, direction, regex);
-	if (found) {
+	if (found > 0) {
 		window_copy_search_marks(wme, &ss, regex, visible_only);
 		fx = data->cx;
 		fy = screen_hsize(data->backing) - data->oy + data->cy;
@@ -5261,12 +5270,20 @@ window_copy_search(struct window_mode_entry *wme, int direction, int regex)
 			fy = screen_hsize(data->backing) - data->oy + data->cy;
 			window_copy_search_set_index(data, fx, fy);
 		}
-	} else if (!visible_only)
-		window_copy_search_marks(wme, &ss, regex, 0);
+	} else if (found == 0 && !visible_only) {
+		if (wrapflag) {
+			/* The jump already searched the entire grid. */
+			window_copy_init_searchpos(data, 1);
+			data->searchmark = xcalloc(gd->sx, gd->sy);
+			data->searchgen = 1;
+			data->searchcount = 0;
+		} else
+			window_copy_search_marks(wme, &ss, regex, 0);
+	}
 	window_copy_redraw_screen(wme);
 
 	screen_free(&ss);
-	return (found);
+	return (found > 0);
 }
 
 static void
@@ -5457,11 +5474,7 @@ window_copy_search_marks(struct window_mode_entry *wme, struct screen *ssp,
 		stop = get_timer() + WINDOW_COPY_SEARCH_ALL_TIMEOUT;
 		oldindex = data->searchindex;
 		data->searchindex = -1;
-		free(data->searchpos);
-		data->searchpos = xreallocarray(NULL, 64,
-		    sizeof *data->searchpos);
-		data->searchposcount = 0;
-		data->searchpossize = 64;
+		window_copy_init_searchpos(data, 64);
 		trackpos = 1;
 	}
 
