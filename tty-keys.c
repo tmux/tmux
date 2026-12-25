@@ -1348,11 +1348,9 @@ static int
 tty_keys_clipboard(struct tty *tty, const char *buf, size_t len, size_t *size,
     int apply)
 {
-	struct client				*c = tty->client;
-	size_t					 end, terminator = 0, needed;
-	char					*copy, *out = NULL, clip = 0;
-	int					 outlen = 0;
-	struct input_request_clipboard_data	 cd;
+	size_t		 end, terminator = 0, needed;
+	char		*copy, *out = NULL, clip = 0;
+	int		 outlen = 0;
 
 	*size = 0;
 
@@ -1436,19 +1434,7 @@ tty_keys_clipboard(struct tty *tty, const char *buf, size_t len, size_t *size,
 	log_debug("%s: %.*s", __func__, outlen, out);
 
 reply:
-	/* Set reply if any. */
-	cd.buf = out;
-	cd.len = outlen;
-	cd.clip = clip;
-	input_request_reply(c, INPUT_REQUEST_CLIPBOARD, &cd);
-
-	/* Create a buffer if requested. */
-	if (tty->flags & TTY_OSC52QUERY) {
-		paste_add(NULL, out, outlen);
-		out = NULL;
-		evtimer_del(&tty->clipboard_timer);
-		tty->flags &= ~TTY_OSC52QUERY;
-	}
+	tty_clipboard_reply(tty, out, outlen, clip);
 
 out:
 	free(out);
@@ -1965,11 +1951,10 @@ static int
 tty_keys_palette(struct tty *tty, const char *buf, size_t len, size_t *size,
     int apply)
 {
-	struct client			 *c = tty->client;
-	u_int				  i;
-	char				  tmp[128], *endptr;
-	int				  idx;
-	struct input_request_palette_data pd;
+	struct client	*c = tty->client;
+	u_int		 i;
+	char		 tmp[128], *endptr;
+	int		 idx, colour;
 
 	*size = 0;
 
@@ -2021,11 +2006,9 @@ tty_keys_palette(struct tty *tty, const char *buf, size_t len, size_t *size,
 		return (0);
 
 	/* Work out the colour. */
-	pd.c = colour_parseX11(endptr + 1);
-	if (pd.c == -1)
+	if ((colour = colour_parseX11(endptr + 1)) == -1)
 		return (0);
-	pd.idx = idx;
-	input_request_reply(c, INPUT_REQUEST_PALETTE, &pd);
+	input_request_palette_reply(c, idx, colour);
 
 	return (0);
 }

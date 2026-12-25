@@ -58,6 +58,13 @@ enum input_end_type {
 	INPUT_END_BEL
 };
 
+/* Type of request. */
+enum input_request_type {
+	INPUT_REQUEST_PALETTE,
+	INPUT_REQUEST_CLIPBOARD,
+	INPUT_REQUEST_QUEUE
+};
+
 /* Request sent by a pane. */
 struct input_request {
 	struct client			*c;
@@ -69,11 +76,11 @@ struct input_request {
 
 	int				 idx;
 	char				*reply;
+	struct tty_clipboard_waiter	*waiter;
 
 	TAILQ_ENTRY(input_request)	 entry;
 	TAILQ_ENTRY(input_request)	 centry;
 };
-#define INPUT_REQUEST_TIMEOUT 500
 
 /* Input parser cell. */
 struct input_cell {
@@ -157,8 +164,8 @@ static void	input_start_request_timer(struct input_ctx *);
 static struct input_request *input_make_request(struct input_ctx *,
 		    enum input_request_type);
 static void	input_free_request(struct input_request *);
-static int	input_add_request(struct input_ctx *, enum input_request_type,
-		    int);
+static void	input_add_palette_request(struct input_ctx *, int);
+static void	input_add_clipboard_request(struct input_ctx *, char);
 static int	input_number(char **);
 static int	input_split(struct input_ctx *);
 static size_t	input_csi_parse(struct input_ctx *, const u_char *, size_t);
@@ -3335,7 +3342,7 @@ input_osc_4(struct input_ctx *ictx, const char *p)
 				s = next;
 				continue;
 			}
-			input_add_request(ictx, INPUT_REQUEST_PALETTE, idx);
+			input_add_palette_request(ictx, idx);
 			s = next;
 			continue;
 		}
@@ -3905,7 +3912,7 @@ input_osc_52_reply(struct input_ctx *ictx, char clip)
 		input_queue_reply(ictx, reply);
 		return;
 	}
-	input_add_request(ictx, INPUT_REQUEST_CLIPBOARD, 0);
+	input_add_clipboard_request(ictx, clip);
 }
 
 /* Handle the OSC 52 sequence for setting or querying the clipboard. */
@@ -3939,9 +3946,11 @@ input_osc_52(struct input_ctx *ictx, const char *p)
 	}
 	log_debug("%s: %.*s %s", __func__, (int)(end - p), p, clip);
 
-	if (strcmp(data, "?") == 0)
-		input_osc_52_reply(ictx, clip[0]);
-	else {
+	/* Ignore queries with unrecognized or multiple selection flags. */
+	if (strcmp(data, "?") == 0) {
+		if (end == p || (end - p == 1 && clip_len == 1))
+			input_osc_52_reply(ictx, clip[0]);
+	} else {
 		len = ((strlen(data) + 3) / 4) * 3;
 		out = xmalloc(len);
 		if ((outlen = b64_pton(data, out, len)) == -1) {
@@ -4009,11 +4018,18 @@ input_request_timer_callback(__unused int fd, __unused short events, void *arg)
 	struct input_ctx	*ictx = arg;
 	struct input_request	*ir, *ir1;
 	uint64_t		 t = get_timer();
+	int			 blocked = 0;
 
 	TAILQ_FOREACH_SAFE(ir, &ictx->requests, entry, ir1) {
 		if (ir->reply != NULL) {
-			input_send_reply(ictx, ir->reply);
-			input_free_request(ir);
+			if (!blocked) {
+				input_send_reply(ictx, ir->reply);
+				input_free_request(ir);
+			}
+			continue;
+		}
+		if (ir->type == INPUT_REQUEST_CLIPBOARD) {
+			blocked = 1;
 			continue;
 		}
 		if (t - ir->t >= INPUT_REQUEST_TIMEOUT) {
@@ -4045,7 +4061,7 @@ input_make_request(struct input_ctx *ictx, enum input_request_type type)
 	ir->type = type;
 	ir->ictx = ictx;
 	ictx->request_count++;
-	if (type != INPUT_REQUEST_QUEUE) {
+	if (type == INPUT_REQUEST_PALETTE) {
 		ir->t = get_timer();
 		input_start_request_timer(ictx);
 	}
@@ -4054,35 +4070,46 @@ input_make_request(struct input_ctx *ictx, enum input_request_type type)
 	return (ir);
 }
 
+/* Detach a request from its client. */
+static void
+input_request_detach(struct input_request *ir)
+{
+	if (ir->c == NULL)
+		return;
+	if (ir->type == INPUT_REQUEST_PALETTE)
+		TAILQ_REMOVE(&ir->c->input_requests, ir, centry);
+	ir->c = NULL;
+}
+
 /* Free a request. */
 static void
 input_free_request(struct input_request *ir)
 {
 	struct input_ctx	*ictx = ir->ictx;
 
-	if (ir->c != NULL)
-		TAILQ_REMOVE(&ir->c->input_requests, ir, centry);
+	input_request_detach(ir);
 
 	if (--ictx->request_count == 0)
 		event_del(&ictx->request_timer);
 	TAILQ_REMOVE(&ictx->requests, ir, entry);
 
+	if (ir->waiter != NULL)
+		tty_clipboard_drop_waiter(ir->waiter);
+
 	free(ir->reply);
 	free(ir);
 }
 
-/* Add a request. */
-static int
-input_add_request(struct input_ctx *ictx, enum input_request_type type, int idx)
+/* Find most recently active client viewing the pane's window. */
+static struct client *
+input_find_request_client(struct input_ctx *ictx)
 {
 	struct window_pane	*wp = ictx->wp;
 	struct window		*w;
 	struct client		*c = NULL, *loop;
-	struct input_request	*ir;
-	char			 s[64];
 
 	if (wp == NULL)
-		return (-1);
+		return (NULL);
 	w = wp->window;
 
 	TAILQ_FOREACH(loop, &clients, entry) {
@@ -4097,59 +4124,28 @@ input_add_request(struct input_ctx *ictx, enum input_request_type type, int idx)
 		else if (timercmp(&loop->activity_time, &c->activity_time, >))
 			c = loop;
 	}
-	if (c == NULL)
-		return (-1);
+	return (c);
+}
 
-	ir = input_make_request(ictx, type);
+/* Add a palette (OSC 4) request. */
+static void
+input_add_palette_request(struct input_ctx *ictx, int idx)
+{
+	struct client		*c;
+	struct input_request	*ir;
+	char			 s[64];
+
+	if ((c = input_find_request_client(ictx)) == NULL)
+		return;
+
+	ir = input_make_request(ictx, INPUT_REQUEST_PALETTE);
 	ir->c = c;
 	ir->idx = idx;
 	ir->end = ictx->input_end;
 	TAILQ_INSERT_TAIL(&c->input_requests, ir, centry);
 
-	switch (type) {
-	case INPUT_REQUEST_PALETTE:
-		xsnprintf(s, sizeof s, "\033]4;%d;?\033\\", idx);
-		tty_puts(&c->tty, s);
-		break;
-	case INPUT_REQUEST_CLIPBOARD:
-		tty_putcode_ss(&c->tty, TTYC_MS, "", "?");
-		break;
-	case INPUT_REQUEST_QUEUE:
-		break;
-	}
-
-	return (0);
-}
-
-/* Handle a palette reply. */
-static char *
-input_request_palette_reply(struct input_request *ir, void *data)
-{
-	struct input_request_palette_data	*pd = data;
-
-	return (input_osc_colour_format(4, pd->idx, pd->c, ir->end));
-}
-
-/* Handle a clipboard reply. */
-static char *
-input_request_clipboard_reply(struct input_request *ir, void *data)
-{
-	struct input_request_clipboard_data	*cd = data;
-	int					 state;
-	char					*copy;
-
-	state = options_get_number(global_options, "get-clipboard");
-	if (state == 0 || state == 1)
-		return (NULL);
-	if (state == 3 && cd->len != 0) {
-		copy = xmalloc(cd->len);
-		memcpy(copy, cd->buf, cd->len);
-		paste_add(NULL, copy, cd->len);
-	}
-	if (input_get_event(ir->ictx) == NULL)
-		return (NULL);
-
-	return (input_clipboard_format(cd->buf, cd->len, ir->end, cd->clip));
+	xsnprintf(s, sizeof s, "\033]4;%d;?\033\\", idx);
+	tty_puts(&c->tty, s);
 }
 
 /* Flush leading ready replies up to the next pending request. */
@@ -4166,42 +4162,96 @@ input_flush_queue(struct input_ctx *ictx)
 	}
 }
 
-/* Handle a reply to a request. */
-void
-input_request_reply(struct client *c, enum input_request_type type, void *data)
+/* Complete a pending request in-place and flush the pane queue. */
+static void
+input_request_complete(struct input_request *ir, char *reply)
 {
-	struct input_request			*ir, *ir1, *found = NULL;
-	struct input_request_palette_data	*pd = data;
-	struct input_ctx			*ictx;
-	char					*reply = NULL;
+	struct input_ctx	*ictx = ir->ictx;
+
+	if (reply == NULL)
+		input_free_request(ir);
+	else {
+		input_request_detach(ir);
+		ir->reply = reply;
+	}
+	input_flush_queue(ictx);
+}
+
+/* Handle a clipboard reply or cancellation. */
+static int
+input_clipboard_cb(void *arg, const struct tty_clipboard_data *cd)
+{
+	struct input_request	*ir = arg;
+	int			 state;
+	char			*reply = NULL;
+
+	ir->waiter = NULL;
+	if (cd == NULL) {
+		input_request_complete(ir, NULL);
+		return (0);
+	}
+
+	state = options_get_number(global_options, "get-clipboard");
+	if (state == 0 || state == 1) {
+		input_request_complete(ir, NULL);
+		return (0);
+	}
+
+	if (input_get_event(ir->ictx) != NULL)
+		reply = input_clipboard_format(cd->buf, cd->len, ir->end,
+		    cd->clip);
+	input_request_complete(ir, reply);
+	return (state == 3);
+}
+
+/* Add a clipboard (OSC 52) request. */
+static void
+input_add_clipboard_request(struct input_ctx *ictx, char clip)
+{
+	struct client				*c;
+	struct input_request			*ir, *last;
+	const struct tty_clipboard_waiter	*last_waiter = NULL;
+	int					 allow_coalesce = 0;
+
+	if ((c = input_find_request_client(ictx)) == NULL)
+		return;
+
+	last = TAILQ_LAST(&ictx->requests, input_requests);
+	if (last == NULL)
+		allow_coalesce = 1;
+	else if (last->waiter != NULL && last->c == c) {
+		allow_coalesce = 1;
+		last_waiter = last->waiter;
+	}
+
+	ir = input_make_request(ictx, INPUT_REQUEST_CLIPBOARD);
+	ir->c = c;
+	ir->end = ictx->input_end;
+	ir->waiter = tty_clipboard_request(&c->tty, clip, last_waiter,
+	    allow_coalesce, input_clipboard_cb, ir);
+	if (ir->waiter == NULL)
+		input_free_request(ir);
+}
+
+/* Handle a palette reply from a client. */
+void
+input_request_palette_reply(struct client *c, int idx, int colour)
+{
+	struct input_request	*ir, *ir1, *found = NULL;
+	char			*reply;
 
 	TAILQ_FOREACH_SAFE(ir, &c->input_requests, centry, ir1) {
-		if (ir->type != type)
-			continue;
-		if (type != INPUT_REQUEST_PALETTE || pd->idx == ir->idx) {
+		if (ir->idx == idx) {
 			found = ir;
 			break;
 		}
-		ictx = ir->ictx;
-		input_free_request(ir);
-		input_flush_queue(ictx);
+		input_request_complete(ir, NULL);
 	}
 	if (found == NULL)
 		return;
 
-	ictx = found->ictx;
-	if (found->type == INPUT_REQUEST_PALETTE)
-		reply = input_request_palette_reply(found, data);
-	else if (found->type == INPUT_REQUEST_CLIPBOARD)
-		reply = input_request_clipboard_reply(found, data);
-	if (reply == NULL)
-		input_free_request(found);
-	else {
-		TAILQ_REMOVE(&found->c->input_requests, found, centry);
-		found->c = NULL;
-		found->reply = reply;
-	}
-	input_flush_queue(ictx);
+	reply = input_osc_colour_format(4, idx, colour, found->end);
+	input_request_complete(found, reply);
 }
 
 /* Cancel pending requests for client. */
@@ -4209,13 +4259,9 @@ void
 input_cancel_requests(struct client *c)
 {
 	struct input_request	*ir, *ir1;
-	struct input_ctx	*ictx;
 
-	TAILQ_FOREACH_SAFE(ir, &c->input_requests, centry, ir1) {
-		ictx = ir->ictx;
-		input_free_request(ir);
-		input_flush_queue(ictx);
-	}
+	TAILQ_FOREACH_SAFE(ir, &c->input_requests, centry, ir1)
+		input_request_complete(ir, NULL);
 }
 
 /* Report current theme. */
