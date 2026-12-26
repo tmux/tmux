@@ -1912,6 +1912,16 @@ server_client_key_callback(struct cmdq_item *item, void *data)
 		cmd_find_from_client(&fs, c, 0);
 	wp = fs.wp;
 
+	/* Terminal replies bypass bindings and keyboard encoding. */
+	if (key == KEYC_PASSTHROUGH) {
+		if (wp != NULL &&
+		    (~c->flags & CLIENT_READONLY) &&
+		    event->buf != NULL) {
+			window_pane_paste(wp, key, event->buf, event->len);
+		}
+		goto out;
+	}
+
 	/* Forward mouse keys if disabled. */
 	if (KEYC_IS_MOUSE(key) && !options_get_number(s->options, "mouse"))
 		goto forward_key;
@@ -2188,6 +2198,10 @@ server_client_handle_key0(struct client *c, struct key_event *event,
 		server_client_report_theme(c, THEME_DARK);
 		return (0);
 	}
+
+	/* Queue terminal replies without offering them to prompts or menus. */
+	if (event->key == KEYC_PASSTHROUGH)
+		goto write;
 
 	/* Read-only clients may still use key bindings. */
 	if (c->flags & CLIENT_READONLY)
