@@ -1681,7 +1681,11 @@ format_cb_client_key_mode(struct format_tree *ft)
 
 	if (c == NULL || (~c->tty.flags & TTY_STARTED))
 		return (NULL);
-	if (c->tty.flags & TTY_EXTKEYS)
+	if (c->tty.flags & TTY_KKBPUSHED)
+		xasprintf(&s, "Kitty %u", c->tty.kitty_keys);
+	else if (c->tty.term->flags & TERM_KITTYKEYS)
+		s = xstrdup("VT10x (Kitty)");
+	else if (c->tty.flags & TTY_EXTKEYS)
 		s = xstrdup("Ext");
 	else
 		s = xstrdup("VT10x");
@@ -2631,17 +2635,30 @@ format_cb_pane_unseen_changes(struct format_tree *ft)
 static void *
 format_cb_pane_key_mode(struct format_tree *ft)
 {
-	if (ft->wp != NULL && ft->wp->screen != NULL) {
-		switch (ft->wp->screen->mode & EXTENDED_KEY_MODES) {
-		case MODE_KEYS_EXTENDED:
-			return (xstrdup("Ext 1"));
-		case MODE_KEYS_EXTENDED_2:
-			return (xstrdup("Ext 2"));
-		default:
-			return (xstrdup("VT10x"));
-		}
+	struct screen	*s;
+	const char	*mode;
+	char		*value;
+
+	if (ft->wp == NULL || ft->wp->screen == NULL)
+		return (NULL);
+	s = ft->wp->screen;
+	if (s->kitty_keys.flags != 0) {
+		xasprintf(&value, "Kitty %u", s->kitty_keys.flags);
+		return (value);
 	}
-	return (NULL);
+	switch (s->mode & EXTENDED_KEY_MODES) {
+	case MODE_KEYS_EXTENDED:
+		mode = "Ext 1";
+		break;
+	case MODE_KEYS_EXTENDED_2:
+		mode = "Ext 2";
+		break;
+	default:
+		mode = "VT10x";
+		break;
+	}
+	value = xstrdup(mode);
+	return (value);
 }
 
 /* Callback for pane_last. */
