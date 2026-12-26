@@ -85,9 +85,6 @@ static int	window_copy_search_lr(struct grid *, struct grid *, u_int *,
 		    u_int, u_int, u_int, int);
 static int	window_copy_search_rl(struct grid *, struct grid *, u_int *,
 		    u_int, u_int, u_int, int);
-static int	window_copy_last_regex(struct grid *, u_int, u_int, u_int,
-		    u_int, u_int *, u_int *, const char *, const regex_t *,
-		    int);
 static int	window_copy_search_mark_at(struct window_copy_mode_data *,
 		    u_int, u_int, u_int *);
 static int	window_copy_search_mark_at_cursor(
@@ -98,8 +95,6 @@ static void	window_copy_search_set_index(struct window_copy_mode_data *,
 		    u_int, u_int);
 static char    *window_copy_stringify(struct grid *, u_int, u_int, u_int,
 		    char *, u_int *);
-static void	window_copy_cstrtocellpos(struct grid *, u_int, u_int *,
-		    u_int *, const char *);
 static int	window_copy_search_marks(struct window_mode_entry *,
 		    struct screen *, int, int);
 static void	window_copy_clear_marks(struct window_mode_entry *);
@@ -249,6 +244,11 @@ enum window_copy_cmd_clear {
 	WINDOW_COPY_CMD_CLEAR_ALWAYS,
 	WINDOW_COPY_CMD_CLEAR_NEVER,
 	WINDOW_COPY_CMD_CLEAR_EMACS_ONLY,
+};
+
+enum window_copy_match {
+	WINDOW_COPY_MATCH_FIRST,
+	WINDOW_COPY_MATCH_LAST,
 };
 
 enum window_copy_line_numbers {
@@ -4452,25 +4452,60 @@ window_copy_search_compare(struct grid *gd, u_int px, u_int py,
 	return (memcmp(ud->data, sud->data, ud->size) == 0);
 }
 
+/* Return the first character for a quick comparison, or zero. */
+static u_char
+window_copy_search_first(struct grid *sgd)
+{
+	struct grid_cell	gc;
+
+	grid_get_cell(sgd, 0, 0, &gc);
+	/* Spaces can also match cells beyond the end of the line. */
+	if (gc.data.size != 1 || *gc.data.data <= ' ' || *gc.data.data > '~')
+		return (0);
+	return (*gc.data.data);
+}
+
+/* Check cheaply if a match beginning with ch cannot start at this cell. */
+static int
+window_copy_search_skip(const struct grid_line *gl, u_int px, u_char ch,
+    int cis)
+{
+	const struct grid_cell_entry	*gce;
+
+	if (ch == 0)
+		return (0);
+	gce = &gl->celldata[px];
+	if (gce->flags & GRID_FLAG_PADDING)
+		return (1);
+	if (gce->flags & GRID_FLAG_EXTENDED)
+		return (0);
+	return ((cis ? tolower(gce->data.data) : gce->data.data) != ch);
+}
+
 static int
 window_copy_search_lr(struct grid *gd, struct grid *sgd, u_int *ppx, u_int py,
     u_int first, u_int last, int cis)
 {
 	u_int			 ax, bx, px, pywrap, endline, padding;
 	int			 matched;
-	struct grid_line	*gl;
+	const struct grid_line	*gl = grid_get_line(gd, py), *glwrap;
 	struct grid_cell	 gc;
+	u_char			 ch = window_copy_search_first(sgd);
 
+	if (ch != 0 && last > gl->cellsize)
+		last = gl->cellsize;
 	endline = gd->hsize + gd->sy - 1;
 	for (ax = first; ax < last; ax++) {
+		if (window_copy_search_skip(gl, ax, ch, cis))
+			continue;
 		padding = 0;
 		for (bx = 0; bx < sgd->sx; bx++) {
 			px = ax + bx + padding;
 			pywrap = py;
 			/* Wrap line. */
 			while (px >= gd->sx && pywrap < endline) {
-				gl = grid_get_line(gd, pywrap);
-				if (~gl->flags & GRID_LINE_WRAPPED)
+				glwrap = grid_get_line(gd, pywrap);
+				if (~glwrap->flags & GRID_LINE_WRAPPED)
 					break;
 				px -= gd->sx;
 				pywrap++;
@@ -4502,19 +4537,24 @@ window_copy_search_rl(struct grid *gd,
 {
 	u_int			 ax, bx, px, pywrap, endline, padding;
 	int			 matched;
-	struct grid_line	*gl;
+	const struct grid_line	*gl = grid_get_line(gd, py), *glwrap;
 	struct grid_cell	 gc;
+	u_char			 ch = window_copy_search_first(sgd);
 
+	if (ch != 0 && last > gl->cellsize)
+		last = gl->cellsize;
 	endline = gd->hsize + gd->sy - 1;
 	for (ax = last; ax > first; ax--) {
+		if (window_copy_search_skip(gl, ax - 1, ch, cis))
+			continue;
 		padding = 0;
 		for (bx = 0; bx < sgd->sx; bx++) {
 			px = ax - 1 + bx + padding;
 			pywrap = py;
 			/* Wrap line. */
 			while (px >= gd->sx && pywrap < endline) {
-				gl = grid_get_line(gd, pywrap);
-				if (~gl->flags & GRID_LINE_WRAPPED)
+				glwrap = grid_get_line(gd, pywrap);
+				if (~glwrap->flags & GRID_LINE_WRAPPED)
 					break;
 				px -= gd->sx;
 				pywrap++;
@@ -4540,20 +4580,75 @@ window_copy_search_rl(struct grid *gd,
 	return (0);
 }
 
-static int
-window_copy_search_lr_regex(struct grid *gd, u_int *ppx, u_int *psx, u_int py,
-    u_int first, u_int last, regex_t *reg)
+/* Return the search bytes and set their size and display width. */
+static const char *
+window_copy_cellstring(const struct grid_line *gl, u_int px, struct utf8_data *ud)
 {
-	int			eflags = 0;
-	u_int			endline, foundx, foundy, len, pywrap, size = 1;
-	char		       *buf;
-	regmatch_t		regmatch;
-	struct grid_line       *gl;
+	const struct grid_cell_entry	*gce;
+	const struct grid_extd_entry	*gee;
 
-	/*
-	 * This can happen during search if the last match was the last
-	 * character on a line.
-	 */
+	ud->size = ud->width = 1;
+	if (px >= gl->cellsize)
+		return (" ");
+
+	gce = &gl->celldata[px];
+	if (~gce->flags & GRID_FLAG_EXTENDED) {
+		if (gce->flags & GRID_FLAG_PADDING)
+			ud->size = 0;
+		return ((const char *)&gce->data.data);
+	}
+	if (gce->offset >= gl->extdsize)
+		return (" ");
+
+	/* Only the extended entry's flags are updated on overwrite. */
+	gee = &gl->extddata[gce->offset];
+	if (gee->flags & GRID_FLAG_PADDING) {
+		ud->size = 0;
+		return (NULL);
+	}
+	if (gee->flags & GRID_FLAG_TAB) {
+		ud->width = gee->data;
+		return ("\t");
+	}
+	utf8_to_data(gee->data, ud);
+	return ((const char *)ud->data);
+}
+
+/* Locate a byte in the stringified line, continuing from the last cell. */
+static u_int
+window_copy_regex_cell(struct grid *gd, u_int py, u_int cell, u_int end,
+    size_t *pos, size_t offset, struct utf8_data *ud)
+{
+	const struct grid_line	*gl;
+
+	while (cell < end) {
+		gl = grid_peek_line(gd, py + cell / gd->sx);
+		if (gl == NULL)
+			break;
+		window_copy_cellstring(gl, cell % gd->sx, ud);
+		if (*pos + ud->size > offset)
+			return (cell);
+		*pos += ud->size;
+		cell++;
+	}
+	return (UINT_MAX);
+}
+
+/* Find the first or last regex match starting in the given range. */
+static int
+window_copy_search_regex(struct grid *gd, u_int *ppx, u_int *psx, u_int py,
+    u_int first, u_int last, regex_t *reg, enum window_copy_match which)
+{
+	int			 eflags = 0;
+	u_int			 endline, len, pywrap, size = 1;
+	u_int			 cell = first, start;
+	size_t			 pos = 0, offset = 0;
+	char			*buf;
+	regmatch_t		 match;
+	struct grid_line	*gl;
+	struct utf8_data	 ud;
+
+	*ppx = *psx = 0;
 	if (first >= last)
 		return (0);
 
@@ -4568,9 +4663,7 @@ window_copy_search_lr_regex(struct grid *gd, u_int *ppx, u_int *psx, u_int py,
 	len = gd->sx - first;
 	endline = gd->hsize + gd->sy - 1;
 	pywrap = py;
-	while (buf != NULL &&
-	    pywrap < endline &&
-	    len < WINDOW_COPY_SEARCH_MAX_LINE) {
+	while (pywrap < endline && len < WINDOW_COPY_SEARCH_MAX_LINE) {
 		gl = grid_get_line(gd, pywrap);
 		if (~gl->flags & GRID_LINE_WRAPPED)
 			break;
@@ -4579,172 +4672,28 @@ window_copy_search_lr_regex(struct grid *gd, u_int *ppx, u_int *psx, u_int py,
 		len += gd->sx;
 	}
 
-	if (regexec(reg, buf, 1, &regmatch, eflags) == 0 &&
-	    regmatch.rm_so != regmatch.rm_eo) {
-		foundx = first;
-		foundy = py;
-		window_copy_cstrtocellpos(gd, len, &foundx, &foundy,
-		    buf + regmatch.rm_so);
-		if (foundy == py && foundx < last) {
-			*ppx = foundx;
-			len -= foundx - first;
-			window_copy_cstrtocellpos(gd, len, &foundx, &foundy,
-			    buf + regmatch.rm_eo);
-			*psx = foundx;
-			while (foundy > py) {
-				*psx += gd->sx;
-				foundy--;
-			}
-			*psx -= *ppx;
-			free(buf);
-			return (1);
-		}
-	}
+	while (regexec(reg, buf + offset, 1, &match, eflags) == 0) {
+		if (match.rm_so == match.rm_eo)
+			break;
+		start = window_copy_regex_cell(gd, py, cell, first + len,
+		    &pos, offset + match.rm_so, &ud);
+		if (start >= last)
+			break;
 
-	free(buf);
-	*ppx = 0;
-	*psx = 0;
-	return (0);
-}
-
-static int
-window_copy_search_rl_regex(struct grid *gd, u_int *ppx, u_int *psx, u_int py,
-    u_int first, u_int last, regex_t *reg)
-{
-	int			eflags = 0;
-	u_int			endline, len, pywrap, size = 1;
-	char		       *buf;
-	struct grid_line       *gl;
-
-	/* Set flags for regex search. */
-	if (first != 0)
+		/* Include the whole cell even if the match ends inside it. */
+		offset += match.rm_eo;
+		cell = window_copy_regex_cell(gd, py, start, first + len,
+		    &pos, offset - 1, &ud);
+		if (cell == UINT_MAX)
+			break;
+		*ppx = start;
+		*psx = cell - start + (ud.width == 0 ? 1 : ud.width);
+		if (which == WINDOW_COPY_MATCH_FIRST || start + *psx >= last)
+			break;
 		eflags |= REG_NOTBOL;
-
-	/* Need to look at the entire string. */
-	buf = xmalloc(size);
-	buf[0] = '\0';
-	buf = window_copy_stringify(gd, py, first, gd->sx, buf, &size);
-	len = gd->sx - first;
-	endline = gd->hsize + gd->sy - 1;
-	pywrap = py;
-	while (buf != NULL &&
-	    pywrap < endline &&
-	    len < WINDOW_COPY_SEARCH_MAX_LINE) {
-		gl = grid_get_line(gd, pywrap);
-		if (~gl->flags & GRID_LINE_WRAPPED)
-			break;
-		pywrap++;
-		buf = window_copy_stringify(gd, pywrap, 0, gd->sx, buf, &size);
-		len += gd->sx;
 	}
-
-	if (window_copy_last_regex(gd, py, first, last, len, ppx, psx, buf,
-	    reg, eflags))
-	{
-		free(buf);
-		return (1);
-	}
-
 	free(buf);
-	*ppx = 0;
-	*psx = 0;
-	return (0);
-}
-
-static const char *
-window_copy_cellstring(const struct grid_line *gl, u_int px, size_t *size,
-    int *allocated)
-{
-	static struct utf8_data	 ud;
-	struct grid_cell_entry	*gce;
-	char			*copy;
-
-	if (px >= gl->cellsize) {
-		*size = 1;
-		*allocated = 0;
-		return (" ");
-	}
-
-	gce = &gl->celldata[px];
-	if (gce->flags & GRID_FLAG_PADDING) {
-		*size = 0;
-		*allocated = 0;
-		return (NULL);
-	}
-	if (~gce->flags & GRID_FLAG_EXTENDED) {
-		*size = 1;
-		*allocated = 0;
-		return (&gce->data.data);
-	}
-	if (gce->flags & GRID_FLAG_TAB) {
-		*size = 1;
-		*allocated = 0;
-		return ("\t");
-	}
-
-	utf8_to_data(gl->extddata[gce->offset].data, &ud);
-	if (ud.size == 0) {
-		*size = 0;
-		*allocated = 0;
-		return (NULL);
-	}
-	*size = ud.size;
-	*allocated = 1;
-
-	copy = xmalloc(ud.size);
-	memcpy(copy, ud.data, ud.size);
-	return (copy);
-}
-
-/* Find last match in given range. */
-static int
-window_copy_last_regex(struct grid *gd, u_int py, u_int first, u_int last,
-    u_int len, u_int *ppx, u_int *psx, const char *buf, const regex_t *preg,
-    int eflags)
-{
-	u_int		foundx, foundy, oldx, px = 0, savepx, savesx = 0;
-	regmatch_t	regmatch;
-
-	foundx = first;
-	foundy = py;
-	oldx = first;
-	while (regexec(preg, buf + px, 1, &regmatch, eflags) == 0) {
-		if (regmatch.rm_so == regmatch.rm_eo)
-			break;
-		window_copy_cstrtocellpos(gd, len, &foundx, &foundy,
-		    buf + px + regmatch.rm_so);
-		if (foundy > py || foundx >= last)
-			break;
-		len -= foundx - oldx;
-		savepx = foundx;
-		window_copy_cstrtocellpos(gd, len, &foundx, &foundy,
-		    buf + px + regmatch.rm_eo);
-		if (foundy > py || foundx >= last) {
-			*ppx = savepx;
-			*psx = foundx;
-			while (foundy > py) {
-				*psx += gd->sx;
-				foundy--;
-			}
-			*psx -= *ppx;
-			return (1);
-		} else {
-			savesx = foundx - savepx;
-			len -= savesx;
-			oldx = foundx;
-		}
-		px += regmatch.rm_eo;
-	}
-
-	if (savesx > 0) {
-		*ppx = savepx;
-		*psx = savesx;
-		return (1);
-	} else {
-		*ppx = 0;
-		*psx = 0;
-		return (0);
-	}
+	return (*psx != 0);
 }
 
 /* Stringify line and append to input buffer. Caller frees. */
@@ -4754,9 +4703,9 @@ window_copy_stringify(struct grid *gd, u_int py, u_int first, u_int last,
 {
 	u_int			 ax, bx, newsize = *size;
 	const struct grid_line	*gl;
+	struct utf8_data	 ud;
 	const char		*d;
 	size_t			 bufsize = 1024, dlen;
-	int			 allocated;
 
 	while (bufsize < newsize)
 		bufsize *= 2;
@@ -4769,7 +4718,8 @@ window_copy_stringify(struct grid *gd, u_int py, u_int first, u_int last,
 	}
 	bx = *size - 1;
 	for (ax = first; ax < last; ax++) {
-		d = window_copy_cellstring(gl, ax, &dlen, &allocated);
+		d = window_copy_cellstring(gl, ax, &ud);
+		dlen = ud.size;
 		newsize += dlen;
 		while (bufsize < newsize) {
 			bufsize *= 2;
@@ -4781,109 +4731,11 @@ window_copy_stringify(struct grid *gd, u_int py, u_int first, u_int last,
 			memcpy(buf + bx, d, dlen);
 			bx += dlen;
 		}
-		if (allocated)
-			free((void *)d);
 	}
 	buf[newsize - 1] = '\0';
 
 	*size = newsize;
 	return (buf);
-}
-
-/* Map start of C string containing UTF-8 data to grid cell position. */
-static void
-window_copy_cstrtocellpos(struct grid *gd, u_int ncells, u_int *ppx, u_int *ppy,
-    const char *str)
-{
-	u_int			 cell, ccell, px, pywrap, pos, len;
-	int			 match;
-	const struct grid_line	*gl;
-	const char		*d;
-	size_t			 dlen;
-	struct {
-		const char	*d;
-		size_t		 dlen;
-		int		 allocated;
-	} *cells;
-
-	/* Populate the array of cell data. */
-	cells = xreallocarray(NULL, ncells, sizeof cells[0]);
-	cell = 0;
-	px = *ppx;
-	pywrap = *ppy;
-	gl = grid_peek_line(gd, pywrap);
-	if (gl == NULL) {
-		free(cells);
-		return;
-	}
-	while (cell < ncells) {
-		cells[cell].d = window_copy_cellstring(gl, px,
-		    &cells[cell].dlen, &cells[cell].allocated);
-		cell++;
-		px++;
-		if (px == gd->sx) {
-			px = 0;
-			pywrap++;
-			gl = grid_peek_line(gd, pywrap);
-			if (gl == NULL)
-				break;
-		}
-	}
-	ncells = cell;
-
-	/* Locate starting cell. */
-	cell = 0;
-	len = strlen(str);
-	while (cell < ncells) {
-		ccell = cell;
-		pos = 0;
-		match = 1;
-		while (ccell < ncells) {
-			if (str[pos] == '\0') {
-				match = 0;
-				break;
-			}
-			d = cells[ccell].d;
-			dlen = cells[ccell].dlen;
-			if (dlen == 1) {
-				if (str[pos] != *d) {
-					match = 0;
-					break;
-				}
-				pos++;
-			} else {
-				if (dlen > len - pos)
-					dlen = len - pos;
-				if (memcmp(str + pos, d, dlen) != 0) {
-					match = 0;
-					break;
-				}
-				pos += dlen;
-			}
-			ccell++;
-		}
-		if (match)
-			break;
-		cell++;
-	}
-
-	/* If not found this will be one past the end. */
-	px = *ppx + cell;
-	pywrap = *ppy;
-	while (px >= gd->sx) {
-		px -= gd->sx;
-		pywrap++;
-	}
-
-	*ppx = px;
-	*ppy = pywrap;
-
-	/* Free cell data. */
-	for (cell = 0; cell < ncells; cell++) {
-		if (cells[cell].allocated)
-			free((void *)cells[cell].d);
-	}
-	free(cells);
 }
 
 static void
@@ -4956,8 +4808,8 @@ window_copy_search_back_overlap(struct grid *gd, regex_t *preg, u_int *ppx,
 	       grid_get_line(gd, py - 2)->flags & GRID_LINE_WRAPPED &&
 	       endx == oldendx && endy == oldendy) {
 		py--;
-		found = window_copy_search_rl_regex(gd, &px, &sx, py - 1, 0,
-		    gd->sx, preg);
+		found = window_copy_search_regex(gd, &px, &sx, py - 1, 0,
+		    gd->sx, preg, WINDOW_COPY_MATCH_LAST);
 		if (found) {
 			endx = px + sx;
 			endy = py - 1;
@@ -4977,7 +4829,7 @@ window_copy_search_back_overlap(struct grid *gd, regex_t *preg, u_int *ppx,
  * Search for text stored in sgd starting from position fx,fy up to endline. If
  * found, jump to it. If cis then ignore case. The direction is 0 for searching
  * up, down otherwise. If wrap then go to begin/end of grid and try again if
- * not found.
+ * not found. Return -1 for an invalid regular expression.
  */
 static int
 window_copy_search_jump(struct window_mode_entry *wme, struct grid *gd,
@@ -4997,7 +4849,7 @@ window_copy_search_jump(struct window_mode_entry *wme, struct grid *gd,
 			cflags |= REG_ICASE;
 		if (regcomp(&reg, sbuf, cflags) != 0) {
 			free(sbuf);
-			return (0);
+			return (-1);
 		}
 		free(sbuf);
 	}
@@ -5005,8 +4857,9 @@ window_copy_search_jump(struct window_mode_entry *wme, struct grid *gd,
 	if (direction) {
 		for (i = fy; i <= endline; i++) {
 			if (regex) {
-				found = window_copy_search_lr_regex(gd,
-				    &px, &sx, i, fx, gd->sx, &reg);
+				found = window_copy_search_regex(gd,
+				    &px, &sx, i, fx, gd->sx, &reg,
+				    WINDOW_COPY_MATCH_FIRST);
 			} else {
 				found = window_copy_search_lr(gd, sgd,
 				    &px, i, fx, gd->sx, cis);
@@ -5018,8 +4871,9 @@ window_copy_search_jump(struct window_mode_entry *wme, struct grid *gd,
 	} else {
 		for (i = fy + 1; endline < i; i--) {
 			if (regex) {
-				found = window_copy_search_rl_regex(gd,
-				    &px, &sx, i - 1, 0, fx + 1, &reg);
+				found = window_copy_search_regex(gd,
+				    &px, &sx, i - 1, 0, fx + 1, &reg,
+				    WINDOW_COPY_MATCH_LAST);
 				if (found) {
 					window_copy_search_back_overlap(gd,
 					    &reg, &px, &sx, &i, endline);
@@ -5078,6 +4932,16 @@ window_copy_move_after_search_mark(struct window_copy_mode_data *data,
 	}
 }
 
+/* Allocate positions for a full search, even if there are no matches. */
+static void
+window_copy_init_searchpos(struct window_copy_mode_data *data, u_int size)
+{
+	free(data->searchpos);
+	data->searchpos = xreallocarray(NULL, size, sizeof *data->searchpos);
+	data->searchposcount = 0;
+	data->searchpossize = size;
+}
+
 /*
  * Search in for text searchstr. If direction is 0 then search up, otherwise
  * down.
@@ -5104,8 +4968,7 @@ window_copy_search(struct window_mode_entry *wme, int direction, int regex)
 		return (0);
 
 	if (data->searchall || wp->searchstr == NULL ||
-	    data->searchpos == NULL ||
-	    wp->searchregex != regex) {
+	    data->searchpos == NULL || wp->searchregex != regex) {
 		visible_only = 0;
 		data->searchall = 0;
 	} else
@@ -5160,7 +5023,7 @@ window_copy_search(struct window_mode_entry *wme, int direction, int regex)
 
 	found = window_copy_search_jump(wme, gd, ss.grid, fx, fy, endline, cis,
 	    wrapflag, direction, regex);
-	if (found) {
+	if (found > 0) {
 		window_copy_search_marks(wme, &ss, regex, visible_only);
 		fx = data->cx;
 		fy = screen_hsize(data->backing) - data->oy + data->cy;
@@ -5221,12 +5084,20 @@ window_copy_search(struct window_mode_entry *wme, int direction, int regex)
 			fy = screen_hsize(data->backing) - data->oy + data->cy;
 			window_copy_search_set_index(data, fx, fy);
 		}
-	} else if (!visible_only)
-		window_copy_search_marks(wme, &ss, regex, 0);
+	} else if (found == 0 && !visible_only) {
+		if (wrapflag) {
+			/* The jump already searched the entire grid. */
+			window_copy_init_searchpos(data, 1);
+			data->searchmark = xcalloc(gd->sx, gd->sy);
+			data->searchgen = 1;
+			data->searchcount = 0;
+		} else
+			window_copy_search_marks(wme, &ss, regex, 0);
+	}
 	window_copy_redraw_screen(wme);
 
 	screen_free(&ss);
-	return (found);
+	return (found > 0);
 }
 
 static void
@@ -5368,7 +5239,6 @@ window_copy_search_marks(struct window_mode_entry *wme, struct screen *ssp,
 	struct screen			*s = data->backing, ss;
 	struct screen_write_ctx		 ctx;
 	struct grid			*gd = s->grid;
-	struct grid_cell		 gc;
 	int				 found, cis, stopped = 0, oldindex;
 	int				 trackpos = 0;
 	int				 cflags = REG_EXTENDED;
@@ -5417,11 +5287,7 @@ window_copy_search_marks(struct window_mode_entry *wme, struct screen *ssp,
 		stop = get_timer() + WINDOW_COPY_SEARCH_ALL_TIMEOUT;
 		oldindex = data->searchindex;
 		data->searchindex = -1;
-		free(data->searchpos);
-		data->searchpos = xreallocarray(NULL, 64,
-		    sizeof *data->searchpos);
-		data->searchposcount = 0;
-		data->searchpossize = 64;
+		window_copy_init_searchpos(data, 64);
 		trackpos = 1;
 	}
 
@@ -5434,11 +5300,9 @@ again:
 		px = 0;
 		for (;;) {
 			if (regex) {
-				found = window_copy_search_lr_regex(gd,
-				    &px, &width, py, px, sx, &reg);
-				grid_get_cell(gd, px + width - 1, py, &gc);
-				if (gc.data.width > 2)
-					width += gc.data.width - 1;
+				found = window_copy_search_regex(gd,
+				    &px, &width, py, px, sx, &reg,
+				    WINDOW_COPY_MATCH_FIRST);
 				if (!found)
 					break;
 			} else {
