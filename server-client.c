@@ -1991,7 +1991,7 @@ try_again:
 	if (c->flags & CLIENT_REPEAT)
 		log_debug("currently repeating");
 
-	bd = key_bindings_get(table, key0);
+	bd = key_bindings_get_for_key(table, key0);
 
 	/*
 	 * If prefix-timeout is enabled and we're in the prefix table, see if
@@ -2108,7 +2108,7 @@ forward_key:
 	if (server_client_handle_dead_key(wp, key))
 		goto out;
 	if (wp != NULL)
-		window_pane_key(wp, c, s, wl, key, m);
+		window_pane_key(wp, c, s, wl, key, event);
 	goto out;
 
 out:
@@ -2248,7 +2248,7 @@ server_client_handle_key0(struct client *c, struct key_event *event,
 			m->valid = 1;
 			m->key = key;
 		}
-		window_pane_key(wp, c, s, s->curw, key, m);
+		window_pane_key(wp, c, s, s->curw, key, event);
 		return (0);
 	}
 
@@ -2685,6 +2685,7 @@ server_client_reset_state(struct client *c)
 		mode = s->mode;
 	log_debug("%s: client %s mode %s", __func__, c->name,
 	    screen_mode_to_string(mode));
+	tty_update_kitty(tty, s);
 
 	/* Reset region and margin. */
 	tty_region_off(tty);
