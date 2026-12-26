@@ -498,6 +498,7 @@ input_key_vt10x(struct bufferevent *bev, key_code key)
 	 * so lose the modifiers.
 	 */
 	if (KEYC_IS_UNICODE(key)) {
+		/* Prefix Meta keys with Escape. */
 		if (meta)
 			input_key_write(__func__, bev, "\033", 1);
 		utf8_to_data(key, &ud);
