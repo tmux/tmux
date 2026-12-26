@@ -467,6 +467,9 @@ enum {
 	KEYC_REPORT_DARK_THEME,
 	KEYC_REPORT_LIGHT_THEME,
 
+	/* Terminal replies forwarded unchanged to the pane. */
+	KEYC_PASSTHROUGH,
+
 	/* Terminal replies, handled in tty-keys.c and never fired. */
 	KEYC_REPORT_CLIPBOARD,
 	KEYC_REPORT_SYNC,
