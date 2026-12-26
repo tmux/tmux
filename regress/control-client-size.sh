@@ -62,4 +62,27 @@ grep ^w $TMP >$OUT
 printf "w0 40 10\nw1 80 24\nw0c 80 24\n"|cmp -s $OUT - || exit 1
 stop_server $TMUX || exit 1
 
+# only windows that change size should get %layout-change
+$TMUX -f/dev/null new -d || exit 1
+$TMUX neww || exit 1
+$TMUX neww || exit 1
+cat <<EOF|$TMUX -f/dev/null -C a >$TMP
+refresh -C 100,50
+display -p 'first'
+refresh -C @1:90x40
+display -p 'second'
+refresh -C @1:
+EOF
+sed -n 's/^\(%layout-change @[0-9]*\) .*/\1/p;/^first$/p;/^second$/p' $TMP >$OUT
+cat <<EOF|cmp -s $OUT - || exit 1
+%layout-change @0
+%layout-change @1
+%layout-change @2
+first
+%layout-change @1
+second
+%layout-change @1
+EOF
+stop_server $TMUX || exit 1
+
 exit 0
