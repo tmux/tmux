@@ -114,16 +114,18 @@ $INNER unbind-key -n 'M-<' || exit 1
 
 # Synchronized panes encode the same event with their own enhancements.
 left=$($INNER display-message -p '#{pane_id}')
-first='\033[44;4u'
-second='\033[44:60;4u'
-count=$(printf "$first" | wc -c)
+first=$(printf '\033[44;4u')
+second=$(printf '\033[44:60;4u')
 $INNER respawn-pane -k -t "$left" \
-    "stty raw -echo; printf '\033[>1u\033]2;left\007'; dd bs=1 count=$count 2>/dev/null | od -An -v -t x1 >'$DIR/left'; sleep 60" || exit 1
+    "stty raw -echo; printf '\033[>1u\033]2;left\007';
+	dd bs=1 count=${#first} 2>/dev/null | od -An -v -t x1 >'$DIR/left';
+	sleep 60" || exit 1
 wait_for_output left $INNER display-message -pt "$left" \
     '#{pane_title}' || exit 1
-count=$(printf "$second" | wc -c)
 right=$($INNER split-window -h -PF '#{pane_id}' \
-    "stty raw -echo; printf '\033[>29u\033]2;right\007'; dd bs=1 count=$count 2>/dev/null | od -An -v -t x1 >'$DIR/right'; sleep 60") || exit 1
+    "stty raw -echo; printf '\033[>29u\033]2;right\007';
+	dd bs=1 count=${#second} 2>/dev/null | od -An -v -t x1 >'$DIR/right';
+	sleep 60") || exit 1
 wait_for_output right $INNER display-message -pt "$right" \
     '#{pane_title}' || exit 1
 $INNER set-option -w synchronize-panes on || exit 1
@@ -133,8 +135,8 @@ wait_for_output 'Kitty 5' $INNER list-clients -F '#{client_key_mode}' ||
 $OUTER send-keys -H 1b 5b 34 34 3a 36 30 3b 34 75 || exit 1
 wait_until test -s "$DIR/left" || exit 1
 wait_until test -s "$DIR/right" || exit 1
-printf "$first" | od -An -v -t x1 >"$DIR/expected-left"
-printf "$second" | od -An -v -t x1 >"$DIR/expected-right"
+printf '%s' "$first" | od -An -v -t x1 >"$DIR/expected-left"
+printf '%s' "$second" | od -An -v -t x1 >"$DIR/expected-right"
 diff -u "$DIR/expected-left" "$DIR/left" || exit 1
 diff -u "$DIR/expected-right" "$DIR/right" || exit 1
 
