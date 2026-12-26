@@ -534,7 +534,7 @@ tty_stop_tty(struct tty *tty)
 
 	if (!(tty->flags & TTY_STARTED))
 		return;
-	tty->flags &= ~TTY_STARTED;
+	tty->flags &= ~(TTY_STARTED|TTY_EXTKEYS);
 
 	reset_pointer = (tty->pointer != NULL);
 	free(tty->pointer);
@@ -661,8 +661,11 @@ tty_update_features(struct tty *tty)
 
 	if (tty_use_margin(tty))
 		tty_putcode(tty, TTYC_ENMG);
-	if (options_get_number(global_options, "extended-keys"))
+	if (options_get_number(global_options, "extended-keys") &&
+	    tty_term_has(tty->term, TTYC_ENEKS)) {
 		tty_puts(tty, tty_term_string(tty->term, TTYC_ENEKS));
+		tty->flags |= TTY_EXTKEYS;
+	}
 	if (options_get_number(global_options, "focus-events"))
 		tty_puts(tty, tty_term_string(tty->term, TTYC_ENFCS));
 	tty_puts(tty, tty_term_string(tty->term, TTYC_ENESC));

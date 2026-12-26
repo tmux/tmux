@@ -1672,6 +1672,22 @@ format_cb_client_height(struct format_tree *ft)
 	return (NULL);
 }
 
+/* Report the keyboard mode requested from the client terminal. */
+static void *
+format_cb_client_key_mode(struct format_tree *ft)
+{
+	struct client	*c = ft->c;
+	char		*s;
+
+	if (c == NULL || (~c->tty.flags & TTY_STARTED))
+		return (NULL);
+	if (c->tty.flags & TTY_EXTKEYS)
+		s = xstrdup("Ext");
+	else
+		s = xstrdup("VT10x");
+	return (s);
+}
+
 /* Callback for client_key_table. */
 static void *
 format_cb_client_key_table(struct format_tree *ft)
@@ -3774,6 +3790,9 @@ static const struct format_table_entry format_table[] = {
 	},
 	{ "client_height", FORMAT_TABLE_STRING,
 	  format_cb_client_height
+	},
+	{ "client_key_mode", FORMAT_TABLE_STRING,
+	  format_cb_client_key_mode
 	},
 	{ "client_key_table", FORMAT_TABLE_STRING,
 	  format_cb_client_key_table
