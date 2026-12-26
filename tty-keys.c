@@ -55,6 +55,12 @@ struct tty_key_parse {
 #define TTY_PROGRAM_STATUS_REPLY_LIMIT 4096
 #define TTY_PASSTHROUGH_REPLY_LIMIT 4096
 
+enum tty_keys_passthrough_result {
+	TTY_KEYS_PASSTHROUGH_NO_MATCH,
+	TTY_KEYS_PASSTHROUGH_COMPLETE,
+	TTY_KEYS_PASSTHROUGH_PARTIAL
+};
+
 static void	tty_keys_add1(struct tty_key **, const char *, key_code);
 static void	tty_keys_add(struct tty *, const char *, key_code);
 static void	tty_keys_free1(struct tty_key *);
@@ -671,7 +677,7 @@ tty_keys_paste_end(const char *buf, size_t len, size_t *size)
 }
 
 /* Recognize unhandled terminal replies without turning them into keys. */
-static int
+static enum tty_keys_passthrough_result
 tty_keys_passthrough(const char *buf, size_t len, size_t *size)
 {
 	size_t	i;
@@ -679,17 +685,17 @@ tty_keys_passthrough(const char *buf, size_t len, size_t *size)
 
 	*size = 0;
 	if (len == 0 || buf[0] != '\033')
-		return (-1);
+		return (TTY_KEYS_PASSTHROUGH_NO_MATCH);
 	if (len == 1)
-		return (1);
+		return (TTY_KEYS_PASSTHROUGH_PARTIAL);
 
 	/* Recognize private CSI reports and window size replies. */
 	if (buf[1] == '[') {
 		if (len == 2)
-			return (1);
+			return (TTY_KEYS_PASSTHROUGH_PARTIAL);
 		ch = buf[2];
 		if (ch != '?' && ch != '>' && !isdigit(ch))
-			return (-1);
+			return (TTY_KEYS_PASSTHROUGH_NO_MATCH);
 		for (i = 3; i < len && i < TTY_PASSTHROUGH_REPLY_LIMIT; i++) {
 			ch = buf[i];
 			if (ch >= 0x40 && ch <= 0x7e) {
@@ -698,50 +704,50 @@ tty_keys_passthrough(const char *buf, size_t len, size_t *size)
 					    ch != 'u' &&
 					    ch != 'y' &&
 					    ch != 'n') {
-						return (-1);
+						return (TTY_KEYS_PASSTHROUGH_NO_MATCH);
 					}
 				} else if (ch != 't')
-					return (-1);
+					return (TTY_KEYS_PASSTHROUGH_NO_MATCH);
 				*size = i + 1;
-				return (0);
+				return (TTY_KEYS_PASSTHROUGH_COMPLETE);
 			}
 			if (ch < 0x20 || ch > 0x3f)
-				return (-1);
+				return (TTY_KEYS_PASSTHROUGH_NO_MATCH);
 		}
 		if (i == TTY_PASSTHROUGH_REPLY_LIMIT)
-			return (-1);
-		return (1);
+			return (TTY_KEYS_PASSTHROUGH_NO_MATCH);
+		return (TTY_KEYS_PASSTHROUGH_PARTIAL);
 	}
 
 	/* Keep complete OSC, DCS and Kitty graphics replies as raw data. */
 	if (buf[1] != ']' && buf[1] != 'P' && buf[1] != '_')
-		return (-1);
+		return (TTY_KEYS_PASSTHROUGH_NO_MATCH);
 	if (buf[1] == '_') {
 		if (len == 2)
-			return (1);
+			return (TTY_KEYS_PASSTHROUGH_PARTIAL);
 		if (buf[2] != 'G')
-			return (-1);
+			return (TTY_KEYS_PASSTHROUGH_NO_MATCH);
 	}
 	for (i = 2; i < len && i < TTY_PASSTHROUGH_REPLY_LIMIT; i++) {
 		ch = buf[i];
 		if (buf[1] == ']' && ch == '\007') {
 			*size = i + 1;
-			return (0);
+			return (TTY_KEYS_PASSTHROUGH_COMPLETE);
 		}
 		if (ch == '\033') {
 			if (i + 1 == len)
-				return (1);
+				return (TTY_KEYS_PASSTHROUGH_PARTIAL);
 			if (buf[i + 1] != '\\')
-				return (-1);
+				return (TTY_KEYS_PASSTHROUGH_NO_MATCH);
 			*size = i + 2;
-			return (0);
+			return (TTY_KEYS_PASSTHROUGH_COMPLETE);
 		}
 		if (ch < 0x20 || ch == 0x7f)
-			return (-1);
+			return (TTY_KEYS_PASSTHROUGH_NO_MATCH);
 	}
 	if (i == TTY_PASSTHROUGH_REPLY_LIMIT)
-		return (-1);
-	return (1);
+		return (TTY_KEYS_PASSTHROUGH_NO_MATCH);
+	return (TTY_KEYS_PASSTHROUGH_PARTIAL);
 }
 
 /*
@@ -859,13 +865,15 @@ tty_keys_next1(struct tty *tty, const char *buf, size_t len,
 
 	/* Forward other terminal replies without keyboard encoding. */
 	switch (tty_keys_passthrough(buf, len, &kp->size)) {
-	case 0:
+	case TTY_KEYS_PASSTHROUGH_COMPLETE:
 		kp->key = KEYC_PASSTHROUGH;
 		kp->flags |= TTY_KEY_PARSE_NO_META;
 		return (0);
-	case 1:
+	case TTY_KEYS_PASSTHROUGH_PARTIAL:
 		if (!expired)
 			return (1);
+		break;
+	case TTY_KEYS_PASSTHROUGH_NO_MATCH:
 		break;
 	}
 
