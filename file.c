@@ -1,4 +1,4 @@
-/* $OpenBSD: file.c,v 1.26 2026/12/14 13:47:50 nicm Exp $ */
+/* $OpenBSD: file.c,v 1.27 2026/12/27 22:20:31 nicm Exp $ */
 
 /*
  * Copyright (c) 2019 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -652,6 +652,7 @@ file_write_open(struct client_files *files, struct tmuxpeer *peer,
 	      errno = EBADF;
 	if (cf->fd == -1) {
 		error = errno;
+		file_free(cf);
 		goto reply;
 	}
 
@@ -725,7 +726,6 @@ file_read_error_callback(__unused struct bufferevent *bev, short what,
 
 	bufferevent_free(cf->event);
 	close(cf->fd);
-	RB_REMOVE(client_files, cf->tree, cf);
 	file_free(cf);
 }
 
@@ -814,6 +814,7 @@ file_read_open(struct client_files *files, struct tmuxpeer *peer,
 		errno = EBADF;
 	if (cf->fd == -1) {
 		error = errno;
+		file_free(cf);
 		goto reply;
 	}
 
