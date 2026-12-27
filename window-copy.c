@@ -3261,6 +3261,10 @@ window_copy_cmd_search_incremental(struct window_copy_cmd_state *cs,
 	data->timeout = 0;
 
 	log_debug("%s: %s", __func__, arg0);
+	if (*arg0 == '\0') {
+		window_copy_clear_marks(wme);
+		return (WINDOW_COPY_CMD_REDRAW);
+	}
 
 	keys = options_get_number(wme->wp->window->options, "mode-keys");
 	if (keys == MODEKEY_EMACS) {

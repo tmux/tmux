@@ -261,5 +261,25 @@ keys C-r
 check_position
 keys 4 5 Enter
 check_cursor 45 0
+$TMUX send -X cancel || exit 1
+
+# An empty argument to incremental search clears marks without reading past NUL.
+for cmd in \
+	search-forward-incremental \
+	search-backward-incremental \
+	search-forward-incremental-regex \
+	search-backward-incremental-regex; do
+	$TMUX copy-mode || exit 1
+	$TMUX send -X "$cmd" '' || exit 1
+	wait_for_output 0 $TMUX display -p '#{search_present}' || exit 1
+
+	$TMUX send -X history-top || exit 1
+	$TMUX send -X start-of-line || exit 1
+	$TMUX send -X "$cmd" '=123' || exit 1
+	wait_for_output 1 $TMUX display -p '#{search_present}' || exit 1
+	$TMUX send -X "$cmd" '' || exit 1
+	wait_for_output 0 $TMUX display -p '#{search_present}' || exit 1
+	$TMUX send -X cancel || exit 1
+done
 
 exit 0
