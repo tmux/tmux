@@ -1,4 +1,4 @@
-/* $OpenBSD: cmd-list-keys.c,v 1.82 2026/12/08 15:32:02 nicm Exp $ */
+/* $OpenBSD: cmd-list-keys.c,v 1.83 2026/12/27 22:07:04 nicm Exp $ */
 
 /*
  * Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -105,6 +105,8 @@ cmd_list_keys_get_root_and_prefix(u_int *n, struct sort_criteria *sort_crit)
 
 	for (i = 0; i < nitems(tables); i++) {
 		t = key_bindings_get_table(tables[i], 0);
+		if (t == NULL)
+			continue;
 		lt = sort_get_key_bindings_table(t, &ltsz, sort_crit);
 		len += ltsz;
 		if (lsz <= len) {
