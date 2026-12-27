@@ -1,4 +1,4 @@
-/* $OpenBSD: window-copy.c,v 1.461 2026/12/27 22:18:48 nicm Exp $ */
+/* $OpenBSD: window-copy.c,v 1.462 2026/12/27 22:27:23 nicm Exp $ */
 
 /*
  * Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -6957,17 +6957,19 @@ window_copy_cursor_back_to_indentation(struct window_mode_entry *wme)
 	struct window_copy_mode_data	*data = wme->data;
 	struct screen			*back_s = data->backing;
 	struct grid_reader		 gr;
-	u_int				 px, py, oldy, hsize;
-
-	px = data->cx;
-	hsize = screen_hsize(back_s);
-	py = hsize + data->cy - data->oy;
-	oldy = data->cy;
+	u_int				 hsize = screen_hsize(back_s);
+	u_int				 sy = screen_size_y(back_s);
+	u_int				 oldy = data->cy, oy = data->oy;
+	u_int				 px = data->cx, py = hsize + oldy - oy;
 
 	grid_reader_start(&gr, back_s->grid, px, py);
 	grid_reader_cursor_back_to_indentation(&gr);
 	grid_reader_get_cursor(&gr, &px, &py);
-	window_copy_acquire_cursor_up(wme, hsize, data->oy, oldy, px, py);
+	if (py <= hsize + oldy - oy) {
+		window_copy_acquire_cursor_up(wme, hsize, oy, oldy, px, py);
+		return;
+	}
+	window_copy_acquire_cursor_down(wme, hsize, sy, oy, oldy, px, py, 0);
 }
 
 static void
