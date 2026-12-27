@@ -105,6 +105,8 @@ cmd_list_keys_get_root_and_prefix(u_int *n, struct sort_criteria *sort_crit)
 
 	for (i = 0; i < nitems(tables); i++) {
 		t = key_bindings_get_table(tables[i], 0);
+		if (t == NULL)
+			continue;
 		lt = sort_get_key_bindings_table(t, &ltsz, sort_crit);
 		len += ltsz;
 		if (lsz <= len) {
