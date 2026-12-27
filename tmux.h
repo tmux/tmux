@@ -1,4 +1,4 @@
-/* $OpenBSD: tmux.h,v 1.1548 2026/12/22 12:43:25 nicm Exp $ */
+/* $OpenBSD: tmux.h,v 1.1549 2026/12/27 23:08:40 nicm Exp $ */
 
 /*
  * Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -3989,8 +3989,8 @@ void		 window_pane_clear_resizes(struct window_pane *,
 int		 window_pane_set_mode(struct window_pane *,
 		     struct window_pane *, const struct window_mode *,
 		     struct cmdq_item *, struct cmd_find_state *, struct args *);
-void		 window_pane_reset_mode(struct window_pane *);
-void		 window_pane_reset_mode_all(struct window_pane *);
+int		 window_pane_reset_mode(struct window_pane *);
+int		 window_pane_reset_mode_all(struct window_pane *);
 int		 window_pane_key(struct window_pane *, struct client *,
 		     struct session *, struct winlink *, key_code,
 		     struct mouse_event *);
