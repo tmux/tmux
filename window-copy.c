@@ -1,4 +1,4 @@
-/* $OpenBSD: window-copy.c,v 1.460 2026/12/21 09:31:36 nicm Exp $ */
+/* $OpenBSD: window-copy.c,v 1.461 2026/12/27 22:18:48 nicm Exp $ */
 
 /*
  * Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -3256,6 +3256,10 @@ window_copy_cmd_search_incremental(struct window_copy_cmd_state *cs,
 		saved_oy = data->oy;
 	}
 
+	if (*arg0 == '\0') {
+		window_copy_clear_marks(wme);
+		return (WINDOW_COPY_CMD_REDRAW);
+	}
 	prefix = *arg0++;
 	if (data->searchx == -1 || data->searchy == -1) {
 		data->searchx = data->cx;
