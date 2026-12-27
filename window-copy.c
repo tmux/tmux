@@ -7035,7 +7035,11 @@ window_copy_cursor_back_to_indentation(struct window_mode_entry *wme)
 	grid_reader_start(&gr, back_s->grid, px, py);
 	grid_reader_cursor_back_to_indentation(&gr);
 	grid_reader_get_cursor(&gr, &px, &py);
-	window_copy_acquire_cursor_up(wme, hsize, data->oy, oldy, px, py);
+	if (py > hsize + oldy - data->oy) {
+		window_copy_acquire_cursor_down(wme, hsize,
+		    screen_size_y(back_s), data->oy, oldy, px, py, 0);
+	} else
+		window_copy_acquire_cursor_up(wme, hsize, data->oy, oldy, px, py);
 }
 
 static void
