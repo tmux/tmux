@@ -3748,8 +3748,11 @@ server_client_print(struct client *c, int parse, struct evbuffer *evb)
 			msg = &empty;
 		else {
 			msg = EVBUFFER_DATA(evb);
-			if (msg[size - 1] != '\0')
+			if (msg[size - 1] != '\0') {
+				/* Adding may move the data, so get it again. */
 				evbuffer_add(evb, "", 1);
+				msg = EVBUFFER_DATA(evb);
+			}
 		}
 	}
 	log_debug("%s: %s", __func__, msg);
