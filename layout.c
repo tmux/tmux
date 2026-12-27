@@ -2341,8 +2341,11 @@ layout_split_floating_cell(struct layout_cell *lc, struct window *w,
 		}
 	}
 
-	if (new.sx < PANE_MINIMUM || new.sy < PANE_MINIMUM ||
-	    old.sx < PANE_MINIMUM || old.sy < PANE_MINIMUM) {
+	/* Sizes are unsigned, so a negative size is above the maximum. */
+	if (new.sx < PANE_MINIMUM || new.sx > PANE_MAXIMUM ||
+	    new.sy < PANE_MINIMUM || new.sy > PANE_MAXIMUM ||
+	    old.sx < PANE_MINIMUM || old.sx > PANE_MAXIMUM ||
+	    old.sy < PANE_MINIMUM || old.sy > PANE_MAXIMUM) {
 		*cause = xstrdup("no space for a new pane");
 		return (-1);
 	}
