@@ -281,7 +281,7 @@ window_client_draw_info(__unused void *modedata, void *itemdata,
 	char				*expanded;
 
 	ft = format_create_defaults(NULL, c, NULL, NULL, NULL);
-	if (c->tty.term->flags & TERM_INVALIDMS)
+	if (c->tty.term != NULL && (c->tty.term->flags & TERM_INVALIDMS))
 		format_add(ft, "clipboard_invalid", "1");
 	else
 		format_add(ft, "clipboard_invalid", "0");
