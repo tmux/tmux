@@ -67,17 +67,18 @@ append_pending '\033[3'
 append_pending '1'
 finish_pending 'mX'
 
-# Cross allocation boundaries in one unfinished OSC, over separate reads.
-append_pending '\033]999;'
+# Cross allocation boundaries over separate reads. A CSI padded with ignored
+# DEL bytes can stay pending without hitting the five-second OSC timeout.
+append_pending '\033['
 for size in 63 64 65 127 128 129 255 256 257 4095 4096 4097 16384; do
 	length=$(wc -c <"$DIR/pending")
 	awk -v n="$((size - length))" \
-	    'BEGIN { for (i = 0; i < n; i++) printf "x" }' >"$DIR/chunk"
+	    'BEGIN { for (i = 0; i < n; i++) printf "\177" }' >"$DIR/chunk"
 	cat "$DIR/chunk" >>"$DIR/pending"
 	cat "$DIR/chunk" >"$DIR/input"
 	check_pending
 done
-finish_pending '\007'
+finish_pending 'm'
 
 # A new short sequence must not expose bytes from the larger allocation.
 append_pending '\033[4'

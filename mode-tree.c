@@ -1,4 +1,4 @@
-/* $OpenBSD: mode-tree.c,v 1.107 2026/12/08 12:46:09 nicm Exp $ */
+/* $OpenBSD: mode-tree.c,v 1.108 2026/12/28 08:52:32 nicm Exp $ */
 
 /*
  * Copyright (c) 2017 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -637,7 +637,9 @@ mode_tree_set_height(struct mode_tree_data *mtd)
 	if (mtd->heightcb != NULL) {
 		height = mtd->heightcb(mtd, screen_size_y(s));
 		if (height < screen_size_y(s))
-		    mtd->height = screen_size_y(s) - height;
+			mtd->height = screen_size_y(s) - height;
+		else
+			mtd->height = screen_size_y(s);
 	} else {
 		if (mtd->preview == MODE_TREE_PREVIEW_NORMAL) {
 			mtd->height = (screen_size_y(s) / 3) * 2;
@@ -654,7 +656,7 @@ mode_tree_set_height(struct mode_tree_data *mtd)
 		} else
 			mtd->height = screen_size_y(s);
 	}
-	if (screen_size_y(s) - mtd->height < 2)
+	if (mtd->height < 2 || screen_size_y(s) - mtd->height < 2)
 		mtd->height = screen_size_y(s);
 }
 

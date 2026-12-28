@@ -321,6 +321,18 @@ test_format "#{w:@greek}" "3"
 test_format "#{n:@cjk}" "6"
 test_format "#{w:@cjk}" "4"
 
+# Invalid UTF-8 lead bytes are skipped one byte at a time by format_width,
+# format_trim_left, format_trim_right and fuzzy_match alike.
+$TMUX set -g @badutf8 "$(printf '\360abcde')" || exit 1
+$TMUX set -g @badstyle "$(printf '\302#[fg=red]hi')" || exit 1
+test_format "#{w:@badutf8}" "5"
+test_format "#{=3:@badutf8}" "abc"
+test_format "#{=-3:@badutf8}" "cde"
+test_format "#{m/p:e,#{@badutf8}}" "4"
+test_format "#{w:@badstyle}" "2"
+test_format "#{=1:@badstyle}" "#[fg=red]h"
+test_format "#{=-1:@badstyle}" "#[fg=red]i"
+
 
 # --- basename and dirname ------------------------------------------------
 

@@ -1,4 +1,4 @@
-/* $OpenBSD: cmd-capture-pane.c,v 1.74 2026/12/14 07:58:36 nicm Exp $ */
+/* $OpenBSD: cmd-capture-pane.c,v 1.75 2026/12/27 23:08:40 nicm Exp $ */
 
 /*
  * Copyright (c) 2009 Jonathan Alvarado <radobobo@users.sourceforge.net>
@@ -431,7 +431,8 @@ cmd_capture_pane_exec(struct cmd *self, struct cmdq_item *item)
 				return (CMD_RETURN_ERROR);
 			}
 		}
-		window_pane_reset_mode_all(wp);
+		if (window_pane_reset_mode_all(wp) == -1)
+			return (CMD_RETURN_NORMAL);
 		if (lines == 0) {
 			grid_view_clear(gd, 0, 0, gd->sx, sy, 8);
 			wp->base.cx = wp->base.cy = 0;

@@ -1,4 +1,4 @@
-/* $OpenBSD: cmd-copy-mode.c,v 1.57 2026/12/21 20:55:39 nicm Exp $ */
+/* $OpenBSD: cmd-copy-mode.c,v 1.58 2026/12/27 23:17:10 nicm Exp $ */
 
 /*
  * Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -67,6 +67,14 @@ cmd_copy_mode_exec(struct cmd *self, struct cmdq_item *item)
 	struct window_pane	*wp = target->wp, *swp;
 	u_int			 tty_ox, tty_oy, tty_sx, tty_sy;
 	int			 line_numbers, r;
+
+	if (args_has(args, 'k') &&
+	    c != NULL &&
+	    (c->flags & CLIENT_READONLY) &&
+	    cmdq_running(NULL) != item) {
+		cmdq_error(item, "client is read-only");
+		return (CMD_RETURN_ERROR);
+	}
 
 	if (args_has(args, 'q')) {
 		window_pane_reset_mode_all(wp);
