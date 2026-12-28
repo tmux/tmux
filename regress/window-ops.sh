@@ -183,6 +183,19 @@ check_ok kill-window -t W:w9k
 check_ok move-window -r -t W:
 check_windows W '0:w0 1:w1 2:w2 3:w3'
 
+# -S with -a or -b inserts next to the current window if there is no existing
+# window with the name.
+check_ok select-window -t W:1
+check_ok new-window -S -d -a -t W: -n wSa
+check_windows W '0:w0 1:w1 2:wSa 3:w2 4:w3'
+check_ok kill-window -t W:wSa
+check_ok move-window -r -t W:
+check_ok new-window -S -d -b -t W: -n wSb
+check_windows W '0:w0 1:wSb 2:w1 3:w2 4:w3'
+check_ok kill-window -t W:wSb
+check_ok move-window -r -t W:
+check_windows W '0:w0 1:w1 2:w2 3:w3'
+
 # ---------------------------------------------------------------------------
 # move-window.
 
