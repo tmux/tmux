@@ -2666,11 +2666,12 @@ layout_unzoomed_copy(struct window *w)
 	preview.layout_root = layout_copy_cells(w->layout_root, NULL);
 	cells = layout_zoomed_tiled_cells(w, &n);
 	for (i = 0; i < n; i++) {
-		if (cells[i]->wp->flags & PANE_HIDDEN)
-			continue;
 		lc = layout_find_pane_cell(preview.layout_root, cells[i]->wp);
 		layout_insert_tiled_cell(&preview, lc);
-		lc->flags &= ~LAYOUT_CELL_ZOOMEDTILED;
+
+		/* Keep hidden tiles in the unzoomed layout. */
+		if (~cells[i]->wp->flags & PANE_HIDDEN)
+			lc->flags &= ~LAYOUT_CELL_ZOOMEDTILED;
 	}
 	free(cells);
 	TAILQ_FOREACH(wp, &w->panes, entry) {

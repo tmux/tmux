@@ -315,9 +315,15 @@ char *
 layout_dump_window(struct window *w, int flags)
 {
 	struct layout_cell	*root = w->layout_root;
+	struct window_pane	*wp;
 	char			*layout;
 
-	if (window_zoomed_pane(w) != NULL)
+	/* Hidden zoomed panes also need their normal geometry. */
+	TAILQ_FOREACH(wp, &w->panes, entry) {
+		if (wp->flags & PANE_ZOOMED)
+			break;
+	}
+	if (wp != NULL)
 		root = layout_unzoomed_copy(w);
 	layout = layout_dump(w, root, flags);
 	if (root != w->layout_root)
@@ -795,8 +801,7 @@ layout_apply(struct window *w, struct layout_parse_ctx *pctx)
 	/* Restore floating panes before reusing them for version 1. */
 	was_zoomed = (window_zoomed_pane(w) != NULL);
 	if (pctx->version == 1) {
-		if (was_zoomed)
-			window_unzoom(w, 0);
+		window_unzoom(w, 0);
 		TAILQ_FOREACH(wp, &w->panes, entry) {
 			if (!window_pane_is_floating(wp)) {
 				wp->flags &= ~PANE_HIDDEN;
@@ -854,7 +859,7 @@ layout_assign_from_ctx(struct window *w, struct layout_parse_ctx *pctx)
 	for (i = 0; i < pctx->size; i++) {
 		lc = pctx->cctxs[i].lc;
 		layout_make_leaf(lc, wp);
-		if (pctx->cctxs[i].hidden) {
+		if (pctx->cctxs[i].hidden && pctx->cctxs[i].zoom_index == -1) {
 			if (pctx->cctxs[i].zindex == INT_MAX)
 				lc->flags &= ~LAYOUT_CELL_FLOATING;
 			window_record_hidden_pane(wp);
@@ -1275,8 +1280,8 @@ layout_parse_json_layout(struct json_node *node, struct layout_cell *lcparent,
 				goto fail;
 			hidden = boolean;
 
-			/* Exclude hidden tiled panes from size checks. */
-			if (hidden)
+			/* Zoomed tiles still occupy space here. */
+			if (hidden && zoom_index == -1)
 				lc->flags |= LAYOUT_CELL_FLOATING;
 		}
 
@@ -1410,6 +1415,8 @@ layout_parse_apply_ctx(struct window *w, struct layout_parse_ctx *pctx)
 			continue;
 		order = cctx->lc->zoom_order;
 		window_zoom_place(cctx->lc->wp);
+		if (cctx->hidden)
+			window_record_hidden_pane(cctx->lc->wp);
 		if (cctx->lc->flags & LAYOUT_CELL_ZOOMEDTILED) {
 			if (order <= last_order || order > UINT_MAX - pctx->size)
 				order = last_order + 1;
