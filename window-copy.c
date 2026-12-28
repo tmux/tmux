@@ -1858,6 +1858,9 @@ window_copy_cmd_scroll_to_mouse(struct window_copy_cmd_state *cs)
 	int				 scroll_exit = args_has(cs->wargs, 'e');
 	u_int				 tty_ox, tty_oy, tty_sx, tty_sy;
 
+	if (c == NULL || m == NULL)
+		return (WINDOW_COPY_CMD_NOTHING);
+
 	tty_window_offset(&c->tty, &tty_ox, &tty_oy, &tty_sx, &tty_sy);
 	window_copy_scroll(wp, c->tty.mouse_slider_mpos, m->y, tty_oy,
 	    scroll_exit);
