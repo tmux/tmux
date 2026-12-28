@@ -382,6 +382,19 @@ sixel_parse_attributes(struct sixel_image *si, const char *cp, const char *end)
 	return (last);
 }
 
+/* Parse a parameter in a list, which is zero if empty. */
+static int
+sixel_parse_param(const char *cp, const char *last, char **endptr,
+    u_int *value)
+{
+	if (cp == last || *cp == ';') {
+		*endptr = (char *)cp;
+		*value = 0;
+		return (0);
+	}
+	return (sixel_parse_number(cp, endptr, value));
+}
+
 /* Parse a SIXEL colour register sequence. */
 static const char *
 sixel_parse_colour(struct sixel_image *si, const char *cp, const char *end)
@@ -417,7 +430,7 @@ sixel_parse_colour(struct sixel_image *si, const char *cp, const char *end)
 		log_debug("%s: missing ;", __func__);
 		return (NULL);
 	}
-	if (sixel_parse_number(endptr + 1, &endptr, &c1) != 0) {
+	if (sixel_parse_param(endptr + 1, last, &endptr, &c1) != 0) {
 		log_debug("%s: invalid number", __func__);
 		return (NULL);
 	}
@@ -425,7 +438,7 @@ sixel_parse_colour(struct sixel_image *si, const char *cp, const char *end)
 		log_debug("%s: missing ;", __func__);
 		return (NULL);
 	}
-	if (sixel_parse_number(endptr + 1, &endptr, &c2) != 0) {
+	if (sixel_parse_param(endptr + 1, last, &endptr, &c2) != 0) {
 		log_debug("%s: invalid number", __func__);
 		return (NULL);
 	}
@@ -433,7 +446,7 @@ sixel_parse_colour(struct sixel_image *si, const char *cp, const char *end)
 		log_debug("%s: missing ;", __func__);
 		return (NULL);
 	}
-	if (sixel_parse_number(endptr + 1, &endptr, &c3) != 0) {
+	if (sixel_parse_param(endptr + 1, last, &endptr, &c3) != 0) {
 		log_debug("%s: invalid number", __func__);
 		return (NULL);
 	}
