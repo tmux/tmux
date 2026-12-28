@@ -1,4 +1,4 @@
-/* $OpenBSD: tty-keys.c,v 1.233 2026/12/21 12:35:59 nicm Exp $ */
+/* $OpenBSD: tty-keys.c,v 1.234 2026/12/28 09:25:37 nicm Exp $ */
 
 /*
  * Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -1300,6 +1300,10 @@ tty_keys_mouse(struct tty *tty, const char *buf, size_t len, size_t *size,
 		/* Check and return the mouse input. */
 		if (x < 1 || y < 1)
 			return (-2);
+		if (x > tty->sx)
+			x = tty->sx;
+		if (y > tty->sy)
+			y = tty->sy;
 		x--;
 		y--;
 		b = sgr_b;
