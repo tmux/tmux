@@ -1307,6 +1307,10 @@ tty_keys_mouse(struct tty *tty, const char *buf, size_t len, size_t *size,
 		/* Check and return the mouse input. */
 		if (x < 1 || y < 1)
 			return (-2);
+		if (x > tty->sx)
+			x = tty->sx;
+		if (y > tty->sy)
+			y = tty->sy;
 		x--;
 		y--;
 		b = sgr_b;
