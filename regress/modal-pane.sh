@@ -198,12 +198,14 @@ under=$($TMUX split-window -PF '#{pane_id}' -t "$p0" 'cat') ||
 	fail "split-window under modal failed"
 must_equal "$(fmt modal:0 '#{pane_id}')" "$modal"
 must_equal "$(fmt "$under" '#{pane_active}')" 0
-must_equal "$(fmt modal:0 '#{window_zoomed_flag}')" 1
+must_equal "$(fmt modal:0 '#{window_zoomed_flag}')" 0
 
 float=$($TMUX new-pane -PF '#{pane_id}' -x 10 -y 4 -X 5 -Y 3 'cat') ||
 	fail "new floating pane under modal failed"
 must_equal "$(fmt modal:0 '#{pane_id}')" "$modal"
 must_equal "$(fmt "$float" '#{pane_active}')" 0
+# Splitting restored the tiled pane. Zoom the pane again beneath the modal pane.
+check_ok resize-pane -Z -t "$p0"
 must_equal "$(fmt modal:0 '#{window_zoomed_flag}')" 1
 
 check_ok new-window -d -t modal: -n other 'cat'

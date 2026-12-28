@@ -70,7 +70,9 @@ wait_format "$p0" '#{window_zoomed_flag}' '1'
 wait_format "$p0" '#{pane_unzoomed_width}x#{pane_unzoomed_height}' \
     "$p0_size"
 wait_capture "P0:$p0_size"
-wait_capture "P1:$p1_size"
+p1_expanded=$($TMUX display-message -p -t "$p1" \
+    '#{pane_unzoomed_width}x#{pane_unzoomed_height}')
+wait_capture "P1:$p1_expanded"
 $TMUX send-keys -t "$p0" q || fail "exit panes mode failed"
 wait_format "$p0" '#{pane_in_mode}' '0'
 wait_format "$p0" '#{window_zoomed_flag}' '0'
@@ -92,7 +94,9 @@ wait_format "$p0" '#{window_zoomed_flag}' '1'
 wait_format "$p0" '#{pane_unzoomed_width}x#{pane_unzoomed_height}' \
     "$p0_size"
 wait_capture "S0:$p0_size"
-wait_capture "S1:$p1_size"
+p1_expanded=$($TMUX display-message -p -t "$p1" \
+    '#{pane_unzoomed_width}x#{pane_unzoomed_height}')
+wait_capture "S1:$p1_expanded"
 $TMUX send-keys -t "$p0" q || fail "exit scrollbar panes mode failed"
 wait_format "$p0" '#{pane_in_mode}' '0'
 $TMUX set -w -t m:0 pane-scrollbars off ||
@@ -231,7 +235,9 @@ $TMUX display-panes -d 0 -t "$p0" || fail "display-panes status failed"
 wait_format "$p0" '#{pane_mode}' 'panes-mode'
 wait_capture 'STATUS-TOP'
 wait_capture "T0:$status_p0_size"
-wait_capture "T1:$status_p1_size"
+status_p1_expanded=$($TMUX display-message -p -t "$p1" \
+    '#{pane_unzoomed_width}x#{pane_unzoomed_height}')
+wait_capture "T1:$status_p1_expanded"
 CAPTURED=$(capture)
 first=$(printf '%s\n' "$CAPTURED" | sed -n '1p')
 second=$(printf '%s\n' "$CAPTURED" | sed -n '2p')
@@ -321,8 +327,6 @@ for axis in h v; do
 		wait_capture BODY1
 		op0_size=$($TMUX display-message -p -t "$op0" \
 		    '#{pane_width}x#{pane_height}')
-		op1_size=$($TMUX display-message -p -t "$op1" \
-		    '#{pane_width}x#{pane_height}')
 		$TMUX set -w display-panes-format \
 		    'O#{pane_index}:#{pane_unzoomed_width}x#{pane_unzoomed_height}' || exit 1
 		for zoom in 0 1; do
@@ -337,6 +341,8 @@ for axis in h v; do
 			# Labels and content must start immediately inside the preview
 			# border, including when a left scrollbar reserved three columns.
 			wait_capture "│O0:$op0_size"
+			op1_size=$($TMUX display-message -p -t "$op1" \
+			    '#{pane_unzoomed_width}x#{pane_unzoomed_height}')
 			wait_capture "│O1:$op1_size"
 			wait_capture '│BODY0'
 			wait_capture '│BODY1'
@@ -354,8 +360,8 @@ for axis in h v; do
 	done
 done
 
-# A single separate pane cannot zoom: its preview fills the area inside the
-# existing border, and leaving the mode must restore that same geometry.
+# A single tiled pane has room for its preview inside its separate border.
+# Leaving the mode must restore the same geometry.
 for type in separate separate-active; do
 	$TMUX new-window -t m: -n single 'printf "TOP\nONLY\n"; exec cat' \; \
 	    resize-window -x 80 -y 24 \; \
