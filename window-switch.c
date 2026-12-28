@@ -1,4 +1,4 @@
-/* $OpenBSD: window-switch.c,v 1.13 2026/12/16 21:30:20 nicm Exp $ */
+/* $OpenBSD: window-switch.c,v 1.14 2026/12/28 10:26:17 nicm Exp $ */
 
 /*
  * Copyright (c) 2026 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -469,7 +469,7 @@ window_switch_init(struct window_mode_entry *wme,
 	if (!args_has(args, 'Z'))
 		data->zoomed = -1;
 	else {
-		data->zoomed = (wp->window->flags & WINDOW_ZOOMED);
+		data->zoomed = (wp->flags & PANE_ZOOMED);
 		if (!data->zoomed && window_zoom(wp) == 0)
 			server_redraw_window(wp->window);
 	}
@@ -517,8 +517,8 @@ window_switch_free(struct window_mode_entry *wme)
 	struct window_switch_modedata	*data = wme->data;
 	u_int				 i;
 
-	if (data->zoomed == 0)
-		server_unzoom_window(wme->wp->window);
+	if (data->zoomed == 0 && window_unzoom_pane(wme->wp, 1) == 0)
+		server_redraw_window(wme->wp->window);
 
 	for (i = 0; i < data->item_size; i++)
 		window_switch_free_item(data->item_list[i]);

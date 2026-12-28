@@ -1,4 +1,4 @@
-/* $OpenBSD: cmd-switch-client.c,v 1.79 2026/12/15 11:13:33 nicm Exp $ */
+/* $OpenBSD: cmd-switch-client.c,v 1.80 2026/12/28 10:26:17 nicm Exp $ */
 
 /*
  * Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -60,7 +60,7 @@ cmd_switch_client_exec(struct cmd *self, struct cmdq_item *item)
 	struct session		*s;
 	struct winlink		*wl;
 	struct window		*w;
-	struct window_pane	*wp;
+	struct window_pane	*wp, *zwp = NULL;
 	const char		*tablename;
 	struct sort_criteria	 sort_crit;
 	uid_t			 uid;
@@ -151,12 +151,14 @@ cmd_switch_client_exec(struct cmd *self, struct cmdq_item *item)
 				visible = 1;
 			else
 				visible = window_pane_is_visible(wp);
-			if (!visible && window_push_zoom(w, 0, Zflag))
-				server_redraw_window(w);
+			if (!visible && Zflag && (~wp->flags & PANE_ZOOMED))
+				zwp = window_zoomed_pane(w);
 			window_redraw_active_switch(w, wp, 1);
-			window_set_active_pane(w, wp, 1);
-			if (!visible && window_pop_zoom(w))
+			if (zwp != NULL) {
+				window_zoom_move(zwp, wp);
 				server_redraw_window(w);
+			}
+			window_set_active_pane(w, wp, 1);
 		}
 		if (wl != NULL) {
 			session_set_current(s, wl);

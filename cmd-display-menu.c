@@ -1,4 +1,4 @@
-/* $OpenBSD: cmd-display-menu.c,v 1.60 2026/12/15 14:44:09 nicm Exp $ */
+/* $OpenBSD: cmd-display-menu.c,v 1.61 2026/12/28 10:26:17 nicm Exp $ */
 
 /*
  * Copyright (c) 2019 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -529,12 +529,9 @@ cmd_display_popup_exec(struct cmd *self, struct cmdq_item *item)
 		lg.yoff++;
 	}
 
-	window_push_zoom(w, 0, 1);
 	lc = layout_floating_pane(w, wp, &lg);
-	if (lc == NULL) {
-		window_pop_zoom(w);
+	if (lc == NULL)
 		goto out;
-	}
 
 	sc.item = item;
 	sc.s = s;
@@ -560,10 +557,8 @@ cmd_display_popup_exec(struct cmd *self, struct cmdq_item *item)
 		cmdq_error(item, "create pane failed: %s", cause);
 		free(cause);
 		cause = NULL;
-		window_pop_zoom(w);
 		goto fail;
 	}
-	window_pop_zoom(w);
 	new_wp->flags |= PANE_CAPTUREALLKEYS;
 	if (!args_has(args, 'E'))
 		new_wp->flags |= PANE_CLOSEONCANCEL;
