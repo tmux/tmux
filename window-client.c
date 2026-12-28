@@ -335,7 +335,7 @@ window_client_draw(void *modedata, void *itemdata,
 	}
 
 	lines = status_line_size(c);
-	if (lines >= sy)
+	if (lines + 2 > sy)
 		lines = 0;
 	if (status_at_line(c) == 0)
 		at = lines;
