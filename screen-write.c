@@ -1,4 +1,4 @@
-/* $OpenBSD: screen-write.c,v 1.333 2026/12/21 08:53:56 nicm Exp $ */
+/* $OpenBSD: screen-write.c,v 1.334 2026/12/28 10:26:17 nicm Exp $ */
 
 /*
  * Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>

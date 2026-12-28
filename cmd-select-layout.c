@@ -1,4 +1,4 @@
-/* $OpenBSD: cmd-select-layout.c,v 1.47 2026/12/14 17:10:56 nicm Exp $ */
+/* $OpenBSD: cmd-select-layout.c,v 1.48 2026/12/28 10:26:17 nicm Exp $ */
 
 /*
  * Copyright (c) 2009 Nicholas Marriott <nicholas.marriott@gmail.com>

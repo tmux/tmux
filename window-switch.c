@@ -1,4 +1,4 @@
-/* $OpenBSD: window-switch.c,v 1.13 2026/12/16 21:30:20 nicm Exp $ */
+/* $OpenBSD: window-switch.c,v 1.14 2026/12/28 10:26:17 nicm Exp $ */
 
 /*
  * Copyright (c) 2026 Nicholas Marriott <nicholas.marriott@gmail.com>

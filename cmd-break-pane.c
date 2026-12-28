@@ -1,4 +1,4 @@
-/* $OpenBSD: cmd-break-pane.c,v 1.83 2026/12/15 14:44:09 nicm Exp $ */
+/* $OpenBSD: cmd-break-pane.c,v 1.84 2026/12/28 10:26:17 nicm Exp $ */
 
 /*
  * Copyright (c) 2009 Nicholas Marriott <nicholas.marriott@gmail.com>

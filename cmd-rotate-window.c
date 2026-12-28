@@ -1,4 +1,4 @@
-/* $OpenBSD: cmd-rotate-window.c,v 1.36 2026/12/14 09:14:24 nicm Exp $ */
+/* $OpenBSD: cmd-rotate-window.c,v 1.37 2026/12/28 10:26:17 nicm Exp $ */
 
 /*
  * Copyright (c) 2009 Nicholas Marriott <nicholas.marriott@gmail.com>

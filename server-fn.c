@@ -1,4 +1,4 @@
-/* $OpenBSD: server-fn.c,v 1.160 2026/12/21 08:45:33 nicm Exp $ */
+/* $OpenBSD: server-fn.c,v 1.161 2026/12/28 10:26:17 nicm Exp $ */
 
 /*
  * Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>

@@ -1,4 +1,4 @@
-/* $OpenBSD: window.c,v 1.410 2026/12/27 23:08:40 nicm Exp $ */
+/* $OpenBSD: window.c,v 1.411 2026/12/28 10:26:17 nicm Exp $ */
 
 /*
  * Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -509,7 +509,6 @@ window_pane_destroy_ready(struct window_pane *wp)
 
 	if (ioctl(wp->fd, FIONREAD, &n) != -1 && n > 0)
 		return (0);
-
 	if (~wp->flags & PANE_EXITED)
 		return (0);
 

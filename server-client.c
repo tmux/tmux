@@ -1,4 +1,4 @@
-/* $OpenBSD: server-client.c,v 1.561 2026/12/27 22:23:36 nicm Exp $ */
+/* $OpenBSD: server-client.c,v 1.562 2026/12/28 10:26:17 nicm Exp $ */
 
 /*
  * Copyright (c) 2009 Nicholas Marriott <nicholas.marriott@gmail.com>

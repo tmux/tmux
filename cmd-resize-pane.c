@@ -1,4 +1,4 @@
-/* $OpenBSD: cmd-resize-pane.c,v 1.77 2026/12/15 11:13:33 nicm Exp $ */
+/* $OpenBSD: cmd-resize-pane.c,v 1.78 2026/12/28 10:26:17 nicm Exp $ */
 
 /*
  * Copyright (c) 2009 Nicholas Marriott <nicholas.marriott@gmail.com>

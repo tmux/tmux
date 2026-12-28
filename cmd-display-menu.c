@@ -1,4 +1,4 @@
-/* $OpenBSD: cmd-display-menu.c,v 1.60 2026/12/15 14:44:09 nicm Exp $ */
+/* $OpenBSD: cmd-display-menu.c,v 1.61 2026/12/28 10:26:17 nicm Exp $ */
 
 /*
  * Copyright (c) 2019 Nicholas Marriott <nicholas.marriott@gmail.com>

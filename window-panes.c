@@ -1,4 +1,4 @@
-/* $OpenBSD: window-panes.c,v 1.9 2026/11/25 11:21:08 nicm Exp $ */
+/* $OpenBSD: window-panes.c,v 1.10 2026/12/28 10:26:17 nicm Exp $ */
 
 /*
  * Copyright (c) 2026 Nicholas Marriott <nicholas.marriott@gmail.com>

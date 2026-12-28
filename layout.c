@@ -1,4 +1,4 @@
-/* $OpenBSD: layout.c,v 1.118 2026/12/22 08:55:21 nicm Exp $ */
+/* $OpenBSD: layout.c,v 1.119 2026/12/28 10:26:17 nicm Exp $ */
 
 /*
  * Copyright (c) 2009 Nicholas Marriott <nicholas.marriott@gmail.com>

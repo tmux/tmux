@@ -1,4 +1,4 @@
-/* $OpenBSD: mode-tree.c,v 1.108 2026/12/28 08:52:32 nicm Exp $ */
+/* $OpenBSD: mode-tree.c,v 1.109 2026/12/28 10:26:17 nicm Exp $ */
 
 /*
  * Copyright (c) 2017 Nicholas Marriott <nicholas.marriott@gmail.com>

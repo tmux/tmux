@@ -1,4 +1,4 @@
-/* $OpenBSD: cmd-join-pane.c,v 1.88 2026/12/18 10:49:01 nicm Exp $ */
+/* $OpenBSD: cmd-join-pane.c,v 1.89 2026/12/28 10:26:17 nicm Exp $ */
 
 /*
  * Copyright (c) 2011 George Nachman <tmux@georgester.com>

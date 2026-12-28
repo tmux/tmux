@@ -1,4 +1,4 @@
-/* $OpenBSD: spawn.c,v 1.64 2026/12/27 23:08:40 nicm Exp $ */
+/* $OpenBSD: spawn.c,v 1.65 2026/12/28 10:26:17 nicm Exp $ */
 
 /*
  * Copyright (c) 2019 Nicholas Marriott <nicholas.marriott@gmail.com>

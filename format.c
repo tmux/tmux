@@ -1,4 +1,4 @@
-/* $OpenBSD: format.c,v 1.447 2026/12/21 08:30:24 nicm Exp $ */
+/* $OpenBSD: format.c,v 1.448 2026/12/28 10:26:17 nicm Exp $ */
 
 /*
  * Copyright (c) 2011 Nicholas Marriott <nicholas.marriott@gmail.com>
