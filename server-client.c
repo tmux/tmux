@@ -1,4 +1,4 @@
-/* $OpenBSD: server-client.c,v 1.560 2026/12/21 20:55:39 nicm Exp $ */
+/* $OpenBSD: server-client.c,v 1.561 2026/12/27 22:23:36 nicm Exp $ */
 
 /*
  * Copyright (c) 2009 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -3748,8 +3748,10 @@ server_client_print(struct client *c, int parse, struct evbuffer *evb)
 			msg = &empty;
 		else {
 			msg = EVBUFFER_DATA(evb);
-			if (msg[size - 1] != '\0')
+			if (msg[size - 1] != '\0') {
 				evbuffer_add(evb, "", 1);
+				msg = EVBUFFER_DATA(evb);
+			}
 		}
 	}
 	log_debug("%s: %s", __func__, msg);

@@ -1,4 +1,4 @@
-/* $OpenBSD: spawn.c,v 1.63 2026/12/15 14:44:09 nicm Exp $ */
+/* $OpenBSD: spawn.c,v 1.64 2026/12/27 23:08:40 nicm Exp $ */
 
 /*
  * Copyright (c) 2019 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -327,7 +327,11 @@ spawn_pane(struct spawn_context *sc, char **cause)
 			close(sc->wp0->fd);
 			sc->wp0->fd = -1;
 		}
-		window_pane_reset_mode_all(sc->wp0);
+		if (window_pane_reset_mode_all(sc->wp0) == -1) {
+			xasprintf(cause, "pane killed on mode exit");
+			free(cwd);
+			return (NULL);
+		}
 		window_pane_clear_program_status(sc->wp0, 1);
 		screen_reinit(&sc->wp0->base);
 		if (sc->wp0->ictx != NULL) {
