@@ -66,6 +66,8 @@ cmd_paste_buffer_exec(struct cmd *self, struct cmdq_item *item)
 	size_t			 seplen, bufsize, len;
 	int			 bracket = args_has(args, 'p');
 
+	if ((wp->flags & PANE_HIDDEN) && !args_has(args, 't'))
+		return (CMD_RETURN_NORMAL);
 	if (window_pane_exited(wp)) {
 		cmdq_error(item, "target pane has exited");
 		return (CMD_RETURN_ERROR);

@@ -1727,7 +1727,7 @@ struct layout_cell {
 
 	struct layout_geometry	 g;
 	struct layout_geometry	 fg;
-	uint64_t		 hidden_point;
+	uint64_t		 hidden_point;	/* hide order, zero if unset */
 	struct layout_saved	 saved;
 	u_int			 generation;
 	u_int			 zoom_order;

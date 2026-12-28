@@ -4149,14 +4149,20 @@ Zooming or unzooming a hidden pane leaves it hidden.
 hides the target pane.
 If it is already hidden, this does nothing.
 Moving to the next or previous pane skips hidden panes.
-A hidden tiled pane gives its space to a neighbour.
 Hiding a pane preserves its floating or zoomed state.
 Restoring a tiled pane follows the same allocation rules as unzooming it.
-Hiding the active pane selects the visible pane at the front of the stacking
-order, if one remains.
+Hiding the active pane selects the same pane as closing it would,
+preferring the previously active visible pane.
 All panes may be hidden, leaving the window background visible.
 Key bindings remain available, but typing and pasting in the client send
 no input to the hidden panes.
+.Ic send\-keys ,
+.Ic send\-prefix
+and
+.Ic paste\-buffer
+require an explicit
+.Fl t
+to send input to a hidden pane.
 Modal panes cannot be hidden.
 Selecting a hidden pane unhides it.
 .Fl H
@@ -4423,11 +4429,6 @@ Splitting a hidden pane normally unhides it.
 If the target is hidden and
 .Fl d
 is given, both panes remain hidden and focus is unchanged.
-Use
-.Fl P
-and
-.Fl F
-to print the new pane's ID for a later command.
 Splitting a floating pane creates another floating pane beside it, reducing
 their sizes if necessary to fit.
 .Fl Z
@@ -6931,9 +6932,7 @@ Set the format in which the window pane is displayed in the status line window
 pane list.
 With the default mouse bindings, clicking an inactive pane's entry selects it
 and unhides it if necessary.
-Clicking the active visible pane's entry hides it and selects the visible pane
-at the front of the stacking order.
-This works for both separate single clicks and rapid successive clicks.
+Clicking the active visible pane's entry hides it.
 See the
 .Sx FORMATS
 and

@@ -1,6 +1,6 @@
 #!/bin/sh
 
-# Hide and show are separate operations, with explicit targets or hide history.
+# Hide and unhide panes by target or in reverse order of hiding.
 
 PATH=/bin:/usr/bin
 TERM=screen
@@ -45,7 +45,7 @@ run resize-pane -H
 check "$X" '#{pane_hidden_flag}:#{pane_active}' 0:1
 check "$B" '#{pane_hidden_flag}' 1
 
-# An explicit show restores that target, regardless of the history order.
+# An explicit target takes precedence over the hide history.
 run resize-pane -h -t "$X"
 run resize-pane -H -t "$B"
 check "$B" '#{pane_hidden_flag}:#{pane_active}' 0:1
@@ -55,7 +55,7 @@ check "$B" '#{pane_hidden_flag}:#{pane_active}' 0:1
 run resize-pane -H
 check "$X" '#{pane_hidden_flag}:#{pane_active}' 0:1
 
-# Detached shows neither change focus nor consume another pane's history.
+# Unhiding with -d preserves focus and the order of the other hidden panes.
 run resize-pane -h -t "$B"
 run resize-pane -h -t "$X"
 run select-pane -t "$A"
@@ -66,7 +66,7 @@ run resize-pane -dH
 check "$X" '#{pane_hidden_flag}:#{pane_active}' 0:0
 check "$A" '#{pane_active}' 1
 
-# With no target, hide applies to the active pane; show walks the history.
+# With no target, -h hides the active pane and -H restores it.
 run resize-pane -h
 check "$A" '#{pane_hidden_flag}' 1
 run resize-pane -H
@@ -83,7 +83,7 @@ run resize-pane -h -t "$B"
 run unhide-pane
 check "$B" '#{pane_hidden_flag}:#{pane_active}' 0:1
 
-# Selection has no separate history-unhide flag.
+# The hide and unhide flags belong to resize-pane.
 for flag in -h -H; do
 	if $TMUX select-pane "$flag" >/dev/null 2>&1; then
 		fail "select-pane unexpectedly accepted $flag"

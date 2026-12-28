@@ -28,11 +28,13 @@ TERM=screen
 SOCK=testA$$
 RUN=0
 
+# Run a command on the server for this case.
 tm()
 {
 	$TEST_TMUX -L"$SOCK$RUN" -f/dev/null "$@"
 }
 
+# Stop the server for this case.
 cleanup()
 {
 	tm kill-server >/dev/null 2>&1
@@ -44,8 +46,8 @@ FMT='#{pane_id} #{pane_floating_flag} #{pane_zoomed_flag} '
 FMT=$FMT'#{pane_hidden_flag} #{pane_active} #{pane_width} '
 FMT=$FMT'#{pane_height} #{window_zoomed_flag}'
 
-# The oracle. The state before is on lines starting B and the state after on
-# lines starting A: id floating zoomed hidden active width height window_zoomed.
+# Lines starting with B and A contain the pane formats above before and
+# after each command.
 # op is the operation, tgt the target pane and rc the command exit status.
 # mode is "setup" to check that the start state was made as wanted, with want
 # holding floating, zoomed and hidden for each pane in order.

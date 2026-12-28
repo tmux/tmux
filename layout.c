@@ -261,8 +261,10 @@ layout_make_node(struct layout_cell *lc, enum layout_type type)
 int
 layout_cell_is_tiled(struct layout_cell *lc)
 {
-	if (lc->type != LAYOUT_WINDOWPANE || (lc->flags & LAYOUT_CELL_FLOATING))
+	if (lc->type != LAYOUT_WINDOWPANE ||
+	    (lc->flags & LAYOUT_CELL_FLOATING)) {
 		return (0);
+	}
 
 	/* A zoomed pane may be temporarily tiled while unzooming another. */
 	if ((lc->flags & LAYOUT_CELL_ZOOMEDTILED) || lc->wp == NULL)
@@ -2536,6 +2538,8 @@ layout_insert_tiled_cell(struct window *w, struct layout_cell *lc)
 {
 	struct layout_cell	*root;
 
+	/* Exclude the returning cell while finding space for it. */
+	lc->flags |= LAYOUT_CELL_FLOATING;
 	layout_restore_tiled_cell(w, lc);
 	if (window_border_type_is_separate(w)) {
 		root = layout_fit(w, NULL);

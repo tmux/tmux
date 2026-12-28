@@ -99,7 +99,7 @@ struct layout_parse_ctx {
 	struct layout_parse_cell_ctx	 *cctxs;
 };
 
-static struct layout_cell	*layout_custom_copy_layout(struct layout_cell *,
+static struct layout_cell	*layout_copy_visible(struct layout_cell *,
 				     int);
 static struct layout_cell	*layout_find_bottomright(struct layout_cell *);
 static u_short			 layout_checksum(const char *);
@@ -320,11 +320,11 @@ layout_dump_window(struct window *w, int flags)
 
 	/* Hidden zoomed panes also need their normal geometry. */
 	TAILQ_FOREACH(wp, &w->panes, entry) {
-		if (wp->flags & PANE_ZOOMED)
+		if (wp->flags & PANE_ZOOMED) {
+			root = layout_unzoomed_copy(w);
 			break;
+		}
 	}
-	if (wp != NULL)
-		root = layout_unzoomed_copy(w);
 	layout = layout_dump(w, root, flags);
 	if (root != w->layout_root)
 		layout_free_cell(root, 0);
@@ -347,11 +347,11 @@ layout_dump_visible(struct window *w, int flags)
 		root = w->layout_root;
 		if (~flags & LAYOUT_CUSTOM_OLD_FORMAT) {
 			TAILQ_FOREACH(wp, &w->panes, entry) {
-				if (wp->flags & PANE_HIDDEN)
+				if (wp->flags & PANE_HIDDEN) {
+					root = layout_copy_visible(root, 1);
 					break;
+				}
 			}
-			if (wp != NULL)
-				root = layout_custom_copy_layout(root, 1);
 		}
 		out = layout_dump(w, root, flags);
 		if (root != w->layout_root)
@@ -538,7 +538,7 @@ layout_append_v1(struct layout_cell *lc, struct layout_string *ls)
 
 /* Copy visible cells, omitting floating panes for legacy layouts. */
 static struct layout_cell *
-layout_custom_copy_layout(struct layout_cell *lc, int with_floating)
+layout_copy_visible(struct layout_cell *lc, int with_floating)
 {
 	struct layout_cell	*lcchild, *lcnewchild, *lconly;
 	struct layout_cell	*lcnew;
@@ -564,7 +564,7 @@ layout_custom_copy_layout(struct layout_cell *lc, int with_floating)
 	case LAYOUT_TOPBOTTOM:
 	case LAYOUT_LEFTRIGHT:
 		TAILQ_FOREACH(lcchild, &lc->cells, entry) {
-			lcnewchild = layout_custom_copy_layout(lcchild,
+			lcnewchild = layout_copy_visible(lcchild,
 			    with_floating);
 			if (lcnewchild == NULL)
 				continue;
@@ -595,7 +595,7 @@ layout_custom_create_compat(struct layout_cell *lcroot)
 {
 	struct layout_cell	*lccompat;
 
-	lccompat = layout_custom_copy_layout(lcroot, 0);
+	lccompat = layout_copy_visible(lcroot, 0);
 	if (lccompat != NULL && layout_cell_is_tiled(lccompat)) {
 		lccompat->g.xoff = 0;
 		lccompat->g.yoff = 0;
@@ -814,10 +814,8 @@ layout_apply(struct window *w, struct layout_parse_ctx *pctx)
 		}
 	} else {
 		/* Version 2 specifies which panes to zoom in the new layout. */
-		TAILQ_FOREACH(wp, &w->panes, entry) {
-			wp->flags &= ~PANE_ZOOMED;
-			wp->flags &= ~PANE_HIDDEN;
-		}
+		TAILQ_FOREACH(wp, &w->panes, entry)
+			wp->flags &= ~(PANE_ZOOMED|PANE_HIDDEN);
 	}
 
 	/* Destroy the old layout and swap to the new. */
@@ -851,17 +849,19 @@ layout_apply(struct window *w, struct layout_parse_ctx *pctx)
 static void
 layout_assign_from_ctx(struct window *w, struct layout_parse_ctx *pctx)
 {
-	struct layout_cell	*lc;
-	struct window_pane	*wp;
-	int			 i;
+	struct layout_parse_cell_ctx	*cctx;
+	struct window_pane		*wp;
+	int				 i;
 
 	wp = TAILQ_FIRST(&w->panes);
 	for (i = 0; i < pctx->size; i++) {
-		lc = pctx->cctxs[i].lc;
-		layout_make_leaf(lc, wp);
-		if (pctx->cctxs[i].hidden && pctx->cctxs[i].zoom_index == -1) {
-			if (pctx->cctxs[i].zindex == INT_MAX)
-				lc->flags &= ~LAYOUT_CELL_FLOATING;
+		cctx = &pctx->cctxs[i];
+		layout_make_leaf(cctx->lc, wp);
+
+		/* Hide zoomed panes later, after restoring the zoom order. */
+		if (cctx->hidden && cctx->zoom_index == -1) {
+			if (cctx->zindex == INT_MAX)
+				cctx->lc->flags &= ~LAYOUT_CELL_FLOATING;
 			window_record_hidden_pane(wp);
 		}
 		wp = TAILQ_NEXT(wp, entry);
@@ -1181,7 +1181,7 @@ layout_parse_json_layout(struct json_node *node, struct layout_cell *lcparent,
 	int64_t			  num;
 	char			**cause = pctx->cause;
 	int			  boolean, index, zindex, active = -1;
-	int			  last = -1, zoom_index, hidden;
+	int			  last = -1, zoom_index, hidden = 0;
 
 	if (json_find_string(node, "t", &str, cause) != 0)
 		goto fail;
@@ -1274,13 +1274,12 @@ layout_parse_json_layout(struct json_node *node, struct layout_cell *lcparent,
 		if (layout_parse_zoom(node, lc, &zoom_index, cause) != 0)
 			goto fail;
 
-		hidden = 0;
 		if (json_find(node, "H") != NULL) {
 			if (json_find_boolean(node, "H", &boolean, cause) != 0)
 				goto fail;
 			hidden = boolean;
 
-			/* Zoomed tiles still occupy space here. */
+			/* Check tile sizes before applying zooms. */
 			if (hidden && zoom_index == -1)
 				lc->flags |= LAYOUT_CELL_FLOATING;
 		}
@@ -1442,7 +1441,7 @@ layout_parse_apply_ctx(struct window *w, struct layout_parse_ctx *pctx)
 	}
 	window_fix_pane_zindex(w);
 
-	/* Set the active pane. */
+	/* Find the saved active pane. */
 	for (i = 0; i < pctx->size; i++) {
 		cctx = &pctx->cctxs[i];
 		if (cctx->active == 1) {

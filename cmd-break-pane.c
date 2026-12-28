@@ -127,7 +127,6 @@ cmd_break_pane_exec(struct cmd *self, struct cmdq_item *item)
 			return (CMD_RETURN_ERROR);
 	}
 	if (window_count_panes(w, 1) == 1) {
-		window_unhide_pane(wp);
 		if (server_link_window(src_s, wl, dst_s, idx, 0,
 		    !args_has(args, 'd'), &cause) != 0) {
 			cmdq_error(item, "%s", cause);
@@ -136,6 +135,7 @@ cmd_break_pane_exec(struct cmd *self, struct cmdq_item *item)
 		}
 		if (wp->flags & PANE_ZOOMED)
 			window_unzoom_pane(wp, 1);
+		window_unhide_pane(wp);
 		if (name != NULL) {
 			window_set_name(w, name, 0);
 			options_set_number(w->options, "automatic-rename", 0);

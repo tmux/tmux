@@ -84,7 +84,8 @@ check "$A" '#{pane_active}' 1
 
 # Floating and zoomed panes keep their placement while hidden.
 $TMUX resize-pane -Z -t "$A" || exit 1
-F=$($TMUX new-pane -PF '#{pane_id}' -x 32 -y 8 -X 10 -Y 5 'sleep 180') || exit 1
+F=$($TMUX new-pane -PF '#{pane_id}' -x 32 -y 8 -X 10 -Y 5 'sleep 180') ||
+    exit 1
 $TMUX select-pane -t "$F" -T float-F || exit 1
 click_hide float-F
 check "$F" '#{pane_hidden_flag}:#{pane_floating_flag}' 1:1

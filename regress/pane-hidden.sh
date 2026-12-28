@@ -22,12 +22,14 @@ $TMUX kill-server 2>/dev/null
 trap '$TMUX kill-server 2>/dev/null' 0
 trap 'exit 1' 1 2 15
 
+# Report the failure and stop the test.
 fail()
 {
 	echo "$*" >&2
 	exit 1
 }
 
+# Run a tmux command and require success.
 run()
 {
 	$TMUX "$@" || fail "failed: $*"
@@ -66,6 +68,7 @@ same_layout()
 	[ "$got" = "$layout" ] || fail "layout changed: $got, expected $layout"
 }
 
+# Start a fresh window with two tiled panes.
 reset()
 {
 	stop_server $TMUX || exit 1
@@ -96,6 +99,14 @@ same_layout "$A"
 run resize-pane -h -t "$B"
 check "$A" '#{pane_active}' 1
 
+# Prefer the last visible pane even when a float is above it.
+reset
+X=$(run new-pane -dPF '#{pane_id}' '') || exit 1
+run select-pane -t "$B"
+run resize-pane -h
+check "$A" '#{pane_active}' 1
+check "$X" '#{pane_active}' 0
+
 # Next and previous skip hidden panes.
 reset
 C=$(run split-window -dPF '#{pane_id}') || exit 1
@@ -105,6 +116,18 @@ run select-pane -t :.+
 check "$C" '#{pane_active}' 1
 run select-pane -t :.-
 check "$A" '#{pane_active}' 1
+
+# Relative targets cannot select a hidden pane when all are hidden.
+run resize-pane -h -t "$A"
+run resize-pane -h -t "$C"
+for target in :.+ :.- :.+1 :.-1; do
+	$TMUX select-pane -t "$target" 2>/dev/null || :
+	for p in "$A" "$B" "$C"; do
+		hidden "$p" 1
+	done
+done
+run resize-pane -H
+check "$C" '#{pane_active}:#{pane_hidden_flag}' 1:0
 
 # Every tiled pane can be hidden and shown again.
 reset
@@ -443,6 +466,26 @@ hidden "$X" 1
 run resize-pane -H -t "$X"
 check "$X" '#{pane_width}' 18
 
+# Report transitions only when the visible zoom state changes.
+reset
+run set-hook -g window-zoomed 'set -g @zoom zoomed'
+run set-hook -g window-unzoomed 'set -g @zoom unzoomed'
+run resize-pane -Z -t "$A"
+run resize-pane -Z -t "$B"
+run set -g @zoom unchanged
+run resize-pane -h -t "$B"
+check "$A" '#{@zoom}' unchanged
+run resize-pane -h -t "$A"
+check "$A" '#{@zoom}' unzoomed
+run resize-pane -H -t "$B"
+check "$B" '#{@zoom}' zoomed
+run resize-pane -h -t "$B"
+run set -g @zoom unchanged
+run kill-pane -t "$A"
+check "$B" '#{@zoom}' unchanged
+run select-layout tiled
+check "$B" '#{@zoom}' unchanged
+
 # A later hidden zoom participates in restoring an earlier tiled zoom.
 reset
 C=$(run split-window -dPF '#{pane_id}' -t "$B") || exit 1
@@ -593,20 +636,15 @@ run select-pane -L -t "$A"
 check "$A" '#{pane_active}' 1
 hidden "$X" 1
 
-# Mixed vertical and horizontal splits, including three or more panes side by
-# side. Hiding and showing each pane puts every pane back where it was. Hiding
-# several panes and showing them again in the reverse order they were hidden
-# leaves every pane within two cells of where it was. In the same order the
-# panes have the wrong neighbours when shown so their sizes cannot be exact,
-# but every pane must be back, tiled and not squeezed. Floating panes, including
-# ones that were never tiled, are part of this: they are not moved by hiding
-# other panes and tile somewhere in the layout without squeezing it.
-#
-# geom: id, left, top, width and height of every pane, sorted by id.
+# Check nested splits in both directions. Restoring panes in reverse order
+# should recover their sizes within two cells. Restoring them in another
+# order can change their neighbours, but each pane must remain usable.
+
+# List pane positions and sizes in pane ID order.
 geom()
 {
 	run list-panes -F \
-	    '#{pane_id} #{pane_left} #{pane_top} #{pane_width} #{pane_height}' |
+	    '#D #{pane_left} #{pane_top} #{pane_width} #{pane_height}' |
 	    sort
 }
 
@@ -663,6 +701,7 @@ build()
 	done
 }
 
+# Check pane restoration for one sequence of splits.
 mixed()
 {
 	name=$1

@@ -179,7 +179,6 @@ cmd_split_window_exec(struct cmd *self, struct cmdq_item *item)
 		layout = &preview;
 		if (hidden && !unzoom && !is_floating) {
 			lc = layout_find_pane_cell(layout->layout_root, wp);
-			lc->flags |= LAYOUT_CELL_FLOATING;
 			layout_insert_tiled_cell(layout, lc);
 			layout_fix_offsets(layout);
 		}

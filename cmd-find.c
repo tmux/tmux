@@ -660,8 +660,9 @@ cmd_find_get_pane_with_window(struct cmd_find_state *fs, const char *pane)
 			fs->wp = window_pane_next_by_number(fs->w, wp, n);
 		else
 			fs->wp = window_pane_previous_by_number(fs->w, wp, n);
-		if (fs->wp != NULL)
-			return (0);
+		if (fs->wp == NULL)
+			return (-1);
+		return (0);
 	}
 
 	/* Get pane by index. */

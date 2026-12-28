@@ -1,7 +1,7 @@
 #!/bin/sh
 
 # Clicking an inactive pane in the second status line selects and unhides it.
-# Clicking the active pane hides it and focuses the exposed top of the stack,
+# Clicking the active pane hides it and returns to the previous pane,
 # whether the clicks are quick or separated by the mouse click timeout.
 
 . ./regress-common.inc
@@ -13,11 +13,14 @@ TERM=screen
 TMUX="$TEST_TMUX -LtestA$$ -f/dev/null"
 TMUX2="$TEST_TMUX -LtestB$$ -f/dev/null"
 
+# Stop the test servers.
 cleanup()
 {
 	$TMUX kill-server >/dev/null 2>&1
 	$TMUX2 kill-server >/dev/null 2>&1
 }
+
+# Report the failure and stop the test.
 fail()
 {
 	echo "$*" >&2
@@ -67,6 +70,8 @@ OUTER=$($TMUX2 list-panes -F '#{pane_id}' | head -1)
 
 # Locate the pane entry in the rendered second status line.
 row=12
+
+# Find the column of the second pane in the status line.
 entry_column()
 {
 	$TMUX2 capture-pane -p -t "$OUTER" |
@@ -89,7 +94,7 @@ check "$b" '#{pane_active}:#{pane_hidden_flag}' '1:0'
 # A separate click after the timeout hides the active pane.
 click $entry_b $row
 check "$b" '#{pane_hidden_flag}:#{pane_active}' '1:0'
-check "$f" '#{pane_active}' 1
+check "$a" '#{pane_active}' 1
 
 # A later single click shows the hidden pane and selects it again.
 click $entry_b $row
@@ -102,7 +107,7 @@ seq=$(printf '\033[<0;%s;%sM\033[<0;%s;%sm' \
 $TMUX2 send-keys -t "$OUTER" -l "$seq$seq" || fail "send-keys failed"
 wait_for_output 1 $TMUX display-message -p -t "$b" '#{pane_hidden_flag}' ||
     fail 'second quick click did not hide the pane'
-check "$f" '#{pane_active}' 1
+check "$a" '#{pane_active}' 1
 click $entry_b $row
 check "$b" '#{pane_hidden_flag}:#{pane_active}' '0:1'
 
