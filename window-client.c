@@ -1,4 +1,4 @@
-/* $OpenBSD: window-client.c,v 1.59 2026/12/28 09:01:18 nicm Exp $ */
+/* $OpenBSD: window-client.c,v 1.60 2026/12/28 09:05:34 nicm Exp $ */
 
 /*
  * Copyright (c) 2017 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -335,7 +335,7 @@ window_client_draw(void *modedata, void *itemdata,
 	}
 
 	lines = status_line_size(c);
-	if (lines >= sy)
+	if (lines + 2 > sy)
 		lines = 0;
 	if (status_at_line(c) == 0)
 		at = lines;
