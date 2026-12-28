@@ -1,4 +1,4 @@
-/* $OpenBSD: window-client.c,v 1.58 2026/12/22 08:55:21 nicm Exp $ */
+/* $OpenBSD: window-client.c,v 1.59 2026/12/28 09:01:18 nicm Exp $ */
 
 /*
  * Copyright (c) 2017 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -281,7 +281,7 @@ window_client_draw_info(__unused void *modedata, void *itemdata,
 	char				*expanded;
 
 	ft = format_create_defaults(NULL, c, NULL, NULL, NULL);
-	if (c->tty.term->flags & TERM_INVALIDMS)
+	if (c->tty.term != NULL && (c->tty.term->flags & TERM_INVALIDMS))
 		format_add(ft, "clipboard_invalid", "1");
 	else
 		format_add(ft, "clipboard_invalid", "0");
