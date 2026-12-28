@@ -1,4 +1,4 @@
-/* $OpenBSD: resize.c,v 1.63 2026/12/15 12:54:35 nicm Exp $ */
+/* $OpenBSD: resize.c,v 1.64 2026/12/28 09:17:00 nicm Exp $ */
 
 /*
  * Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -396,7 +396,8 @@ recalculate_size(struct window *w, int now)
 
 	/*
 	 * Make sure the size has actually changed. If the window has already
-	 * got a resize scheduled, then use the new size; otherwise the old.
+	 * got a resize scheduled, then use the new size (unless it needs to be
+	 * done now); otherwise the old.
 	 */
 	if (w->flags & WINDOW_RESIZE) {
 		if (!now &&
@@ -407,8 +408,7 @@ recalculate_size(struct window *w, int now)
 		    w->new_ypixel == ypixel)
 			changed = 0;
 	} else {
-		if (!now &&
-		    changed &&
+		if (changed &&
 		    w->sx == sx &&
 		    w->sy == sy &&
 		    w->xpixel == xpixel &&
