@@ -132,7 +132,7 @@ for zoom in '-Z' ''; do
 	$TMUX kill-pane -t "$right" || exit 1
 done
 
-# Splits follow the selected session, but a float belongs to the chooser.
+# Splits and floating panes follow the selected session.
 $TMUX new -d -s remote cat || exit 1
 $TMUX choose-tree -s -O name -t "$host" -K '' || exit 1
 keys Home Down %
@@ -141,15 +141,22 @@ wait_for_output 2 $TMUX display -p -t remote: '#{window_panes}' ||
 wait_for_output 1 $TMUX display -p -t main: '#{window_panes}' ||
     fail "split changed the chooser's window"
 keys '*'
-wait_for_output 2 $TMUX display -p -t main: '#{window_panes}' ||
-    fail "floating pane did not open in the chooser's window"
+wait_for_output 3 $TMUX display -p -t remote: '#{window_panes}' ||
+    fail "floating pane did not open in the selected window"
+floating=$($TMUX list-panes -t remote: -F '#{pane_id}' | tail -1)
+wait_for_output 1 $TMUX display -p -t "$floating" '#{pane_floating_flag}' ||
+    fail "new pane in the selected window is not floating"
+output_is 1 $TMUX display -p -t main: '#{window_panes}' ||
+    fail "floating pane changed the chooser's window"
+output_is main $TMUX list-clients -F '#{session_name}' ||
+    fail "floating pane switched the client to the selected session"
 keys q
 
 # An explicitly prezoomed pane remains zoomed when the chooser exits.
 $TMUX resize-pane -Z -t "$host" || exit 1
 $TMUX choose-tree -t "$host" -K '' || exit 1
 keys %
-wait_for_output 3 $TMUX display -p -t main: '#{window_panes}' ||
+wait_for_output 2 $TMUX display -p -t main: '#{window_panes}' ||
     fail "split failed in a prezoomed pane"
 keys q
 wait_for_output 1 $TMUX display -p -t "$host" '#{pane_zoomed_flag}' ||

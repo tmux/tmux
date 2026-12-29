@@ -1131,7 +1131,7 @@ static const char* window_tree_help_lines[] = {
 	"Split the selected pane top/bottom",
 	"#[fg=themelightgrey]"
 	"          * #[#{E:tree-mode-border-style},acs]x#[default] "
-	"Create a floating pane in the chooser's window",
+	"Create a floating pane in the selected item's window",
 	"#[fg=themelightgrey]"
 	"          R #[#{E:tree-mode-border-style},acs]x#[default] "
 	"Rename selected item or pane title",
@@ -1412,7 +1412,7 @@ window_tree_keep_zoom(struct window_tree_create *create)
 	server_redraw_window(wp->window);
 }
 
-/* Queue creation relative to the selected item or in the chooser's window. */
+/* Queue creation from the chooser. */
 static void
 window_tree_create(struct window_tree_modedata *data, struct client *c,
     struct window_tree_itemdata *item, key_code key)
@@ -1430,16 +1430,8 @@ window_tree_create(struct window_tree_modedata *data, struct client *c,
 	char				*command;
 	const char			*split;
 
-	/*
-	 * Target the chooser's window for a floating pane and the selected
-	 * item for a new window or split. A new session needs no target.
-	 */
-	if (key == '*') {
-		if (cmd_find_from_pane(&fs, data->wp, 0) != 0)
-			return;
-		fsp = &fs;
-		wp = data->wp;
-	} else if (key != 's') {
+	/* A new session needs no target. */
+	if (key != 's') {
 		window_tree_pull_item(item, &s, &wl, &wp);
 		if (wp == NULL)
 			return;
