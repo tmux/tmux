@@ -122,6 +122,8 @@ struct window_tree_modedata {
 	int				  squash_groups;
 	int				  hide_preview_this_pane;
 	int				  preview_is_info;
+	int				  preview_pane; /* new pane ID or -1 */
+	struct event			  refresh_timer;
 	int				  prompt_flags;
 
 	struct window_tree_itemdata	**item_list;
@@ -155,6 +157,9 @@ struct window_tree_create {
 	enum window_tree_type		 type;
 	int				 session;
 	int				 window;
+	int				 pane;
+	int				 same_window; /* edit in the chooser window */
+	int				 keep_zoom; /* keep the chooser zoomed */
 };
 
 static enum sort_order window_tree_order_seq[] = {
@@ -697,7 +702,8 @@ window_tree_draw_session(struct window_tree_modedata *data, struct session *s,
 
 static void
 window_tree_draw_window(struct window_tree_modedata *data, struct session *s,
-    struct winlink *wl, struct screen_write_ctx *ctx, u_int sx, u_int sy)
+    struct winlink *wl, struct window_pane *selected,
+    struct screen_write_ctx *ctx, u_int sx, u_int sy)
 {
 	struct window		*w = wl->window;
 	struct window_pane	*wp;
@@ -728,7 +734,7 @@ window_tree_draw_window(struct window_tree_modedata *data, struct session *s,
 	TAILQ_FOREACH(wp, &w->panes, entry) {
 		if (data->hide_preview_this_pane && wp == data->wp)
 			continue;
-		if (wp == w->active)
+		if (wp == selected)
 			break;
 		current++;
 	}
@@ -945,9 +951,14 @@ window_tree_draw(void *modedata, void *itemdata, struct screen_write_ctx *ctx,
 		window_tree_draw_session(modedata, sp, ctx, sx, sy);
 		break;
 	case WINDOW_TREE_WINDOW:
-		window_tree_draw_window(modedata, sp, wl, ctx, sx, sy);
+		window_tree_draw_window(data, sp, wl, wl->window->active, ctx,
+		    sx, sy);
 		break;
 	case WINDOW_TREE_PANE:
+		if (item->pane == data->preview_pane) {
+			window_tree_draw_window(data, sp, wl, wp, ctx, sx, sy);
+			break;
+		}
 		if (!data->hide_preview_this_pane || wp != data->wp)
 			screen_write_preview(ctx, &wp->base, sx, sy);
 		break;
@@ -1113,6 +1124,15 @@ static const char* window_tree_help_lines[] = {
 	"          w #[#{E:tree-mode-border-style},acs]x#[default] "
 	"Create a new window",
 	"#[fg=themelightgrey]"
+	"          % #[#{E:tree-mode-border-style},acs]x#[default] "
+	"Split the selected pane left/right",
+	"#[fg=themelightgrey]"
+	"          \" #[#{E:tree-mode-border-style},acs]x#[default] "
+	"Split the selected pane top/bottom",
+	"#[fg=themelightgrey]"
+	"          * #[#{E:tree-mode-border-style},acs]x#[default] "
+	"Create a floating pane in the chooser's window",
+	"#[fg=themelightgrey]"
 	"          R #[#{E:tree-mode-border-style},acs]x#[default] "
 	"Rename selected item or pane title",
 	"#[fg=themelightgrey]"
@@ -1152,6 +1172,16 @@ window_tree_help(u_int *width, const char **item)
 	return (window_tree_help_lines);
 }
 
+/* Redraw once after a created pane has had time to start. */
+static void
+window_tree_refresh_timer(__unused int fd, __unused short events, void *arg)
+{
+	struct window_tree_modedata	*data = arg;
+
+	mode_tree_draw(data->data);
+	data->wp->flags |= PANE_REDRAW;
+}
+
 static struct screen *
 window_tree_init(struct window_mode_entry *wme,
     __unused struct cmdq_item *item, struct cmd_find_state *fs,
@@ -1164,6 +1194,8 @@ window_tree_init(struct window_mode_entry *wme,
 	wme->data = data = xcalloc(1, sizeof *data);
 	data->wp = wp;
 	data->references = 1;
+	data->preview_pane = -1;
+	evtimer_set(&data->refresh_timer, window_tree_refresh_timer, data);
 
 	if (args_has(args, 's'))
 		data->type = WINDOW_TREE_SESSION;
@@ -1238,6 +1270,7 @@ window_tree_free(struct window_mode_entry *wme)
 		return;
 
 	data->dead = 1;
+	evtimer_del(&data->refresh_timer);
 	mode_tree_free(data->data);
 	window_tree_destroy(data);
 }
@@ -1364,6 +1397,22 @@ window_tree_command_free(void *modedata)
 	window_tree_destroy(data);
 }
 
+/* Keep the chooser above panes created in its window. */
+static void
+window_tree_keep_zoom(struct window_tree_create *create)
+{
+	struct window_tree_modedata	*data = create->data;
+	struct window_pane		*wp = data->wp;
+
+	if (data->dead || !create->same_window)
+		return;
+	if (create->keep_zoom)
+		mode_tree_zoom_pane(data->data);
+	window_raise_pane(wp);
+	server_redraw_window(wp->window);
+}
+
+/* Queue creation relative to the selected item or in the chooser's window. */
 static void
 window_tree_create(struct window_tree_modedata *data, struct client *c,
     struct window_tree_itemdata *item, key_code key)
@@ -1371,7 +1420,7 @@ window_tree_create(struct window_tree_modedata *data, struct client *c,
 	struct window_tree_create	*create;
 	struct session			*s;
 	struct winlink			*wl;
-	struct window_pane		*wp;
+	struct window_pane		*wp = NULL;
 	struct cmd_find_state		 fs, *fsp = NULL;
 	struct cmd_parse_result		*pr;
 	struct cmdq_state		*state;
@@ -1379,6 +1428,20 @@ window_tree_create(struct window_tree_modedata *data, struct client *c,
 	enum window_tree_type		 type;
 	const char			*event;
 	char				*command;
+	const char			*split;
+
+	if (key == '*') {
+		if (cmd_find_from_pane(&fs, data->wp, 0) != 0)
+			return;
+		fsp = &fs;
+		wp = data->wp;
+	} else if (key != 's') {
+		window_tree_pull_item(item, &s, &wl, &wp);
+		if (wp == NULL)
+			return;
+		cmd_find_from_winlink_pane(&fs, wl, wp, 0);
+		fsp = &fs;
+	}
 
 	switch (key) {
 	case 's':
@@ -1387,14 +1450,21 @@ window_tree_create(struct window_tree_modedata *data, struct client *c,
 		type = WINDOW_TREE_SESSION;
 		break;
 	case 'w':
-		window_tree_pull_item(item, &s, &wl, &wp);
-		if (wp == NULL)
-			return;
-		cmd_find_from_winlink_pane(&fs, wl, wp, 0);
-		fsp = &fs;
 		xasprintf(&command, "new-window -ad -t $%u:%d", s->id, wl->idx);
 		event = "after-new-window";
 		type = WINDOW_TREE_WINDOW;
+		break;
+	case '%':
+	case '"':
+	case '*':
+		split = "split-window -dv";
+		if (key == '%')
+			split = "split-window -dh";
+		else if (key == '*')
+			split = "new-pane -d";
+		xasprintf(&command, "%s -t %%%u", split, wp->id);
+		event = "after-split-window";
+		type = WINDOW_TREE_PANE;
 		break;
 	default:
 		return;
@@ -1411,6 +1481,11 @@ window_tree_create(struct window_tree_modedata *data, struct client *c,
 	create->type = type;
 	create->session = -1;
 	create->window = -1;
+	create->pane = -1;
+	create->same_window = type == WINDOW_TREE_PANE &&
+	    wp->window == data->wp->window;
+	create->keep_zoom = create->same_window &&
+	    !window_pane_is_floating_and_unzoomed(data->wp);
 
 	/* Capture this command's result before hooks can create other items. */
 	create->created = events_add_sink(event, window_tree_created, create);
@@ -1419,6 +1494,8 @@ window_tree_create(struct window_tree_modedata *data, struct client *c,
 
 	/* Keep the tree state alive until creation cleanup completes. */
 	data->references++;
+
+	window_tree_keep_zoom(create);
 
 	/* Finish creation before the next queued key in tree mode. */
 	after = cmdq_running(c);
@@ -1444,8 +1521,12 @@ window_tree_created(__unused const char *name, struct event_payload *ep,
 	if (!event_payload_get_target(ep, &fs))
 		return;
 	create->session = fs.s->id;
-	if (create->type == WINDOW_TREE_WINDOW)
+	if (create->type != WINDOW_TREE_SESSION)
 		create->window = fs.w->id;
+	if (create->type == WINDOW_TREE_PANE) {
+		create->pane = fs.wp->id;
+		window_tree_keep_zoom(create);
+	}
 	events_remove_sink(create->created);
 	create->created = NULL;
 }
@@ -1457,7 +1538,9 @@ window_tree_create_done(__unused struct cmdq_item *item, void *arg)
 	struct window_tree_modedata	*data = create->data;
 	struct session			*s;
 	struct window			*w;
+	struct window_pane		*wp;
 	struct cmd_find_state		 fs;
+	struct timeval			 tv = { .tv_usec = 250000 };
 
 	events_remove_sink(create->created);
 	if (!data->dead) {
@@ -1475,6 +1558,25 @@ window_tree_create_done(__unused struct cmdq_item *item, void *arg)
 			    cmd_find_from_session_window(&fs, s, w, 0) == 0 &&
 			    mode_tree_set_current(data->data, (uint64_t)fs.wl))
 				mode_tree_collapse_current(data->data);
+		}
+		if (s != NULL && create->type == WINDOW_TREE_PANE) {
+			w = window_find_by_id(create->window);
+			wp = window_pane_find_by_id(create->pane);
+			if (w != NULL &&
+			    wp != NULL &&
+			    wp->window == w &&
+			    cmd_find_from_session_window(&fs, s, w, 0) == 0) {
+				mode_tree_expand(data->data, (uint64_t)s);
+				mode_tree_expand(data->data, (uint64_t)fs.wl);
+				mode_tree_set_current(data->data,
+				    (uint64_t)fs.wl);
+				if (mode_tree_set_current(data->data,
+				    (uint64_t)wp)) {
+					data->preview_pane = wp->id;
+					data->offset = 0;
+				}
+				evtimer_add(&data->refresh_timer, &tv);
+			}
 		}
 		mode_tree_draw(data->data);
 		data->wp->flags |= PANE_REDRAW;
@@ -1725,6 +1827,7 @@ again:
 	if (item != (new_item = mode_tree_get_current(data->data))) {
 		item = new_item;
 		data->offset = 0;
+		data->preview_pane = -1;
 	}
 	if (KEYC_IS_MOUSE(key) && m != NULL) {
 		key = window_tree_mouse(data, key, x, item);
@@ -1734,6 +1837,9 @@ again:
 	switch (key) {
 	case 's':
 	case 'w':
+	case '%':
+	case '"':
+	case '*':
 		window_tree_create(data, c, item, key);
 		break;
 	case 'R':
