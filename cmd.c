@@ -575,11 +575,11 @@ cmd_copy(struct cmd *cmd, int argc, char **argv)
 
 /* Get a command as a string. */
 char *
-cmd_print(struct cmd *cmd)
+cmd_print(struct cmd *cmd, int escaped)
 {
 	char	*out, *s;
 
-	s = args_print(cmd->args);
+	s = args_print(cmd->args, escaped);
 	if (*s != '\0')
 		xasprintf(&out, "%s %s", cmd->entry->name, s);
 	else
@@ -691,7 +691,7 @@ cmd_list_print(const struct cmd_list *cmdlist, int flags)
 	buf = xcalloc(1, len);
 
 	TAILQ_FOREACH(cmd, cmdlist->list, qentry) {
-		this = cmd_print(cmd);
+		this = cmd_print(cmd, escaped);
 
 		len += strlen(this) + 6;
 		buf = xrealloc(buf, len);

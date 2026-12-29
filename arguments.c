@@ -521,9 +521,12 @@ args_print_add(char **buf, size_t *len, const char *fmt, ...)
 
 /* Add value to string. */
 static void
-args_print_add_value(char **buf, size_t *len, struct args_value *value)
+args_print_add_value(char **buf, size_t *len, struct args_value *value,
+    int escaped)
 {
-	char	*expanded = NULL;
+	char	*expanded = NULL, *copy = NULL;
+	char	*s;
+	size_t	 size;
 
 	if (**buf != '\0')
 		args_print_add(buf, len, " ");
@@ -536,8 +539,19 @@ args_print_add_value(char **buf, size_t *len, struct args_value *value)
 		args_print_add(buf, len, "{ %s }", expanded);
 		break;
 	case ARGS_STRING:
-		expanded = args_escape(value->string);
+		/*
+		 * If the command will be parsed as arguments, a trailing
+		 * semicolon must be escaped or it will be a separator.
+		 */
+		s = value->string;
+		size = strlen(s);
+		if (escaped && size != 0 && s[size - 1] == ';') {
+			xasprintf(&copy, "%.*s\\;", (int)size - 1, s);
+			s = copy;
+		}
+		expanded = args_escape(s);
 		args_print_add(buf, len, "%s", expanded);
+		free(copy);
 		break;
 	}
 	free(expanded);
@@ -545,7 +559,7 @@ args_print_add_value(char **buf, size_t *len, struct args_value *value)
 
 /* Print a set of arguments. */
 char *
-args_print(struct args *args)
+args_print(struct args *args, int escaped)
 {
 	size_t			 len;
 	char			*buf;
@@ -587,7 +601,7 @@ args_print(struct args *args)
 				args_print_add(&buf, &len, " -%c", entry->flag);
 			else
 				args_print_add(&buf, &len, "-%c", entry->flag);
-			args_print_add_value(&buf, &len, value);
+			args_print_add_value(&buf, &len, value, escaped);
 		}
 		last = entry;
 	}
@@ -596,7 +610,7 @@ args_print(struct args *args)
 
 	/* And finally the argument vector. */
 	for (i = 0; i < args->count; i++)
-		args_print_add_value(&buf, &len, &args->values[i]);
+		args_print_add_value(&buf, &len, &args->values[i], escaped);
 
 	return (buf);
 }
