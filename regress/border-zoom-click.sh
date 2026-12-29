@@ -24,8 +24,10 @@ fail()
 $TMUX new-session -d -s inner -x 80 -y 24 'sleep 100' || exit 1
 $TMUX set -g mouse on || exit 1
 $TMUX set -g pane-border-status top || exit 1
+# Long hostnames in the default titles can hide the border controls.
+$TMUX select-pane -T left || exit 1
 active=$($TMUX display-message -p '#{pane_id}') || exit 1
-other=$($TMUX split-window -dhPF '#{pane_id}' 'sleep 100') || exit 1
+other=$($TMUX split-window -dhPF '#{pane_id}' -T right 'sleep 100') || exit 1
 
 OUTER=$($TMUX2 new-session -dP -F '#{pane_id}' -x 80 -y 24 \
     "$TMUX attach -t inner") || exit 1
@@ -64,7 +66,8 @@ $TMUX set -w pane-border-status top || exit 1
 
 # Only the zoomed pane shows the unzoom button. A floating pane above it is not
 # zoomed so it shows the zoom button, whatever else is zoomed.
-$TMUX new-pane -d -x 40 -y 5 -X 20 -Y 3 'sleep 100' || fail "new-pane failed."
+$TMUX new-pane -d -T float -x 40 -y 5 -X 20 -Y 3 'sleep 100' ||
+    fail "new-pane failed."
 buttons()
 {
 	$TMUX2 capture-pane -p -t "$OUTER" |

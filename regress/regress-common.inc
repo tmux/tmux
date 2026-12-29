@@ -54,6 +54,25 @@ wait_for_clients()
 	wait_until clients_are "$@"
 }
 
+# Attach to the inner session in an outer pane, starting pipe-pane before
+# attach so the capture includes the initial redraw.
+start_capture()
+{
+	OUTER=$($TMUX2 new-session -dPF '#{pane_id}' -x "$1" -y "$2") ||
+		fail "outer new-session failed"
+	$TMUX2 pipe-pane -t "$OUTER" -O "cat >>$TMP" || fail "pipe-pane failed"
+
+	# The client can redraw again when it learns the terminal features.
+	# Wait for the status line drawn after the pane contents on that
+	# redraw to reach the pipe before the test clears the capture.
+	$TMUX set -g status-left '#{?client_termtype,[ready],}' || exit 1
+	$TMUX2 send-keys -t "$OUTER" -l "$TMUX attach -t inner" ||
+		fail "send attach failed"
+	$TMUX2 send-keys -t "$OUTER" Enter || fail "send enter failed"
+	wait_until grep -aFq '[ready]' "$TMP" ||
+		fail "initial redraw did not reach the client"
+}
+
 # Keep the matching capture for further checks or failure diagnostics.
 capture_has_text()
 (

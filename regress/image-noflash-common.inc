@@ -36,27 +36,6 @@ cleanup
 TMP=$(mktemp)
 trap "cleanup; rm -f $TMP" 0 1 15
 
-# start_capture SX SY - attach an outer client to the inner session and
-# start capturing its raw output into $TMP. Starts the outer session with a
-# plain shell, then begins capturing before triggering the attach - starting
-# the attach as the outer pane's initial command would mean pipe-pane only
-# starts after the attach-driven initial redraw (which sends the image) has
-# already happened, missing it.
-start_capture()
-{
-	sx=$1
-	sy=$2
-
-	$TMUX2 new-session -d -x "$sx" -y "$sy" || exit 1
-	OUTER=$($TMUX2 list-panes -F '#{pane_id}' | head -1)
-	[ -n "$OUTER" ] || fail "No outer pane."
-	$TMUX2 pipe-pane -t "$OUTER" -O "cat >>$TMP" || fail "pipe-pane failed"
-	$TMUX2 send-keys -t "$OUTER" -l "$TMUX attach -t inner" ||
-		fail "send attach failed"
-	$TMUX2 send-keys -t "$OUTER" Enter || fail "send enter failed"
-	wait_for_clients 1 $TMUX || fail "client did not attach"
-}
-
 # Sanity check: the image reached the client at all.
 assert_image_reached()
 {

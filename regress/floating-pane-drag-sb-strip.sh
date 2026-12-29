@@ -97,17 +97,7 @@ FWIDTH=$($TMUX display-message -p -t "$FLOAT" '#{pane_width}')
 [ $((FLEFT + FWIDTH + 3)) -lt $((ALEFT + AWIDTH)) ] ||
 	fail "sanity: floating pane too close to the scrollbar column"
 
-# Start the outer session with a plain shell, then start capturing before
-# triggering the attach - starting the attach as the outer pane's initial
-# command would mean pipe-pane only starts after the attach-driven initial
-# redraw (which draws the scrollbars) has already happened, missing it.
-$TMUX2 new-session -d -x 60 -y 20 || exit 1
-OUTER=$($TMUX2 list-panes -F '#{pane_id}' | head -1)
-[ -n "$OUTER" ] || fail "No outer pane."
-$TMUX2 pipe-pane -t "$OUTER" -O "cat >$TMP" || fail "pipe-pane failed"
-$TMUX2 send-keys -t "$OUTER" -l "$TMUX attach -t inner" || fail "send attach failed"
-$TMUX2 send-keys -t "$OUTER" Enter || fail "send enter failed"
-wait_for_clients 1 $TMUX || fail "inner client did not attach"
+start_capture 60 20
 
 # Sanity check: the distinctive scrollbar colour reaches the client at all.
 wait_until grep -qa '48;5;201' "$TMP" ||
