@@ -61,7 +61,7 @@ wait_for_output expanded-original $TMUX display -p -t "$pane" \
     '#{pane_title}' || fail "pane title format was not expanded"
 
 # Literal arguments preserve both long and short formats and escaped hashes.
-session_name='session #{session_name} #S ## %1'
+session_name="session's #{session_name} #S ## %1"
 window_name='window #{window_name} #W ## %1'
 pane_title='pane #{pane_title} #T ## %1'
 $TMUX rename-session -nt "$sid" -- "$session_name" || exit 1
@@ -152,11 +152,16 @@ wait_for_output "$inactive_name" $TMUX display -p -t "$inactive" \
 wait_for_output "$window_name" $TMUX display -p -t "$wid" \
     '#{window_name}' || fail "inactive window rename affected the active window"
 
-# Open the session menu with a right click on the status-left area.
+# The session menu title and switch items must show names literally.
+$TMUX new-session -d -s other cat || exit 1
+other_name="other's #W"
+$TMUX rename-session -nt other -- "$other_name" || exit 1
 wait_for_text SESSION capture || fail "status-left did not update"
 seq=$(printf '\033[<2;1;%sM' "$row")
 keys -l "$seq"
 wait_for_text Rename capture || fail "session menu did not open"
+wait_for_text "$session_name" capture || fail "wrong session menu title"
+wait_for_text "Switch To $other_name" capture || fail "wrong session menu item"
 keys r
 seq=$(printf '\033[<2;1;%sm' "$row")
 keys -l "$seq"
