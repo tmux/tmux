@@ -1430,6 +1430,10 @@ window_tree_create(struct window_tree_modedata *data, struct client *c,
 	char				*command;
 	const char			*split;
 
+	/*
+	 * Target the chooser's window for a floating pane and the selected
+	 * item for a new window or split. A new session needs no target.
+	 */
 	if (key == '*') {
 		if (cmd_find_from_pane(&fs, data->wp, 0) != 0)
 			return;
