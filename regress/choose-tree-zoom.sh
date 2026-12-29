@@ -46,7 +46,7 @@ wait_for_output tree-mode $TMUX display -p -t "$host" '#{pane_mode}' ||
 wait_for_output 1 $TMUX display -p -t main:0 '#{window_zoomed_flag}' ||
     fail "chooser did not start zoomed"
 
-$TMUX send-keys -t "$host" % || exit 1
+$TMUX2 send-keys -t out:0 % || exit 1
 wait_for_text 'No space for a new pane' capture || fail "split did not fail"
 wait_for_output 1 $TMUX display -p -t main:0 '#{window_zoomed_flag}' ||
     fail "failed split left the chooser unzoomed"

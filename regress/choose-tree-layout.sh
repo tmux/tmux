@@ -32,9 +32,10 @@ capture()
 	$TMUX2 capture-pane -p -t out:0
 }
 
+# Feed input through the attached client's terminal.
 keys()
 {
-	$TMUX send-keys -t "$host" "$@" || fail "send-keys failed"
+	$TMUX2 send-keys -t out:0 "$@" || fail "send-keys failed"
 }
 
 # Check the chooser still occupies its original rectangle.
@@ -115,6 +116,7 @@ for zoom in '-Z' ''; do
 	    fail "floating preview is missing"
 
 	keys q
+	wait_for_output 0 $TMUX display -p -t "$host" '#{pane_in_mode}' || exit 1
 	wait_for_output 0 $TMUX display -p -t "$host" '#{window_zoomed_flag}' ||
 	    fail "chooser left the edited layout zoomed"
 	[ "$($TMUX display -p -t "$right" '#{pane_left}')" -gt 0 ] ||
@@ -151,6 +153,7 @@ output_is 1 $TMUX display -p -t main: '#{window_panes}' ||
 output_is main $TMUX list-clients -F '#{session_name}' ||
     fail "floating pane switched the client to the selected session"
 keys q
+wait_for_output 0 $TMUX display -p -t "$host" '#{pane_in_mode}' || exit 1
 
 # An explicitly prezoomed pane remains zoomed when the chooser exits.
 $TMUX resize-pane -Z -t "$host" || exit 1
@@ -159,7 +162,51 @@ keys %
 wait_for_output 2 $TMUX display -p -t main: '#{window_panes}' ||
     fail "split failed in a prezoomed pane"
 keys q
+wait_for_output 0 $TMUX display -p -t "$host" '#{pane_in_mode}' || exit 1
 wait_for_output 1 $TMUX display -p -t "$host" '#{pane_zoomed_flag}' ||
     fail "chooser unzoomed a previously zoomed pane"
+
+# Output arriving after the initial prompt must update the preview.
+$TMUX resize-pane -Z -t "$host" || exit 1
+$TMUX set -g mouse on || exit 1
+$TMUX choose-tree -Z -t "$host" -K '' || exit 1
+keys %
+wait_for_output 3 $TMUX display -p -t main:0 '#{window_panes}' || exit 1
+new=$($TMUX list-panes -t main:0 -F '#{pane_id}' | sed -n '2p')
+check_preview "$new"
+$TMUX send-keys -t "$new" LATEOUTPUT Enter || exit 1
+wait_for_text LATEOUTPUT capture || fail "preview missed later output"
+
+# Click the last thumbnail, which is not the selected new pane.
+last=$($TMUX list-panes -t main:0 -F '#{pane_id}' | tail -1)
+$TMUX2 send-keys -t out:0 -l "$(printf '\033[<0;85;32M\033[<0;85;32m')" ||
+    fail "mouse click failed"
+wait_for_output "$last" $TMUX display -p -t main:0 '#{pane_id}' ||
+    fail "thumbnail click did not select the last pane"
+
+# With both copies expanded, Enter must choose the new pane in the
+# selected session, even though the client is attached to the first.
+$TMUX link-window -ds main:0 -t remote:1 || exit 1
+$TMUX choose-tree -Z -O name -t "$last" -K '' || exit 1
+keys End '*' Enter
+wait_for_output 4 $TMUX display -p -t remote:1 '#{window_panes}' || exit 1
+wait_for_output remote $TMUX list-clients -F '#{session_name}' ||
+    fail "creation selected the wrong session for a linked window"
+floating=$($TMUX list-panes -t remote:1 -F '#{pane_id}' | tail -1)
+wait_for_output "$floating" $TMUX list-clients -F '#{pane_id}' ||
+    fail "Enter did not select the new floating pane"
+
+# A split followed immediately by Enter selects the new pane.
+for key in '%' '"'; do
+	$TMUX choose-tree -Z -t "$floating" -K '' || exit 1
+	keys "$key" Enter
+	wait_for_output 0 $TMUX display -p -t "$floating" '#{pane_in_mode}' ||
+	    fail "Enter did not exit the chooser"
+	created=$($TMUX list-panes -t remote:1 -F '#{pane_id}' | tail -1)
+	[ "$created" != "$floating" ] || fail "split did not create a pane"
+	wait_for_output "$created" $TMUX list-clients -F '#{pane_id}' ||
+	    fail "Enter did not select the new split"
+	$TMUX kill-pane -t "$created" || exit 1
+done
 
 exit 0

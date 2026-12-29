@@ -123,6 +123,7 @@ struct window_tree_modedata {
 	int				  hide_preview_this_pane;
 	int				  preview_is_info;
 	int				  preview_pane; /* new pane ID or -1 */
+	struct events_sink		 *activity;
 	struct event			  refresh_timer;
 	int				  prompt_flags;
 
@@ -311,6 +312,16 @@ window_tree_free_item(struct window_tree_itemdata *item)
 	free(item);
 }
 
+/* Distinguish linked panes by session and use odd tags to avoid pointers. */
+static uint64_t
+window_tree_pane_tag(struct session *s, struct window_pane *wp)
+{
+	uint64_t	tag;
+
+	tag = ((uint64_t)s->id << 32) | wp->id;
+	return ((tag << 1) | 1);
+}
+
 static void
 window_tree_build_pane(struct session *s, struct winlink *wl,
     struct window_pane *wp, void *modedata, struct mode_tree_item *parent)
@@ -336,8 +347,8 @@ window_tree_build_pane(struct session *s, struct winlink *wl,
 	xasprintf(&name, "%u", idx);
 	format_free(ft);
 
-	mti = mode_tree_add(data->data, parent, item, (uint64_t)wp, name, text,
-	    -1);
+	mti = mode_tree_add(data->data, parent, item,
+	    window_tree_pane_tag(s, wp), name, text, -1);
 	free(text);
 	free(name);
 	mode_tree_align(mti, 1);
@@ -515,7 +526,7 @@ window_tree_build(void *modedata, struct sort_criteria *sort_crit,
 		if (window_count_panes(data->fs.wl->window, 1) == 1)
 			*tag = (uint64_t)data->fs.wl;
 		else
-			*tag = (uint64_t)data->fs.wp;
+			*tag = window_tree_pane_tag(data->fs.s, data->fs.wp);
 		break;
 	}
 }
@@ -1172,7 +1183,39 @@ window_tree_help(u_int *width, const char **item)
 	return (window_tree_help_lines);
 }
 
-/* Redraw once after a created pane has had time to start. */
+/* Coalesce preview updates and let input parsing finish before drawing. */
+static void
+window_tree_activity(__unused const char *name, struct event_payload *ep,
+    void *arg)
+{
+	struct window_tree_modedata	*data = arg;
+	struct window_pane		*wp, *selected;
+	struct timeval			 tv = { .tv_usec = 100000 };
+
+	if (data->preview_is_info || evtimer_pending(&data->refresh_timer, NULL))
+		return;
+	wp = event_payload_get_pane(ep, "pane");
+	selected = window_pane_find_by_id(data->preview_pane);
+	if (wp != NULL && selected != NULL && wp->window == selected->window)
+		evtimer_add(&data->refresh_timer, &tv);
+}
+
+/* Watch for output only while previewing a newly created pane. */
+static void
+window_tree_set_preview(struct window_tree_modedata *data, int pane)
+{
+	data->preview_pane = pane;
+	if (pane == -1) {
+		events_remove_sink(data->activity);
+		data->activity = NULL;
+		evtimer_del(&data->refresh_timer);
+	} else if (data->activity == NULL) {
+		data->activity = events_add_sink("pane-activity",
+		    window_tree_activity, data);
+	}
+}
+
+/* Redraw the pane previews after output arrives. */
 static void
 window_tree_refresh_timer(__unused int fd, __unused short events, void *arg)
 {
@@ -1270,7 +1313,7 @@ window_tree_free(struct window_mode_entry *wme)
 		return;
 
 	data->dead = 1;
-	evtimer_del(&data->refresh_timer);
+	window_tree_set_preview(data, -1);
 	mode_tree_free(data->data);
 	window_tree_destroy(data);
 }
@@ -1458,7 +1501,8 @@ window_tree_create(struct window_tree_modedata *data, struct client *c,
 			split = "split-window -dh";
 		else if (key == '*')
 			split = "new-pane -d";
-		xasprintf(&command, "%s -t %%%u", split, wp->id);
+		xasprintf(&command, "%s -t $%u:%d.%%%u", split, s->id,
+		    wl->idx, wp->id);
 		event = "after-split-window";
 		type = WINDOW_TREE_PANE;
 		break;
@@ -1536,7 +1580,6 @@ window_tree_create_done(__unused struct cmdq_item *item, void *arg)
 	struct window			*w;
 	struct window_pane		*wp;
 	struct cmd_find_state		 fs;
-	struct timeval			 tv = { .tv_usec = 250000 };
 
 	events_remove_sink(create->created);
 	if (!data->dead) {
@@ -1567,11 +1610,10 @@ window_tree_create_done(__unused struct cmdq_item *item, void *arg)
 				mode_tree_set_current(data->data,
 				    (uint64_t)fs.wl);
 				if (mode_tree_set_current(data->data,
-				    (uint64_t)wp)) {
-					data->preview_pane = wp->id;
+				    window_tree_pane_tag(s, wp))) {
+					window_tree_set_preview(data, wp->id);
 					data->offset = 0;
 				}
-				evtimer_add(&data->refresh_timer, &tv);
 			}
 		}
 		mode_tree_draw(data->data);
@@ -1781,21 +1823,25 @@ window_tree_mouse(struct window_tree_modedata *data, key_code key, u_int x,
 			mode_tree_set_current(data->data, (uint64_t)wl);
 		return ('\r');
 	}
-	if (item->type == WINDOW_TREE_WINDOW) {
-		if (wl == NULL)
-			return (KEYC_NONE);
+	if (wl == NULL || data->preview_is_info)
+		return (KEYC_NONE);
+	if (item->type == WINDOW_TREE_WINDOW)
 		mode_tree_expand_current(data->data);
-		loop = 0;
-		TAILQ_FOREACH(wp, &wl->window->panes, entry) {
-			if (loop == data->start + x)
-				break;
-			loop++;
-		}
-		if (wp != NULL)
-			mode_tree_set_current(data->data, (uint64_t)wp);
-		return ('\r');
+	else if (item->pane != data->preview_pane)
+		return (KEYC_NONE);
+
+	/* Count thumbnails in the same order as window_tree_draw_window. */
+	loop = 0;
+	TAILQ_FOREACH(wp, &wl->window->panes, entry) {
+		if (data->hide_preview_this_pane && wp == data->wp)
+			continue;
+		if (loop == data->start + x)
+			break;
+		loop++;
 	}
-	return (KEYC_NONE);
+	if (wp != NULL)
+		mode_tree_set_current(data->data, window_tree_pane_tag(s, wp));
+	return ('\r');
 }
 
 static void
@@ -1823,7 +1869,7 @@ again:
 	if (item != (new_item = mode_tree_get_current(data->data))) {
 		item = new_item;
 		data->offset = 0;
-		data->preview_pane = -1;
+		window_tree_set_preview(data, -1);
 	}
 	if (KEYC_IS_MOUSE(key) && m != NULL) {
 		key = window_tree_mouse(data, key, x, item);
@@ -1850,8 +1896,10 @@ again:
 	case 'H':
 		mode_tree_expand(data->data, (uint64_t)fsp->s);
 		mode_tree_expand(data->data, (uint64_t)fsp->wl);
-		if (!mode_tree_set_current(data->data, (uint64_t)wme->wp))
+		if (!mode_tree_set_current(data->data,
+		    window_tree_pane_tag(fsp->s, wme->wp))) {
 			mode_tree_set_current(data->data, (uint64_t)fsp->wl);
+		}
 		break;
 	case 'm':
 		window_tree_pull_item(item, &ns, &nwl, &nwp);

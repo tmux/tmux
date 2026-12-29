@@ -36,13 +36,13 @@ wait_for_output tree-mode $TMUX display -p -t "$host" '#{pane_mode}' ||
     fail "tree did not open"
 
 for n in 1 2 3; do
-	$TMUX send-keys -t "$host" '*' || exit 1
+	$TMUX2 send-keys -t out:0 '*' || exit 1
 	wait_for_output $((n + 1)) $TMUX display -p -t main:0 \
 	    '#{window_panes}' || fail "floating pane $n was not created"
 done
 
 # The floating panes are hidden while the window is zoomed.
-$TMUX send-keys -t "$host" q || exit 1
+$TMUX2 send-keys -t out:0 q || exit 1
 wait_for_output 0 $TMUX display -p -t main:0 '#{window_zoomed_flag}' ||
     fail "chooser left the window zoomed"
 
