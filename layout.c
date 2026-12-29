@@ -1,4 +1,4 @@
-/* $OpenBSD: layout.c,v 1.119 2026/12/28 10:26:17 nicm Exp $ */
+/* $OpenBSD: layout.c,v 1.120 2026/12/29 09:24:45 nicm Exp $ */
 
 /*
  * Copyright (c) 2009 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -2263,129 +2263,108 @@ layout_floating_args_parse(struct cmdq_item *item, struct args *args,
 	return (0);
 }
 
+/* Split a floating cell within the window margins. */
 int
 layout_split_floating_cell(struct layout_cell *lc, struct window *w,
     struct layout_geometry *out, enum pane_lines lines, int flags,
     char **cause)
 {
-	struct layout_geometry	 old, new;
-	int			 tborder = 1, bborder = w->sy - 1;
-	int			 lborder = 3, rborder = w->sx - 3;
-	int			 border = lines != PANE_LINES_NONE ? 1 : 0;
-	int			 size, space;
+	int	osx, osy, oxoff, oyoff, size, newsize, space;
+	int	border = lines != PANE_LINES_NONE, gap = 2 * border;
+	int	left = 3 + border, right = (int)w->sx - 3 - border;
+	int	top = 1 + border, bottom = (int)w->sy - 1 - border;
+	int	horizontal = flags & SPAWN_HORIZONTAL;
+	int	before = flags & SPAWN_BEFORE;
 
-	/* First, move the target cell in-bounds. */
-	memcpy(&old, &lc->g, sizeof old);
-	if (lborder > old.xoff - border)
-		old.xoff = lborder + border;
-	if (rborder < old.xoff + (int)old.sx + border)
-		old.xoff = rborder - (int)old.sx - border;
-	if (tborder > old.yoff - border)
-		old.yoff = tborder + border;
-	if (bborder < old.yoff + (int)old.sy + border)
-		old.yoff = bborder - (int)old.sy - border;
+	/* Fit the target inside the window margins. */
+	osx = lc->g.sx;
+	osy = lc->g.sy;
+	if (osx > right - left)
+		osx = right - left;
+	if (osy > bottom - top)
+		osy = bottom - top;
+	if (osx < PANE_MINIMUM || osy < PANE_MINIMUM)
+		goto no_space;
+	oxoff = lc->g.xoff;
+	oyoff = lc->g.yoff;
+	if (oxoff < left)
+		oxoff = left;
+	if (oxoff > right - osx)
+		oxoff = right - osx;
+	if (oyoff < top)
+		oyoff = top;
+	if (oyoff > bottom - osy)
+		oyoff = bottom - osy;
 
-	/* Move the new cell to its ideal position. */
-	memcpy(&new, &old, sizeof new);
-	if (flags & SPAWN_HORIZONTAL) {
-		if (flags & SPAWN_BEFORE)
-			new.xoff -= old.sx + 2 * border;
+	/* Measure from the far edge of the target to the window margin. */
+	if (horizontal) {
+		size = osx;
+		if (before)
+			space = oxoff + size - left - gap;
 		else
-			new.xoff += old.sx + 2 * border;
+			space = right - oxoff - gap;
 	} else {
-		if (flags & SPAWN_BEFORE)
-			new.yoff -= old.sy + 2 * border;
+		size = osy;
+		if (before)
+			space = oyoff + size - top - gap;
 		else
-			new.yoff += old.sy + 2 * border;
+			space = bottom - oyoff - gap;
 	}
+	if (space < 2 * PANE_MINIMUM)
+		goto no_space;
 
-	/*
-	 * The position of the new cell is checked to see if it is in bounds.
-	 * If it isn't, the availible space is split and equally given to both
-	 * cells. Only one border is check because the target cell is in bounds
-	 * already.
-	 */
-	if (lborder > new.xoff - border) {
-		/*
-		 * The space for both panes is calculated. Since the offsets are
-		 * associated to where pane contents start, we remove pane
-		 * borders from the space. '1' is added in case the space is
-		 * odd.
-		 */
-		space = old.xoff + old.sx - lborder - 3 * border + 1;
+	/* Share limited space, giving any odd remainder to the first pane. */
+	if (space < 2 * size) {
 		size = space / 2;
-		new.sx = size;
-		old.sx = size;
-		new.xoff = lborder + border;
-		old.xoff = new.xoff + new.sx + 2 * border;
-		/*
-		 * If the original space was to be odd (now even), subtract 1
-		 * from the rightmost cell
-		 */
-		if (space % 2 == 0)
-			old.sx -= 1;
-	} else if (rborder < new.xoff + (int)new.sx + border) {
-		space = rborder - old.xoff - 3 * border + 1;
-		size = space / 2;
-		new.sx = size;
-		old.sx = size;
-		new.xoff = old.xoff + old.sx + 2 * border;
-		if (space % 2 == 0)
-			new.sx -= 1;
-	} else if (tborder > new.yoff - border) {
-		space = old.sy + old.yoff - tborder - 3 * border + 1;
-		size = space / 2;
-		new.sy = size;
-		old.sy = size;
-		new.yoff = tborder + border;
-		old.yoff = new.yoff + new.sy + 2 * border;
-		if (space % 2 == 0)
-			old.sy -= 1;
-	} else if (bborder < new.yoff + (int)new.sy + border) {
-		space = bborder - old.yoff - 3 * border + 1;
-		size = space / 2;
-		new.sy = size;
-		old.sy = size;
-		new.yoff = old.yoff + old.sy + 2 * border;
-		if (space % 2 == 0)
-			new.sy -= 1;
-	}
+		if (!before)
+			size += space % 2;
+		newsize = space - size;
+	} else if (flags & SPAWN_FULLSIZE)
+		newsize = space - size;
+	else
+		newsize = size;
 
-	/*
-	 * Expand the cell to occupy the whole availible space where it was
-	 * spawned.
-	 */
-	if (flags & SPAWN_FULLSIZE) {
-		if (flags & SPAWN_HORIZONTAL) {
-			new.yoff = tborder + border;
-			new.sy = bborder - tborder - 2 * border;
-			if (flags & SPAWN_BEFORE) {
-				new.xoff = lborder + border;
-				new.sx = old.xoff - new.xoff - 2 * border;
-			} else {
-				new.sx = rborder - new.xoff - border;
-			}
+	/* Place the new pane alongside the target. */
+	if (horizontal) {
+		if (before)
+			oxoff += osx - size;
+		osx = size;
+		out->sx = newsize;
+		if (before)
+			out->xoff = oxoff - gap - newsize;
+		else
+			out->xoff = oxoff + osx + gap;
+		if (flags & SPAWN_FULLSIZE) {
+			out->yoff = top;
+			out->sy = bottom - top;
 		} else {
-			new.xoff = lborder + border;
-			new.sx = rborder - lborder - 2 * border;
-			if (flags & SPAWN_BEFORE) {
-				new.yoff = tborder + border;
-				new.sy = old.yoff - new.yoff - 2 * border;
-			} else {
-				new.sy = bborder - new.yoff - border;
-			}
+			out->yoff = oyoff;
+			out->sy = osy;
+		}
+	} else {
+		if (before)
+			oyoff += osy - size;
+		osy = size;
+		out->sy = newsize;
+		if (before)
+			out->yoff = oyoff - gap - newsize;
+		else
+			out->yoff = oyoff + osy + gap;
+		if (flags & SPAWN_FULLSIZE) {
+			out->xoff = left;
+			out->sx = right - left;
+		} else {
+			out->xoff = oxoff;
+			out->sx = osx;
 		}
 	}
 
-	if (new.sx < PANE_MINIMUM || new.sy < PANE_MINIMUM ||
-	    old.sx < PANE_MINIMUM || old.sy < PANE_MINIMUM) {
-		*cause = xstrdup("no space for a new pane");
-		return (-1);
-	}
-
-	layout_set_size(lc, old.sx, old.sy, old.xoff, old.yoff);
-	memcpy(out, &new, sizeof *out);
+	layout_set_size(lc, osx, osy, oxoff, oyoff);
 	return (0);
+
+no_space:
+	*cause = xstrdup("no space for a new pane");
+	return (-1);
 }
 
 /* Save the cell's tiled size and give its space to the nearest neighbour. */
