@@ -695,7 +695,7 @@ screen_reflow(struct screen *s, u_int new_x, u_int *cx, u_int *cy, int cursor)
 		    wy);
 	}
 
-	grid_reflow(s->grid, new_x);
+	grid_reflow(s->grid, new_x, *cy);
 
 	if (cursor) {
 		grid_unwrap_position(s->grid, cx, cy, wx, wy);
