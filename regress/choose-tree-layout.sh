@@ -38,6 +38,14 @@ keys()
 	$TMUX2 send-keys -t out:0 "$@" || fail "send-keys failed"
 }
 
+# Wait for the client to process q before changing the layout.
+quit_tree()
+{
+	keys q
+	wait_for_output 0 $TMUX display -p -t "$host" '#{pane_in_mode}' ||
+	    fail "chooser did not exit"
+}
+
 # Check the chooser still occupies its original rectangle.
 check_view()
 {
@@ -115,9 +123,9 @@ for zoom in '-Z' ''; do
 	wait_for_text "STARTED $floating" capture ||
 	    fail "floating preview is missing"
 
-	keys q
-	wait_for_output 0 $TMUX display -p -t "$host" '#{pane_in_mode}' || exit 1
-	wait_for_output 0 $TMUX display -p -t "$host" '#{window_zoomed_flag}' ||
+	quit_tree
+	wait_for_output 0 $TMUX display -p -t "$host" \
+	    '#{window_zoomed_flag}' ||
 	    fail "chooser left the edited layout zoomed"
 	[ "$($TMUX display -p -t "$right" '#{pane_left}')" -gt 0 ] ||
 	    fail "horizontal split is missing after exit"
@@ -152,8 +160,7 @@ output_is 1 $TMUX display -p -t main: '#{window_panes}' ||
     fail "floating pane changed the chooser's window"
 output_is main $TMUX list-clients -F '#{session_name}' ||
     fail "floating pane switched the client to the selected session"
-keys q
-wait_for_output 0 $TMUX display -p -t "$host" '#{pane_in_mode}' || exit 1
+quit_tree
 
 # An explicitly prezoomed pane remains zoomed when the chooser exits.
 $TMUX resize-pane -Z -t "$host" || exit 1
@@ -161,8 +168,7 @@ $TMUX choose-tree -t "$host" -K '' || exit 1
 keys %
 wait_for_output 2 $TMUX display -p -t main: '#{window_panes}' ||
     fail "split failed in a prezoomed pane"
-keys q
-wait_for_output 0 $TMUX display -p -t "$host" '#{pane_in_mode}' || exit 1
+quit_tree
 wait_for_output 1 $TMUX display -p -t "$host" '#{pane_zoomed_flag}' ||
     fail "chooser unzoomed a previously zoomed pane"
 

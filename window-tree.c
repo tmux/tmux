@@ -159,8 +159,8 @@ struct window_tree_create {
 	int				 session;
 	int				 window;
 	int				 pane;
-	int				 same_window; /* edit in the chooser window */
-	int				 keep_zoom; /* keep the chooser zoomed */
+	int				 same_window; /* edit in chooser window */
+	int				 keep_zoom;   /* keep chooser zoomed */
 };
 
 static enum sort_order window_tree_order_seq[] = {
@@ -312,12 +312,13 @@ window_tree_free_item(struct window_tree_itemdata *item)
 	free(item);
 }
 
-/* Distinguish linked panes by session and use odd tags to avoid pointers. */
+/* Use odd tags for pane rows to distinguish them from pointer tags. */
 static uint64_t
 window_tree_pane_tag(struct session *s, struct window_pane *wp)
 {
 	uint64_t	tag;
 
+	/* A linked pane has a separate row in each session. */
 	tag = ((uint64_t)s->id << 32) | wp->id;
 	return ((tag << 1) | 1);
 }
@@ -962,8 +963,7 @@ window_tree_draw(void *modedata, void *itemdata, struct screen_write_ctx *ctx,
 		window_tree_draw_session(modedata, sp, ctx, sx, sy);
 		break;
 	case WINDOW_TREE_WINDOW:
-		window_tree_draw_window(data, sp, wl, wl->window->active, ctx,
-		    sx, sy);
+		window_tree_draw_window(data, sp, wl, wp, ctx, sx, sy);
 		break;
 	case WINDOW_TREE_PANE:
 		if (item->pane == data->preview_pane) {
@@ -1204,6 +1204,8 @@ window_tree_activity(__unused const char *name, struct event_payload *ep,
 static void
 window_tree_set_preview(struct window_tree_modedata *data, int pane)
 {
+	if (data->preview_pane == pane)
+		return;
 	data->preview_pane = pane;
 	if (pane == -1) {
 		events_remove_sink(data->activity);
@@ -1469,9 +1471,8 @@ window_tree_create(struct window_tree_modedata *data, struct client *c,
 	struct cmdq_state		*state;
 	struct cmdq_item		*after, *done;
 	enum window_tree_type		 type;
-	const char			*event;
+	const char			*event, *split;
 	char				*command;
-	const char			*split;
 
 	/* A new session needs no target. */
 	if (key != 's') {
@@ -1496,10 +1497,11 @@ window_tree_create(struct window_tree_modedata *data, struct client *c,
 	case '%':
 	case '"':
 	case '*':
-		split = "split-window -dv";
 		if (key == '%')
 			split = "split-window -dh";
-		else if (key == '*')
+		else if (key == '"')
+			split = "split-window -dv";
+		else
 			split = "new-pane -d";
 		xasprintf(&command, "%s -t $%u:%d.%%%u", split, s->id,
 		    wl->idx, wp->id);
@@ -1522,10 +1524,13 @@ window_tree_create(struct window_tree_modedata *data, struct client *c,
 	create->session = -1;
 	create->window = -1;
 	create->pane = -1;
-	create->same_window = type == WINDOW_TREE_PANE &&
-	    wp->window == data->wp->window;
-	create->keep_zoom = create->same_window &&
-	    !window_pane_is_floating_and_unzoomed(data->wp);
+
+	/* An unzoomed floating chooser only needs to be raised. */
+	if (type == WINDOW_TREE_PANE && wp->window == data->wp->window) {
+		create->same_window = 1;
+		if (!window_pane_is_floating_and_unzoomed(data->wp))
+			create->keep_zoom = 1;
+	}
 
 	/* Capture this command's result before hooks can create other items. */
 	create->created = events_add_sink(event, window_tree_created, create);
@@ -1549,6 +1554,7 @@ window_tree_create(struct window_tree_modedata *data, struct client *c,
 	cmdq_insert_after(after, done);
 }
 
+/* Save the created item before user hooks run. */
 static void
 window_tree_created(__unused const char *name, struct event_payload *ep,
     void *arg)
@@ -1556,10 +1562,11 @@ window_tree_created(__unused const char *name, struct event_payload *ep,
 	struct window_tree_create	*create = arg;
 	struct cmd_find_state		 fs;
 
-	if (event_payload_get_pointer(ep, "_cmdq_item") != create->command)
+	if (event_payload_get_pointer(ep, "_cmdq_item") != create->command ||
+	    !event_payload_get_target(ep, &fs)) {
 		return;
-	if (!event_payload_get_target(ep, &fs))
-		return;
+	}
+
 	create->session = fs.s->id;
 	if (create->type != WINDOW_TREE_SESSION)
 		create->window = fs.w->id;
@@ -1571,51 +1578,64 @@ window_tree_created(__unused const char *name, struct event_payload *ep,
 	create->created = NULL;
 }
 
-static enum cmd_retval
-window_tree_create_done(__unused struct cmdq_item *item, void *arg)
+/* Select the new item if it survived the creation hooks. */
+static void
+window_tree_select_created(struct window_tree_create *create)
 {
-	struct window_tree_create	*create = arg;
 	struct window_tree_modedata	*data = create->data;
+	struct mode_tree_data		*mtd = data->data;
 	struct session			*s;
 	struct window			*w;
 	struct window_pane		*wp;
 	struct cmd_find_state		 fs;
 
+	s = session_find_by_id(create->session);
+	if (s == NULL)
+		return;
+	if (create->type == WINDOW_TREE_SESSION) {
+		if (mode_tree_set_current(mtd, (uint64_t)s))
+			mode_tree_collapse_current(mtd);
+		return;
+	}
+
+	/* Leave the parent selected if the new row is filtered out. */
+	if (create->type == WINDOW_TREE_WINDOW) {
+		mode_tree_expand(mtd, (uint64_t)s);
+		mode_tree_set_current(mtd, (uint64_t)s);
+	}
+	w = window_find_by_id(create->window);
+	if (w == NULL || cmd_find_from_session_window(&fs, s, w, 0) != 0)
+		return;
+	if (create->type == WINDOW_TREE_WINDOW) {
+		if (mode_tree_set_current(mtd, (uint64_t)fs.wl))
+			mode_tree_collapse_current(mtd);
+		return;
+	}
+
+	wp = window_pane_find_by_id(create->pane);
+	if (wp == NULL || wp->window != w)
+		return;
+	mode_tree_expand(mtd, (uint64_t)s);
+	mode_tree_expand(mtd, (uint64_t)fs.wl);
+	mode_tree_set_current(mtd, (uint64_t)fs.wl);
+	if (mode_tree_set_current(mtd, window_tree_pane_tag(s, wp))) {
+		window_tree_set_preview(data, wp->id);
+		data->offset = 0;
+	}
+}
+
+/* Refresh the chooser and release the creation state even on failure. */
+static enum cmd_retval
+window_tree_create_done(__unused struct cmdq_item *item, void *arg)
+{
+	struct window_tree_create	*create = arg;
+	struct window_tree_modedata	*data = create->data;
+
 	events_remove_sink(create->created);
 	if (!data->dead) {
 		mode_tree_build(data->data);
-		s = session_find_by_id(create->session);
-		if (s != NULL &&
-		    create->type == WINDOW_TREE_SESSION &&
-		    mode_tree_set_current(data->data, (uint64_t)s))
-			mode_tree_collapse_current(data->data);
-		if (s != NULL && create->type == WINDOW_TREE_WINDOW) {
-			mode_tree_expand(data->data, (uint64_t)s);
-			mode_tree_set_current(data->data, (uint64_t)s);
-			w = window_find_by_id(create->window);
-			if (w != NULL &&
-			    cmd_find_from_session_window(&fs, s, w, 0) == 0 &&
-			    mode_tree_set_current(data->data, (uint64_t)fs.wl))
-				mode_tree_collapse_current(data->data);
-		}
-		if (s != NULL && create->type == WINDOW_TREE_PANE) {
-			w = window_find_by_id(create->window);
-			wp = window_pane_find_by_id(create->pane);
-			if (w != NULL &&
-			    wp != NULL &&
-			    wp->window == w &&
-			    cmd_find_from_session_window(&fs, s, w, 0) == 0) {
-				mode_tree_expand(data->data, (uint64_t)s);
-				mode_tree_expand(data->data, (uint64_t)fs.wl);
-				mode_tree_set_current(data->data,
-				    (uint64_t)fs.wl);
-				if (mode_tree_set_current(data->data,
-				    window_tree_pane_tag(s, wp))) {
-					window_tree_set_preview(data, wp->id);
-					data->offset = 0;
-				}
-			}
-		}
+		if (create->session != -1)
+			window_tree_select_created(create);
 		mode_tree_draw(data->data);
 		data->wp->flags |= PANE_REDRAW;
 	}

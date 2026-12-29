@@ -635,7 +635,7 @@ mode_tree_zoom_pane(struct mode_tree_data *mtd)
 	struct window_pane	*wp = mtd->wp;
 
 	if (mtd->zoomed == -1)
-		mtd->zoomed = !!(wp->flags & PANE_ZOOMED);
+		mtd->zoomed = (wp->flags & PANE_ZOOMED);
 	window_zoom(wp);
 }
 
