@@ -631,6 +631,13 @@ args_escape(const char *s)
 		flags |= VIS_DQ;
 	utf8_stravis(&escaped, s, flags);
 
+	if (quotes == '\'' && strcmp(escaped, s) != 0) {
+		/* Escapes are not processed inside single quotes. */
+		free(escaped);
+		utf8_stravis(&escaped, s, flags|VIS_DQ);
+		quotes = '"';
+	}
+
 	if (quotes == '\'')
 		xasprintf(&result, "'%s'", escaped);
 	else if (quotes == '"') {

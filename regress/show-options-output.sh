@@ -60,6 +60,18 @@ check_ok set -g display-time 1234
 check_value "-g display-time" 'display-time 1234'
 check_value "-gv display-time" '1234'
 
+# Escapes are not processed inside single quotes, so they may only be used for
+# a string with a double quote if there is nothing to escape. The output must
+# give the same value when it is parsed again.
+check_ok set -g @quotes 'say"hi'
+check_value "-g @quotes" "@quotes 'say\"hi'"
+check_ok set -g @quotes '"\d+"'
+check_value "-g @quotes" '@quotes "\"\\d+\""'
+out=$($TMUX show -g @quotes)
+check_ok set -g @quotes ""
+printf 'set -g %s\n' "$out" | check_ok source-file -
+check_value "-gv @quotes" '"\d+"'
+
 # Inherited options shown with -A are marked with an asterisk.
 check_ok set -g status-left "GLOBAL"
 check_ok set -u status-left
