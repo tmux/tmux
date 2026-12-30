@@ -1,4 +1,4 @@
-/* $OpenBSD: arguments.c,v 1.69 2026/12/22 08:55:21 nicm Exp $ */
+/* $OpenBSD: arguments.c,v 1.70 2026/12/30 09:26:42 nicm Exp $ */
 
 /*
  * Copyright (c) 2010 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -630,6 +630,13 @@ args_escape(const char *s)
 	if (quotes == '"')
 		flags |= VIS_DQ;
 	utf8_stravis(&escaped, s, flags);
+
+	if (quotes == '\'' && strcmp(escaped, s) != 0) {
+		/* Escapes are not processed inside single quotes. */
+		free(escaped);
+		utf8_stravis(&escaped, s, flags|VIS_DQ);
+		quotes = '"';
+	}
 
 	if (quotes == '\'')
 		xasprintf(&result, "'%s'", escaped);
