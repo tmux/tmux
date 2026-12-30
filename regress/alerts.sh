@@ -277,6 +277,32 @@ $TMUX set -wug monitor-activity ||
 $TMUX selectw -t mon:newact || fail "select-window newact failed"
 $TMUX selectw -t mon:w0 || fail "select-window w0 failed"
 
+# Turn off monitor-activity for pane 0 in a monitored window.
+$TMUX neww -d -t mon: -n panew cat || fail "new-window panew failed"
+$TMUX splitw -d -t mon:panew cat || fail "split-window panew failed"
+$TMUX set -wt mon:panew monitor-activity on ||
+	fail "set monitor-activity panew failed"
+$TMUX set -pt mon:panew.0 monitor-activity off ||
+	fail "set monitor-activity panew.0 failed"
+
+# Turn it on for pane 1 in an unmonitored window.
+$TMUX neww -d -t mon: -n panew2 cat || fail "new-window panew2 failed"
+$TMUX splitw -d -t mon:panew2 cat || fail "split-window panew2 failed"
+$TMUX set -pt mon:panew2.1 monitor-activity on ||
+	fail "set monitor-activity panew2.1 failed"
+
+# Only pane 1 should trigger an activity alert in either window. Wait for
+# the bell hook to know that tmux has checked alerts for pane 0's output.
+for target in mon:panew mon:panew2; do
+	$TMUX set -g @log '' || fail "reset @log failed"
+	bell "$target.0"
+	wait_for @log "|alert-bell:$target"
+	wait_for_fmt "$target" '#{window_activity_flag}' 0
+	activity "$target.1"
+	wait_for @log "|alert-bell:$target|alert-activity:$target"
+	wait_for_fmt "$target" '#{window_activity_flag}' 1
+done
+
 # monitor-silence: a quiet window fires alert-silence after the interval
 # and sets the silence flag, shown as ~ in window_flags. The hook fires
 # only once while the flag remains set even though the timer keeps
