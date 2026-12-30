@@ -77,6 +77,16 @@ setup()
 	LEFT=$(fmt s:zero.0 '#{pane_id}')
 }
 
+# The rounded popup style must survive conversion to a floating pane.
+setup
+$TMUX display-popup -c "$CLIENT" -b rounded -w 30 -h 6 -E \
+    "sh -c 'printf POPUP-%s HERE; exec cat'" &
+wait_until popup_shown || bad "rounded popup did not open"
+wait_for_text '╭' screen || bad "popup did not draw a rounded corner"
+$TMUX display-popup -c "$CLIENT" -C
+wait_for_output '' fmt s:zero '#{window_modal_pane}' ||
+    bad "rounded popup did not close"
+
 # Status click while a popup opened by a key binding is open.
 setup
 $TMUX2 send-keys -t "$OUTER" C-b P
