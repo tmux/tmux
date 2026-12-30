@@ -1087,7 +1087,7 @@ input_parse_buffer(struct window_pane *wp, const u_char *buf, size_t len)
 	server_busy = 1;
 
 	wp->output_generation++;
-	window_update_activity(wp->window);
+	window_pane_update_activity(wp);
 	if (~wp->flags & PANE_ACTIVITY) {
 		wp->flags |= PANE_ACTIVITY;
 		events_fire_pane("pane-activity", wp);

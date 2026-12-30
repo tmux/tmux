@@ -6352,12 +6352,6 @@ see the
 .Sx STYLES
 section.
 .Pp
-.It Xo Ic monitor\-activity
-.Op Cm on | off
-.Xc
-Monitor for activity in the window.
-Windows with activity are highlighted in the status line.
-.Pp
 .It Xo Ic monitor\-bell
 .Op Cm on | off
 .Xc
@@ -6791,6 +6785,13 @@ Available styles are:
 .Cm underline ,
 .Cm blinking\-bar ,
 .Cm bar .
+.Pp
+.It Xo Ic monitor\-activity
+.Op Cm on | off
+.Xc
+Monitor for activity in the window.
+Windows with activity are highlighted in the status line.
+If set for a pane, it applies only to output from that pane.
 .Pp
 .It Ic pane\-colours[] Ar colour
 The default colour palette.

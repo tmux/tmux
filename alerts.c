@@ -115,8 +115,8 @@ alerts_enabled(struct window *w, int flags)
 			return (1);
 	}
 	if (flags & WINDOW_ACTIVITY) {
-		if (options_get_number(w->options, "monitor-activity"))
-			return (1);
+		/* Only set if monitor-activity is on for the window or pane. */
+		return (1);
 	}
 	if (flags & WINDOW_SILENCE) {
 		if (options_get_number(w->options, "monitor-silence") != 0)
@@ -214,8 +214,6 @@ alerts_check_activity(struct window *w)
 	struct session	*s;
 
 	if (~w->flags & WINDOW_ACTIVITY)
-		return (0);
-	if (!options_get_number(w->options, "monitor-activity"))
 		return (0);
 
 	TAILQ_FOREACH(wl, &w->winlinks, wentry)

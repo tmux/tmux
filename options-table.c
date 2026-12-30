@@ -1724,7 +1724,7 @@ const struct options_table_entry options_table[] = {
 
 	{ .name = "monitor-activity",
 	  .type = OPTIONS_TABLE_FLAG,
-	  .scope = OPTIONS_TABLE_WINDOW,
+	  .scope = OPTIONS_TABLE_WINDOW|OPTIONS_TABLE_PANE,
 	  .default_num = 0,
 	  .text = "Whether an alert is triggered by activity."
 	},

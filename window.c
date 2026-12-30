@@ -400,11 +400,32 @@ window_find_by_id(u_int id)
 	return (RB_FIND(windows, &windows, &w));
 }
 
+static void
+window_update_activity1(struct window *w, struct options *oo)
+{
+	gettimeofday(&w->activity_time, NULL);
+
+	/*
+	 * Only flag activity if monitor-activity is on, for the window or the
+	 * pane with the output. Activity of any kind still resets the silence
+	 * timer (as alerts_queue also does).
+	 */
+	if (options_get_number(oo, "monitor-activity"))
+		alerts_queue(w, WINDOW_ACTIVITY);
+	else
+		alerts_reset(w);
+}
+
 void
 window_update_activity(struct window *w)
 {
-	gettimeofday(&w->activity_time, NULL);
-	alerts_queue(w, WINDOW_ACTIVITY);
+	window_update_activity1(w, w->options);
+}
+
+void
+window_pane_update_activity(struct window_pane *wp)
+{
+	window_update_activity1(wp->window, wp->options);
 }
 
 struct window *
