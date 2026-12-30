@@ -1,4 +1,4 @@
-/* $OpenBSD: cmd-display-menu.c,v 1.61 2026/12/28 10:26:17 nicm Exp $ */
+/* $OpenBSD: cmd-display-menu.c,v 1.62 2026/12/30 14:43:44 nicm Exp $ */
 
 /*
  * Copyright (c) 2019 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -433,8 +433,6 @@ cmd_display_popup_get_lines(const char *value, char **cause)
 	const struct options_table_entry	*oe;
 
 	if (value == NULL)
-		value = "single";
-	else if (strcmp(value, "rounded") == 0)
 		value = "single";
 	else if (strcmp(value, "padded") == 0)
 		value = "spaces";
