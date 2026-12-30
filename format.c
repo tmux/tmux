@@ -1,4 +1,4 @@
-/* $OpenBSD: format.c,v 1.448 2026/12/28 10:26:17 nicm Exp $ */
+/* $OpenBSD: format.c,v 1.449 2026/12/30 11:19:32 nicm Exp $ */
 
 /*
  * Copyright (c) 2011 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -132,6 +132,7 @@ format_job_cmp(struct format_job *fj1, struct format_job *fj2)
 #define FORMAT_ENVIRON 0x80000000ULL
 #define FORMAT_DIFFERENCE 0x100000000ULL
 #define FORMAT_CYCLE 0x200000000ULL
+#define FORMAT_VERSION 0x400000000ULL
 
 /* Limit on recursion. */
 #define FORMAT_LOOP_LIMIT 100
@@ -165,6 +166,21 @@ enum format_type {
 	FORMAT_TYPE_SESSION,
 	FORMAT_TYPE_WINDOW,
 	FORMAT_TYPE_PANE
+};
+
+/* Version number. */
+struct format_version {
+	enum {
+		VERSION_OPENBSD,
+		VERSION_NEXT,
+		VERSION_RELEASE_CANDIDATE,
+		VERSION_RELEASE,
+		VERSION_PATCH
+	}	type;
+
+	u_int	major;
+	u_int	minor;
+	u_int	number;
 };
 
 /* Sort criteria. */
@@ -5088,7 +5104,7 @@ format_build_modifiers(struct format_expand_state *es, const char **s,
 
 	/*
 	 * Modifiers are a ; separated list of the forms:
-	 *	l,m,C,a,b,c,d,I,n,t,w,q,E,T,S,W,P,O,V,R,A,<,>
+	 *	l,m,C,a,b,c,d,I,n,t,v,w,q,E,T,S,W,P,O,V,R,A,<,>
 	 *	=a
 	 *	=/a
 	 *	=/a/
@@ -5107,7 +5123,7 @@ format_build_modifiers(struct format_expand_state *es, const char **s,
 			break;
 
 		/* Check single character modifiers with no arguments. */
-		if (strchr("labdnwETSWPOVL!<>A", cp[0]) != NULL &&
+		if (strchr("labdnvwETSWPOVL!<>A", cp[0]) != NULL &&
 		    format_is_end(cp[1])) {
 			format_add_modifier(&list, count, cp, 1, NULL, 0);
 			cp++;
@@ -6177,6 +6193,70 @@ format_cycle(struct format_expand_state *es, const char *frames, u_int count)
 	return (xstrndup(start, end - start));
 }
 
+/* Parse a version. */
+static int
+format_parse_version(const char *s, struct format_version *v)
+{
+	int	a, b, c, n = 0;
+	char	ch;
+
+	memset(v, 0, sizeof *v);
+	if (sscanf(s, "openbsd-%d.%d%n", &a, &b, &n) == 2 && s[n] == '\0')
+		v->type = VERSION_OPENBSD;
+	else if (sscanf(s, "next-%d.%d%n", &a, &b, &n) == 2 && s[n] == '\0')
+		v->type = VERSION_NEXT;
+	else if (sscanf(s, "%d.%d%n", &a, &b, &n) == 2 && s[n] == '\0')
+		v->type = VERSION_RELEASE;
+	else if (sscanf(s, "%d.%d-rc%n", &a, &b, &n) == 2 && s[n] == '\0') {
+		v->type = VERSION_RELEASE_CANDIDATE;
+		v->number = 1;
+	} else if (sscanf(s, "%d.%d-rc%d%n", &a, &b, &c, &n) == 3 &&
+	    s[n] == '\0' &&
+	    c > 0) {
+		v->type = VERSION_RELEASE_CANDIDATE;
+		v->number = c;
+	} else if (sscanf(s, "%d.%d%c%n", &a, &b, &ch, &n) == 3 &&
+	    s[n] == '\0' &&
+	    ch >= 'a' &&
+	    ch <= 'z') {
+		v->type = VERSION_PATCH;
+		v->number = ch - 'a' + 1;
+	} else
+		return (-1);
+	if (a < 0 || b < 0)
+		return (-1);
+	v->major = a;
+	v->minor = b;
+	return (0);
+}
+
+/* Is the server version at least the requested version? */
+static const char *
+format_version_at_least(const char *s)
+{
+	const char		*v = getversion();
+	struct format_version	 have, want;
+
+	if (format_parse_version(v, &have) != 0)
+		return ("");
+	if (format_parse_version(s, &want) != 0)
+		return ("");
+
+	if (have.type != want.type) {
+		if (have.type == VERSION_OPENBSD)
+			return ("");
+		if (want.type == VERSION_OPENBSD)
+			return ("");
+	}
+	if (have.major != want.major)
+		return (have.major > want.major ? "1" : "0");
+	if (have.minor != want.minor)
+		return (have.minor > want.minor ? "1" : "0");
+	if (have.type != want.type)
+		return (have.type > want.type ? "1" : "0");
+	return (have.number >= want.number ? "1" : "0");
+}
+
 /* Replace a key. */
 static int
 format_replace(struct format_expand_state *es, const char *key, size_t keylen,
@@ -6269,6 +6349,9 @@ format_replace(struct format_expand_state *es, const char *key, size_t keylen,
 				break;
 			case 'w':
 				modifiers |= FORMAT_WIDTH;
+				break;
+			case 'v':
+				modifiers |= FORMAT_VERSION;
 				break;
 			case 'e':
 				if (fm->argc < 1 || fm->argc > 3)
@@ -6499,6 +6582,14 @@ format_replace(struct format_expand_state *es, const char *key, size_t keylen,
 	if (modifiers & FORMAT_LITERAL) {
 		format_log(es, "literal string is '%s'", copy);
 		value = format_unescape(es, copy, strlen(copy));
+		goto done;
+	}
+
+	/* Check for a minimum server version. */
+	if (modifiers & FORMAT_VERSION) {
+		new = format_expand1(es, copy);
+		value = xstrdup(format_version_at_least(new));
+		free(new);
 		goto done;
 	}
 

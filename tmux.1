@@ -1,4 +1,4 @@
-.\" $OpenBSD: tmux.1,v 1.1232 2026/12/30 10:08:48 nicm Exp $
+.\" $OpenBSD: tmux.1,v 1.1233 2026/12/30 11:19:32 nicm Exp $
 .\"
 .\" Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
 .\"
@@ -7321,6 +7321,25 @@ converts a value to a canonical boolean form, 1 for true and 0 for false, for
 example
 .Ql #{!!:non-empty string}
 evaluates to 1.
+.Pp
+The
+.Ql v
+modifier returns 1 if the server version is at least the given version
+and 0 otherwise.
+Major and minor numbers are compared numerically.
+Within a release, development versions come first, followed by release
+candidates, the release itself and lettered patch releases.
+For example, on
+.Ql next-3.9 ,
+.Ql #{v:3.8}
+returns 1 and
+.Ql #{v:3.9}
+returns 0.
+An invalid version gives the empty string, as does comparing an
+.Ql openbsd-
+version with a portable
+.Nm
+version.
 .Pp
 An
 .Ql m
