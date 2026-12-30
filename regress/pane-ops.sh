@@ -330,6 +330,12 @@ check_fail 'adjustment invalid' resize-pane -t "$p2" -U nonsense
 check_fail 'width invalid' resize-pane -t "$p2" -x nonsense
 check_fail 'height invalid' resize-pane -t "$p2" -y nonsense
 
+# An invalid later argument must leave earlier dimensions unchanged.
+check_fail 'height invalid' resize-pane -t "$p3" -x 20 -y nonsense
+check_fmt "$p3" '#{pane_width}' '10'
+check_fail 'adjustment invalid' resize-pane -t "$p2" -y 15 -R nonsense
+check_fmt "$p2" '#{pane_height}' '10'
+
 # -Z zooms: the pane temporarily fills the window and the flags show it.
 check_ok resize-pane -Z -t "$p0"
 check_fmt "$p0" '#{window_zoomed_flag}:#{pane_width}x#{pane_height}' \
