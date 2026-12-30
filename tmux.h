@@ -1,4 +1,4 @@
-/* $OpenBSD: tmux.h,v 1.1552 2026/12/30 09:56:01 nicm Exp $ */
+/* $OpenBSD: tmux.h,v 1.1553 2026/12/30 10:08:48 nicm Exp $ */
 
 /*
  * Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -3963,7 +3963,7 @@ void		 winlink_stack_push(struct winlink_stack *, struct winlink *);
 void		 winlink_stack_remove(struct winlink_stack *, struct winlink *);
 struct window	*window_find_by_id_str(const char *);
 struct window	*window_find_by_id(u_int);
-void		 window_update_activity(struct window *);
+void		 window_update_activity(struct window *, struct window_pane *);
 struct window	*window_create(u_int, u_int, u_int, u_int);
 void		 window_pane_set_event(struct window_pane *);
 void		 window_pane_utmp_add(struct window_pane *);

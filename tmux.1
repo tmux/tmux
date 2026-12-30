@@ -1,4 +1,4 @@
-.\" $OpenBSD: tmux.1,v 1.1231 2026/12/28 10:26:17 nicm Exp $
+.\" $OpenBSD: tmux.1,v 1.1232 2026/12/30 10:08:48 nicm Exp $
 .\"
 .\" Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
 .\"
@@ -14,7 +14,7 @@
 .\" IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING
 .\" OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 .\"
-.Dd $Mdocdate: December 28 2026 $
+.Dd $Mdocdate: December 30 2026 $
 .Dt TMUX 1
 .Os
 .Sh NAME
@@ -6073,9 +6073,9 @@ command).
 .Op Cm on | off | both
 .Xc
 If on, display a message instead of sending a bell when activity occurs in a
-window for which the
+window or pane for which the
 .Ic monitor\-activity
-window option is enabled.
+option is enabled.
 If set to both, a bell and a message are produced.
 .It Xo Ic visual\-bell
 .Op Cm on | off | both
@@ -6351,12 +6351,6 @@ For how to specify
 see the
 .Sx STYLES
 section.
-.Pp
-.It Xo Ic monitor\-activity
-.Op Cm on | off
-.Xc
-Monitor for activity in the window.
-Windows with activity are highlighted in the status line.
 .Pp
 .It Xo Ic monitor\-bell
 .Op Cm on | off
@@ -6791,6 +6785,13 @@ Available styles are:
 .Cm underline ,
 .Cm blinking\-bar ,
 .Cm bar .
+.Pp
+.It Xo Ic monitor\-activity
+.Op Cm on | off
+.Xc
+Monitor for activity in the window.
+Windows with activity are highlighted in the status line.
+If set for a pane, it applies only to output from that pane.
 .Pp
 .It Ic pane\-colours[] Ar colour
 The default colour palette.
@@ -8497,7 +8498,7 @@ interval.
 .Pp
 The # symbol relates to the
 .Ic monitor\-activity
-window option.
+option.
 The window name is printed in inverted colours if an alert (bell, activity or
 silence) is present.
 .Pp
