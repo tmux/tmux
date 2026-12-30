@@ -1,4 +1,4 @@
-/* $OpenBSD: arguments.c,v 1.71 2026/12/30 09:31:35 nicm Exp $ */
+/* $OpenBSD: arguments.c,v 1.72 2026/12/30 21:19:18 nicm Exp $ */
 
 /*
  * Copyright (c) 2010 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -47,8 +47,11 @@ struct args_entry {
 /* Parsed argument flags and values. */
 struct args {
 	struct args_tree	 tree;
-	u_int			 count;
 	struct args_value	*values;
+	u_int			 count;
+
+	int			 flags;
+#define ARGS_END_OF_FLAGS 0x1
 };
 
 /* Prepared command state. */
@@ -221,8 +224,10 @@ args_parse_flags(const struct args_parse *parse, struct args_value *values,
 	if (*string++ != '-' || *string == '\0')
 		return (1);
 	(*i)++;
-	if (string[0] == '-' && string[1] == '\0')
+	if (string[0] == '-' && string[1] == '\0') {
+		args->flags |= ARGS_END_OF_FLAGS;
 		return (1);
+	}
 
 	for (;;) {
 		flag = *string++;
@@ -384,6 +389,7 @@ args_copy(struct args *args, int argc, char **argv)
 	cmd_log_argv(argc, argv, "%s", __func__);
 
 	new_args = args_create();
+	new_args->flags = args->flags;
 	RB_FOREACH(entry, args_tree, &args->tree) {
 		if (TAILQ_EMPTY(&entry->values)) {
 			for (i = 0; i < entry->count; i++)
@@ -607,8 +613,13 @@ args_print(struct args *args, int escaped)
 		}
 		last = entry;
 	}
-	if (last && (last->flags & ARGS_ENTRY_OPTIONAL_VALUE))
-		args_print_add(&buf, &len, " --");
+	if ((args->flags & ARGS_END_OF_FLAGS) ||
+	    (last != NULL && (last->flags & ARGS_ENTRY_OPTIONAL_VALUE))) {
+		if (*buf != '\0')
+			args_print_add(&buf, &len, " --");
+		else
+			args_print_add(&buf, &len, "--");
+	}
 
 	/* And finally the argument vector. */
 	for (i = 0; i < args->count; i++)
