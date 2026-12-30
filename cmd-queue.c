@@ -1,4 +1,4 @@
-/* $OpenBSD: cmd-queue.c,v 1.131 2026/12/22 09:11:41 nicm Exp $ */
+/* $OpenBSD: cmd-queue.c,v 1.132 2026/12/30 09:31:35 nicm Exp $ */
 
 /*
  * Copyright (c) 2013 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -417,7 +417,7 @@ cmdq_insert_hook(__unused struct session *s, struct cmdq_item *item,
 		event_payload_set_target(ep, current);
 	event_payload_set_pointer(ep, "_cmdq_item", item, NULL, NULL);
 
-	arguments = args_print(args);
+	arguments = args_print(args, 0);
 	event_payload_set_string(ep, "arguments", "%s", arguments);
 	free(arguments);
 
@@ -646,7 +646,7 @@ cmdq_add_message(struct cmdq_item *item)
 	struct passwd		*pw;
 	char                    *user = NULL;
 
-	tmp = cmd_print(item->cmd);
+	tmp = cmd_print(item->cmd, 0);
 	if (c != NULL) {
 		uid = proc_get_peer_uid(c->peer);
 		if (uid != (uid_t)-1 && uid != getuid()) {
@@ -691,7 +691,7 @@ cmdq_fire_command(struct cmdq_item *item)
 	if (cfg_finished)
 		cmdq_add_message(item);
 	if (log_get_level() > 1) {
-		tmp = cmd_print(cmd);
+		tmp = cmd_print(cmd, 0);
 		log_debug("%s %s: (%p) %s", __func__, name, item->seq, tmp);
 		free(tmp);
 	}

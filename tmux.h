@@ -1,4 +1,4 @@
-/* $OpenBSD: tmux.h,v 1.1550 2026/12/28 10:26:17 nicm Exp $ */
+/* $OpenBSD: tmux.h,v 1.1551 2026/12/30 09:31:35 nicm Exp $ */
 
 /*
  * Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -3273,7 +3273,7 @@ struct args_value *args_from_vector(int, char **);
 void		 args_free_value(struct args_value *);
 void		 args_free_values(struct args_value *, u_int);
 void		 args_free(struct args *);
-char		*args_print(struct args *);
+char		*args_print(struct args *, int);
 char		*args_escape(const char *);
 int		 args_has(struct args *, u_char);
 const char	*args_get(struct args *, u_char);
@@ -3356,7 +3356,7 @@ struct cmd	*cmd_parse(struct args_value *, u_int, const char *, u_int, int,
 		     char **);
 struct cmd	*cmd_copy(struct cmd *, int, char **);
 void		 cmd_free(struct cmd *);
-char		*cmd_print(struct cmd *);
+char		*cmd_print(struct cmd *, int);
 struct cmd_list	*cmd_list_new(void);
 struct cmd_list	*cmd_list_copy(const struct cmd_list *, int, char **);
 void		 cmd_list_append(struct cmd_list *, struct cmd *);
