@@ -1,4 +1,4 @@
-/* $OpenBSD: grid-view.c,v 1.42 2026/11/26 12:35:47 nicm Exp $ */
+/* $OpenBSD: grid-view.c,v 1.43 2026/12/30 09:56:01 nicm Exp $ */
 
 /*
  * Copyright (c) 2008 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -84,6 +84,11 @@ grid_view_clear_history(struct grid *gd, u_int bg)
 		grid_collect_history(gd, 0);
 		grid_scroll_history(gd, bg);
 	}
+
+	/* The last line does not continue on the cleared screen. */
+	gl = grid_get_line(gd, gd->hsize - 1);
+	gl->flags &= ~GRID_LINE_WRAPPED;
+
 	if (last < gd->sy)
 		grid_view_clear(gd, 0, 0, gd->sx, gd->sy - last, bg);
 	gd->hscrolled = 0;
