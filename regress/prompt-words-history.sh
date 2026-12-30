@@ -38,15 +38,8 @@ capture()
 
 wait_result()
 {
-	want=$1
-	i=0
-	while [ "$i" -lt 50 ]; do
-		got=$($INNER show-option -gqv @result 2>/dev/null)
-		[ "$got" = "$want" ] && return 0
-		sleep 0.1
-		i=$((i + 1))
-	done
-	fail "prompt result is '$got', expected '$want'"
+	wait_for_output "$1" $INNER show-option -gqv @result ||
+		fail "expected prompt result '$1'"
 }
 
 bind_prompt()
@@ -62,7 +55,7 @@ run_prompt()
 	shift
 	$INNER set-option -g @result sentinel || exit 1
 	$OUTER send-keys M-r || exit 1
-	sleep 0.2
+	wait_for_text '(word)' capture || fail "prompt did not open"
 	$OUTER send-keys "$@" || exit 1
 	$OUTER send-keys Enter || exit 1
 	wait_result "$want"
@@ -74,7 +67,7 @@ run_vi_prompt()
 	shift
 	$INNER set-option -g @result sentinel || exit 1
 	$OUTER send-keys M-r || exit 1
-	sleep 0.2
+	wait_for_text '(word)' capture || fail "prompt did not open"
 	# Send Escape separately so the terminal's escape-time handling does not
 	# combine it with the first vi command as a Meta key.
 	$OUTER send-keys Escape || exit 1
@@ -93,7 +86,7 @@ $INNER set-option -g window-size manual || exit 1
 $OUTER new-session -d -s outer -x80 -y24 "$INNER attach -t prompt" || exit 1
 $OUTER set-option -g status off || exit 1
 $OUTER set-option -g window-size manual || exit 1
-sleep 1
+wait_for_clients 1 $INNER || fail "inner client did not attach"
 
 # Emacs Meta-f stops after the first word; Meta-b returns to the start of the
 # previous word. Inserting a marker makes the cursor position observable.
@@ -123,24 +116,18 @@ run_vi_prompt 'one-twoX three' 0 E a X
 $INNER set-option -g status-keys emacs || exit 1
 bind_prompt ''
 $OUTER send-keys M-r || exit 1
-sleep 0.2
+wait_for_text '(word)' capture || fail "prompt did not open"
 $OUTER send-keys -l 'show-' || exit 1
 $OUTER send-keys Tab || exit 1
-sleep 0.2
-captured=$(capture)
-printf '%s\n' "$captured" | grep -Fq 'show-buffer' ||
-	fail "ambiguous completion list was not drawn"
-printf '%s\n' "$captured" | grep -Fq 'show-environment' ||
+wait_until capture_has_text show-environment "$DIR/capture" capture ||
 	fail "ambiguous completion list was incomplete"
+grep -Fq show-buffer "$DIR/capture" ||
+	fail "ambiguous completion list was not drawn"
 $OUTER send-keys Escape || exit 1
 # Wait until Escape has closed the prompt before sending another Meta key.
 # Otherwise the two can be parsed together as a single escape sequence.
-i=0
-while capture | grep -Fq '(word)'; do
-	[ "$i" -lt 50 ] || fail "completion prompt did not close"
-	sleep 0.1
-	i=$((i + 1))
-done
+wait_until capture_has_count '(word)' 0 "$DIR/capture" capture ||
+	fail "completion prompt did not close"
 
 # Add entries to both history rings through real prompts.
 bind_prompt 'history-command'

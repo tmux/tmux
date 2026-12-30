@@ -1,4 +1,4 @@
-/* $OpenBSD: cmd-break-pane.c,v 1.77 2026/10/09 13:12:14 nicm Exp $ */
+/* $OpenBSD: cmd-break-pane.c,v 1.84 2026/12/28 10:26:17 nicm Exp $ */
 
 /*
  * Copyright (c) 2009 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -19,6 +19,7 @@
 #include <sys/types.h>
 
 #include <stdlib.h>
+#include <string.h>
 
 #include "tmux.h"
 
@@ -60,22 +61,17 @@ cmd_break_pane_float(struct cmdq_item *item, struct args *args,
 		cmdq_error(item, "pane is already floating");
 		return (CMD_RETURN_ERROR);
 	}
-	if (w->flags & WINDOW_ZOOMED) {
-		cmdq_error(item, "can't float a pane while window is zoomed");
-		return (CMD_RETURN_ERROR);
-	}
 
 	if (layout_floating_args_parse(item, args, lines, w, fg, &cause) != 0) {
 		cmdq_error(item, "failed to float pane: %s", cause);
 		free(cause);
 		return (CMD_RETURN_ERROR);
 	}
-	layout_remove_tile(w, lc);
+	layout_remove_tiled_cell(w, lc);
+	lc->flags |= LAYOUT_CELL_FLOATING;
 	layout_set_size(lc, fg->sx, fg->sy, fg->xoff, fg->yoff);
 
-	lc->flags |= LAYOUT_CELL_FLOATING;
-	TAILQ_REMOVE(&w->z_index, wp, zentry);
-	TAILQ_INSERT_HEAD(&w->z_index, wp, zentry);
+	window_raise_pane(wp);
 
 	if (!args_has(args, 'd'))
 		window_set_active_pane(w, wp, 1);
@@ -102,6 +98,9 @@ cmd_break_pane_exec(struct cmd *self, struct cmdq_item *item)
 	struct window		*w = wl->window, *old_w = w;
 	char			*cause, *cp;
 	int			 idx = target->idx, before, old_idx = wl->idx;
+	struct layout_cell	*lc = wp->layout_cell;
+	struct layout_geometry	 floating;
+	int			 is_floating;
 	const char		*template, *name = args_get(args, 'n');
 
 	if (wp == w->modal) {
@@ -126,8 +125,6 @@ cmd_break_pane_exec(struct cmd *self, struct cmdq_item *item)
 		if (idx == -1)
 			return (CMD_RETURN_ERROR);
 	}
-	server_unzoom_window(w);
-
 	if (window_count_panes(w, 1) == 1) {
 		if (server_link_window(src_s, wl, dst_s, idx, 0,
 		    !args_has(args, 'd'), &cause) != 0) {
@@ -135,6 +132,8 @@ cmd_break_pane_exec(struct cmd *self, struct cmdq_item *item)
 			free(cause);
 			return (CMD_RETURN_ERROR);
 		}
+		if (wp->flags & PANE_ZOOMED)
+			window_unzoom_pane(wp, 1);
 		if (name != NULL) {
 			window_set_name(w, name, 0);
 			options_set_number(w->options, "automatic-rename", 0);
@@ -151,10 +150,21 @@ cmd_break_pane_exec(struct cmd *self, struct cmdq_item *item)
 		return (CMD_RETURN_ERROR);
 	}
 
-	TAILQ_REMOVE(&w->panes, wp, entry);
-	TAILQ_REMOVE(&w->z_index, wp, zentry);
+	if (~lc->flags & LAYOUT_CELL_ZOOMEDTILED)
+		is_floating = window_pane_is_floating(wp);
+	else
+		is_floating = 0;
+	if (is_floating) {
+		if (wp->flags & PANE_ZOOMED)
+			memcpy(&floating, &lc->fg, sizeof floating);
+		else
+			memcpy(&floating, &lc->g, sizeof floating);
+	}
+
 	server_client_remove_pane(wp);
 	window_lost_pane(w, wp);
+	TAILQ_REMOVE(&w->panes, wp, entry);
+	TAILQ_REMOVE(&w->z_index, wp, zentry);
 	layout_close_pane(wp);
 
 	w = wp->window = window_create(w->sx, w->sy, w->xpixel, w->ypixel);
@@ -170,7 +180,7 @@ cmd_break_pane_exec(struct cmd *self, struct cmdq_item *item)
 	if (name == NULL)
 		w->name = default_window_name(w);
 	else {
-		w->name = clean_name(name, 0);
+		w->name = clean_name(name, CLEAN_NOSLASH);
 		options_set_number(w->options, "automatic-rename", 0);
 	}
 	window_set_fill_cells(w);
@@ -180,6 +190,11 @@ cmd_break_pane_exec(struct cmd *self, struct cmdq_item *item)
 	wl = session_attach(dst_s, w, idx, &cause); /* can't fail */
 
 	layout_init(w, wp);
+	if (is_floating) {
+		wp->layout_cell->flags |= LAYOUT_CELL_FLOATING;
+		memcpy(&wp->layout_cell->g, &floating, sizeof floating);
+		layout_fix_panes(w, NULL);
+	}
 	wp->flags |= PANE_CHANGED;
 	colour_palette_from_option(&wp->palette, wp->options);
 

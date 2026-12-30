@@ -1,5 +1,7 @@
 #!/bin/sh
 
+. ./regress-common.inc
+
 # Regression test: dragging a floating pane across another pane's ordinary
 # content must not redraw that other pane's scrollbar, unless the drag
 # actually crosses the scrollbar's own strip.
@@ -95,20 +97,11 @@ FWIDTH=$($TMUX display-message -p -t "$FLOAT" '#{pane_width}')
 [ $((FLEFT + FWIDTH + 3)) -lt $((ALEFT + AWIDTH)) ] ||
 	fail "sanity: floating pane too close to the scrollbar column"
 
-# Start the outer session with a plain shell, then start capturing before
-# triggering the attach - starting the attach as the outer pane's initial
-# command would mean pipe-pane only starts after the attach-driven initial
-# redraw (which draws the scrollbars) has already happened, missing it.
-$TMUX2 new-session -d -x 60 -y 20 || exit 1
-OUTER=$($TMUX2 list-panes -F '#{pane_id}' | head -1)
-[ -n "$OUTER" ] || fail "No outer pane."
-$TMUX2 pipe-pane -t "$OUTER" -O "cat >$TMP" || fail "pipe-pane failed"
-$TMUX2 send-keys -t "$OUTER" -l "$TMUX attach -t inner" || fail "send attach failed"
-$TMUX2 send-keys -t "$OUTER" Enter || fail "send enter failed"
-sleep 1
+start_capture 60 20
 
 # Sanity check: the distinctive scrollbar colour reaches the client at all.
-grep -qa '48;5;201' $TMP || fail "sanity: scrollbar colour never reached the client"
+wait_until grep -qa '48;5;201' "$TMP" ||
+	fail "sanity: scrollbar colour never reached the client"
 : >$TMP
 
 # Drag the floating pane straight up and down by its top border, staying at

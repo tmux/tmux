@@ -128,6 +128,12 @@ check_value "-gv status-style" "fg=red,bg=black"
 check_fail "invalid style: bg=xxxyyy" set -g status-style "bg=xxxyyy"
 check_value "-gv status-style" "fg=red,bg=black"
 
+# Absolute style widths and padding are limited to 1000 columns each.
+check_ok set -g pane-scrollbars-style "width=1000,pad=1000"
+check_fail "invalid style: width=1001" set -g pane-scrollbars-style "width=1001"
+check_fail "invalid style: pad=1001" set -g pane-scrollbars-style "pad=1001"
+check_value "-gv pane-scrollbars-style" "width=1000,pad=1000"
+
 # --- key options ----------------------------------------------------------
 #
 # prefix is a key; a valid key name is stored in canonical form, a bad one is

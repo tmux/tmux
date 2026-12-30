@@ -1,4 +1,4 @@
-/* $OpenBSD: file.c,v 1.22 2026/08/17 07:56:56 nicm Exp $ */
+/* $OpenBSD: file.c,v 1.27 2026/12/27 22:20:31 nicm Exp $ */
 
 /*
  * Copyright (c) 2019 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -52,7 +52,7 @@ file_get_path(struct client *c, const char *file)
 			home = "";
 		xasprintf(&path, "%s%s", home, file + 1);
 	}
-	if (*path == '/')
+	if (PATH_IS_ABSOLUTE(path))
 		return (path);
 	xasprintf(&full_path, "%s/%s", server_client_get_cwd(c, NULL), path);
 	free(path);
@@ -156,11 +156,9 @@ static void
 file_fire_done_cb(__unused int fd, __unused short events, void *arg)
 {
 	struct client_file	*cf = arg;
-	struct client		*c = cf->c;
 
-	if (cf->cb != NULL &&
-	    (cf->closed || c == NULL || (~c->flags & CLIENT_DEAD)))
-		cf->cb(c, cf->path, cf->error, 1, cf->buffer, cf->data);
+	if (cf->cb != NULL)
+		cf->cb(cf->c, cf->path, cf->error, 1, cf->buffer, cf->data);
 	file_free(cf);
 }
 
@@ -168,6 +166,9 @@ file_fire_done_cb(__unused int fd, __unused short events, void *arg)
 void
 file_fire_done(struct client_file *cf)
 {
+	if (cf->done)
+		return;
+	cf->done = 1;
 	event_once(-1, EV_TIMEOUT, file_fire_done_cb, cf, NULL);
 }
 
@@ -579,8 +580,11 @@ file_write_error_callback(__unused struct bufferevent *bev, short what,
 
 	if (cf->closed)
 		file_write_finished(cf);
-	else if (cf->cb != NULL)
-		cf->cb(NULL, NULL, 0, -1, NULL, cf->data);
+	else if (cf->cb != NULL) {
+		if (cf->stream != 1)
+			error = 0;
+		cf->cb(NULL, NULL, error, -1, NULL, cf->data);
+	}
 }
 
 /* Client file write callback. */
@@ -645,6 +649,7 @@ file_write_open(struct client_files *files, struct tmuxpeer *peer,
 	      errno = EBADF;
 	if (cf->fd == -1) {
 		error = errno;
+		file_free(cf);
 		goto reply;
 	}
 
@@ -718,7 +723,6 @@ file_read_error_callback(__unused struct bufferevent *bev, short what,
 
 	bufferevent_free(cf->event);
 	close(cf->fd);
-	RB_REMOVE(client_files, cf->tree, cf);
 	file_free(cf);
 }
 
@@ -753,6 +757,9 @@ file_read_callback(__unused struct bufferevent *bev, void *arg)
 	}
 	free(msg);
 }
+
+/* Has stdin been given to a read and closed? */
+static int file_stdin_closed;
 
 /* Handle a file read open message (client). */
 void
@@ -791,17 +798,20 @@ file_read_open(struct client_files *files, struct tmuxpeer *peer,
 	if (msg->fd == -1)
 		cf->fd = open(path, flags);
 	else if (allow_streams) {
-		if (msg->fd != STDIN_FILENO)
+		if (msg->fd != STDIN_FILENO || file_stdin_closed)
 			errno = EBADF;
 		else {
 			cf->fd = dup(msg->fd);
-			if (close_received)
+			if (close_received) {
 				close(msg->fd); /* can only be used once */
+				file_stdin_closed = 1;
+			}
 		}
 	} else
 		errno = EBADF;
 	if (cf->fd == -1) {
 		error = errno;
+		file_free(cf);
 		goto reply;
 	}
 
@@ -847,7 +857,8 @@ file_write_ready(struct client_files *files, struct imsg *imsg)
 	if (msglen != sizeof *msg)
 		return (-1);
 	find.stream = msg->stream;
-	if ((cf = RB_FIND(client_files, files, &find)) == NULL)
+	cf = RB_FIND(client_files, files, &find);
+	if (cf == NULL || cf->done)
 		return (0);
 	if (msg->error != 0) {
 		cf->error = msg->error;
@@ -868,7 +879,8 @@ file_write_done(struct client_files *files, struct imsg *imsg)
 	if (msglen != sizeof *msg)
 		return (-1);
 	find.stream = msg->stream;
-	if ((cf = RB_FIND(client_files, files, &find)) == NULL)
+	cf = RB_FIND(client_files, files, &find);
+	if (cf == NULL || cf->done)
 		return (0);
 	if (cf->c == NULL || (~cf->c->flags & CLIENT_WRITE_ACK))
 		return (0);
@@ -892,7 +904,8 @@ file_read_data(struct client_files *files, struct imsg *imsg)
 	if (msglen < sizeof *msg)
 		return (-1);
 	find.stream = msg->stream;
-	if ((cf = RB_FIND(client_files, files, &find)) == NULL)
+	cf = RB_FIND(client_files, files, &find);
+	if (cf == NULL || cf->done)
 		return (0);
 
 	log_debug("file %d read %zu bytes", cf->stream, bsize);
@@ -917,7 +930,8 @@ file_read_done(struct client_files *files, struct imsg *imsg)
 	if (msglen != sizeof *msg)
 		return (-1);
 	find.stream = msg->stream;
-	if ((cf = RB_FIND(client_files, files, &find)) == NULL)
+	cf = RB_FIND(client_files, files, &find);
+	if (cf == NULL || cf->done)
 		return (0);
 
 	log_debug("file %d read done", cf->stream);

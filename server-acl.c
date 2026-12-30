@@ -1,4 +1,4 @@
-/* $OpenBSD: server-acl.c,v 1.3 2026/06/08 21:38:19 nicm Exp $ */
+/* $OpenBSD: server-acl.c,v 1.4 2026/12/17 07:48:22 nicm Exp $ */
 
 /*
  * Copyright (c) 2021 Holland Schutte, Jayson Morberg
@@ -98,8 +98,11 @@ server_acl_update(void)
 	TAILQ_FOREACH(c, &clients, entry) {
 		entry = server_acl_check(c);
 		if (entry == NULL) {
-			c->exit_message = xstrdup("access not allowed");
-			c->flags |= CLIENT_EXIT;
+			if (~c->flags & CLIENT_EXIT) {
+				free(c->exit_message);
+				c->exit_message = xstrdup("access not allowed");
+				c->flags |= CLIENT_EXIT;
+			}
 		} else if (entry->flags & SERVER_ACL_READONLY)
 			c->flags |= CLIENT_READONLY;
 		else

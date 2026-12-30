@@ -1,5 +1,7 @@
 #!/bin/sh
 
+. ./regress-common.inc
+
 # Changing an existing character selection to line mode must reset both ends
 # to complete lines, including when the cursor subsequently crosses the fixed
 # end. An invalid regular-expression search must also discard marks left by a
@@ -28,7 +30,7 @@ trap cleanup 0 1 15
 $TMUX new-session -d -x30 -y6 \
 	"printf 'alpha\nbeta\ngamma\ndelta\n'; exec sleep 100" || exit 1
 $TMUX set-option -g window-size manual || exit 1
-sleep 1
+wait_for_text delta $TMUX capture-pane -p || exit 1
 
 # A valid regular-expression search creates marks. Replacing it with an
 # invalid expression, growing the mode, and scrolling must not leave an old

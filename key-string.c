@@ -1,4 +1,4 @@
-/* $OpenBSD: key-string.c,v 1.81 2026/11/17 11:16:27 nicm Exp $ */
+/* $OpenBSD: key-string.c,v 1.82 2026/12/14 08:16:49 nicm Exp $ */
 
 /*
  * Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -483,6 +483,8 @@ out:
 			strlcat(out, "B", sizeof out);
 		if (saved & KEYC_SENT)
 			strlcat(out, "S", sizeof out);
+		if (saved & KEYC_PASTE)
+			strlcat(out, "P", sizeof out);
 		strlcat(out, "]", sizeof out);
 	}
 	return (out);

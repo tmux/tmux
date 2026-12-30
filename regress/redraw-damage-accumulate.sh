@@ -1,5 +1,7 @@
 #!/bin/sh
 
+. ./regress-common.inc
+
 # Many wrapped rows crossing a panned viewport produce disjoint damage.
 # Every row must survive the rectangle-count limit and subsequent merging.
 
@@ -25,14 +27,8 @@ fail()
 }
 wait_marker()
 {
-	i=0
-	while [ "$i" -lt 50 ]; do
-		$OUTER capture-pane -p -t outer:0.0 >"$DIR/capture" || exit 1
-		grep -q "$1" "$DIR/capture" && return 0
-		sleep 0.1
-		i=$((i + 1))
-	done
-	fail "client did not receive $1"
+	wait_for_text "$1" $OUTER capture-pane -p -t outer:0.0 ||
+		fail "client did not receive $1"
 }
 cat >"$DIR/emitter.pl" <<'PERL'
 use strict;

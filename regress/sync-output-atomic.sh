@@ -37,29 +37,6 @@ cleanup()
 }
 trap cleanup 0 1 15
 
-wait_for_client()
-{
-	i=0
-	while [ "$i" -lt 50 ]; do
-		$INNER list-clients -F '#{client_termfeatures}' 2>/dev/null |
-		    grep -q 'sync' && return 0
-		sleep 0.1
-		i=$((i + 1))
-	done
-	fail "sync-capable client did not attach"
-}
-
-wait_for_marker()
-{
-	i=0
-	while [ "$i" -lt 50 ]; do
-		grep -q 'FRAME_000001_ROW_23' "$CLIENT_BYTES" 2>/dev/null && return 0
-		sleep 0.1
-		i=$((i + 1))
-	done
-	fail "client did not receive both synchronized frames"
-}
-
 wait_for_stable_bytes()
 {
 	previous=-1
@@ -92,12 +69,14 @@ while (!-e $control) {
 	select undef, undef, undef, 0.01;
 }
 for my $frame (0 .. 1) {
+	# Change the style too, so unchanged parts of each marker are redrawn.
+	my $style = $frame ? "\e[32m" : "\e[31m";
 	my @rows;
 	for my $row (0 .. 23) {
 		my $marker = sprintf "FRAME_%06d_ROW_%02d_", $frame, $row;
 		push @rows, substr($marker . ('X' x 79), 0, 79);
 	}
-	my $frame = "\e[?2026h\e[H" . join("\r\n", @rows) .
+	my $frame = "\e[?2026h\e[H$style" . join("\r\n", @rows) .
 	    "\e[?2026l";
 	my $written = syswrite STDOUT, $frame;
 	die "short synchronized frame write\n"
@@ -118,17 +97,15 @@ $OUTER new-session -d -s outer -x 80 -y 24 \
     exit 1
 $OUTER set-option -g status off || exit 1
 $OUTER set-option -g window-size manual || exit 1
-wait_for_client
+wait_for_text sync $INNER list-clients -F '#{client_termfeatures}' ||
+	fail "sync-capable client did not attach"
 
-i=0
-while [ "$i" -lt 50 ] && [ ! -e "$DIR/ready" ]; do
-	sleep 0.1
-	i=$((i + 1))
-done
-[ -e "$DIR/ready" ] || fail "application emitter did not become ready"
+wait_until test -e "$DIR/ready" ||
+	fail "application emitter did not become ready"
 $OUTER pipe-pane -O -t outer:0.0 "cat >'$CLIENT_BYTES'" || exit 1
 : >"$CONTROL"
-wait_for_marker
+wait_until grep -q FRAME_000001_ROW_23 "$CLIENT_BYTES" ||
+	fail "client did not receive both synchronized frames"
 wait_for_stable_bytes
 $OUTER pipe-pane -t outer:0.0 || exit 1
 

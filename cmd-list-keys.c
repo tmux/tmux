@@ -1,4 +1,4 @@
-/* $OpenBSD: cmd-list-keys.c,v 1.80 2026/11/09 12:27:36 nicm Exp $ */
+/* $OpenBSD: cmd-list-keys.c,v 1.83 2026/12/27 22:07:04 nicm Exp $ */
 
 /*
  * Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -110,11 +110,13 @@ cmd_list_keys_get_root_and_prefix(u_int *n, struct sort_criteria *sort_crit)
 	struct key_table		 *t;
 	struct key_binding		**lt;
 	u_int				  i, ltsz, len = 0, offset = 0;
-	static struct key_binding	**l = NULL;
-	static u_int			  lsz = 0;
+	struct key_binding		**l = NULL;
+	u_int				  lsz = 0;
 
 	for (i = 0; i < nitems(tables); i++) {
 		t = key_bindings_get_table(tables[i], 0);
+		if (t == NULL)
+			continue;
 		lt = sort_get_key_bindings_table(t, &ltsz, sort_crit);
 		len += ltsz;
 		if (lsz <= len) {
@@ -122,6 +124,7 @@ cmd_list_keys_get_root_and_prefix(u_int *n, struct sort_criteria *sort_crit)
 			l = xreallocarray(l, lsz, sizeof *l);
 		}
 		memcpy(l + offset, lt, ltsz * sizeof *l);
+		free(lt);
 		offset += ltsz;
 	}
 
@@ -168,7 +171,7 @@ cmd_list_keys_format_key_binding(struct format_tree *ft,
 
 	format_add(ft, "key_string", "%s", key_string_lookup_key(bd->key, 0));
 
-	s = cmd_parse_print(bd->cmd, flags);
+	s = cmd_parse_print(bd->cmd, flags|CMD_PARSE_PRINT_ARGUMENTS);
 	format_add(ft, "key_command", "%s", s);
 	free(s);
 }
@@ -241,6 +244,7 @@ cmd_list_keys_exec(struct cmd *self, struct cmdq_item *item)
 	if (filter_key && n == 0) {
 		cmdq_error(item, "unknown key: %s", keystr);
 		free(prefix);
+		free(l);
 		return (CMD_RETURN_ERROR);
 	}
 	if (single && n > 1)
@@ -268,6 +272,7 @@ cmd_list_keys_exec(struct cmd *self, struct cmdq_item *item)
 	}
 	format_free(ft);
 	free(prefix);
+	free(l);
 
 	return (CMD_RETURN_NORMAL);
 }

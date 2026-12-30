@@ -1,4 +1,4 @@
-/* $OpenBSD: window-client.c,v 1.51 2026/10/14 12:33:46 nicm Exp $ */
+/* $OpenBSD: window-client.c,v 1.60 2026/12/28 09:05:34 nicm Exp $ */
 
 /*
  * Copyright (c) 2017 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -84,26 +84,29 @@ static const char *window_client_info_lines[] = {
 	"              #[#{E:tree-mode-border-style},acs]x#[default] "
 	WINDOW_CLIENT_FEATURE(clipboard) " "
 	WINDOW_CLIENT_FEATURE(cstyle) " "
-	WINDOW_CLIENT_FEATURE(extkeys) " "
-	WINDOW_CLIENT_FEATURE(focus),
+	WINDOW_CLIENT_FEATURE(ecmasgr) " "
+	WINDOW_CLIENT_FEATURE(extkeys),
 	"              #[#{E:tree-mode-border-style},acs]x#[default] "
+	WINDOW_CLIENT_FEATURE(focus) " "
 	WINDOW_CLIENT_FEATURE(hyperlinks) " "
 	WINDOW_CLIENT_FEATURE(ignorefkeys) " "
-	WINDOW_CLIENT_FEATURE(imagescroll) " "
-	WINDOW_CLIENT_FEATURE(kittygraphics),
+	WINDOW_CLIENT_FEATURE(imagescroll),
 	"              #[#{E:tree-mode-border-style},acs]x#[default] "
+	WINDOW_CLIENT_FEATURE(kittygraphics) " "
 	WINDOW_CLIENT_FEATURE(margins) " "
 	WINDOW_CLIENT_FEATURE(mouse) " "
-	WINDOW_CLIENT_FEATURE(osc7) " "
-	WINDOW_CLIENT_FEATURE(overline),
+	WINDOW_CLIENT_FEATURE(osc7),
 	"              #[#{E:tree-mode-border-style},acs]x#[default] "
+	WINDOW_CLIENT_FEATURE(overline) " "
+	WINDOW_CLIENT_FEATURE(programstatus) " "
 	WINDOW_CLIENT_FEATURE(progressbar) " "
-	WINDOW_CLIENT_FEATURE(rectfill) " "
-	WINDOW_CLIENT_FEATURE(sixel) " "
-	WINDOW_CLIENT_FEATURE(strikethrough),
+	WINDOW_CLIENT_FEATURE(rectfill),
 	"              #[#{E:tree-mode-border-style},acs]x#[default] "
+	WINDOW_CLIENT_FEATURE(sixel) " "
+	WINDOW_CLIENT_FEATURE(strikethrough) " "
 	WINDOW_CLIENT_FEATURE(sync) " "
-	WINDOW_CLIENT_FEATURE(title) " "
+	WINDOW_CLIENT_FEATURE(title),
+	"              #[#{E:tree-mode-border-style},acs]x#[default] "
 	WINDOW_CLIENT_FEATURE(usstyle) " "
 	WINDOW_CLIENT_FEATURE(utf8),
 	"#[#{E:tree-mode-border-style},acs]qqqqqqqqqqqqqqn#{R:q,#{window_width}}#[default]",
@@ -142,7 +145,6 @@ static const char *window_client_info_lines[] = {
 	"#[fg=themelightgrey]escape-time   #[#{E:tree-mode-border-style},acs]x#[default] "
 	"#{escape-time} ms",
 };
-
 
 static const struct menu_item window_client_menu_items[] = {
 	{ "Detach", 'd', NULL },
@@ -243,6 +245,7 @@ window_client_build(void *modedata, struct sort_criteria *sort_crit,
 
 		l[i]->references++;
 	}
+	free(l);
 
 	for (i = 0; i < data->item_size; i++) {
 		item = data->item_list[i];
@@ -278,7 +281,7 @@ window_client_draw_info(__unused void *modedata, void *itemdata,
 	char				*expanded;
 
 	ft = format_create_defaults(NULL, c, NULL, NULL, NULL);
-	if (c->tty.term->flags & TERM_INVALIDMS)
+	if (c->tty.term != NULL && (c->tty.term->flags & TERM_INVALIDMS))
 		format_add(ft, "clipboard_invalid", "1");
 	else
 		format_add(ft, "clipboard_invalid", "0");
@@ -332,7 +335,7 @@ window_client_draw(void *modedata, void *itemdata,
 	}
 
 	lines = status_line_size(c);
-	if (lines >= sy)
+	if (lines + 2 > sy)
 		lines = 0;
 	if (status_at_line(c) == 0)
 		at = lines;
@@ -540,6 +543,7 @@ window_client_key(struct window_mode_entry *wme, struct client *c,
 	struct mode_tree_data		*mtd = data->data;
 	struct window_client_itemdata	*item;
 	int				 finished;
+	const char			*command = data->command;
 
 	finished = mode_tree_key(mtd, c, &key, m, NULL, NULL);
 	switch (key) {
@@ -566,7 +570,7 @@ window_client_key(struct window_mode_entry *wme, struct client *c,
 		break;
 	case '\r':
 		item = mode_tree_get_current(mtd);
-		mode_tree_run_command(c, NULL, data->command, item->ttyname);
+		mode_tree_run_command(c, NULL, command, item->ttyname, NULL);
 		finished = 1;
 		break;
 	}

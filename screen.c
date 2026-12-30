@@ -1,4 +1,4 @@
-/* $OpenBSD: screen.c,v 1.108 2026/10/12 10:50:06 nicm Exp $ */
+/* $OpenBSD: screen.c,v 1.118 2026/12/30 09:56:01 nicm Exp $ */
 
 /*
  * Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -37,6 +37,7 @@ struct screen_sel {
 	u_int		 ey;
 
 	u_int		 clipx;
+	u_int		 offx;
 
 	struct grid_cell cell;
 };
@@ -50,7 +51,8 @@ struct screen_title_entry {
 TAILQ_HEAD(screen_titles, screen_title_entry);
 
 static void	screen_resize_y(struct screen *, u_int, int, u_int *);
-static void	screen_reflow(struct screen *, u_int, u_int *, u_int *, int);
+static void	screen_reflow(struct screen *, u_int, u_int *, u_int *, int,
+		    int);
 
 /* Free titles stack. */
 static void
@@ -93,7 +95,9 @@ screen_init(struct screen *s, u_int sx, u_int sy, u_int hlimit)
 	s->tabs = NULL;
 	s->sel = NULL;
 
+	s->write_lines = NULL;
 	s->write_list = NULL;
+	s->write_start = s->write_end = s->scroll_lines = 0;
 	s->hyperlinks = NULL;
 
 	screen_reinit(s);
@@ -190,6 +194,30 @@ screen_set_default_cursor(struct screen *s, struct options *oo)
 	screen_set_cursor_style(c, &s->default_cstyle, &s->default_mode);
 }
 
+/* Set copy mode cursor style and colour from options. */
+void
+screen_set_copy_cursor(struct screen *s, struct options *oo)
+{
+	struct grid_cell	gc;
+	const char	*colour;
+	int		 c;
+
+	screen_set_default_cursor(s, global_w_options);
+
+	colour = options_get_string(oo, "copy-mode-cursor-colour");
+	if (*colour != '\0') {
+		style_apply(&gc, oo, "copy-mode-cursor-colour", NULL);
+		s->default_ccolour = gc.fg;
+	}
+
+	c = options_get_number(oo, "copy-mode-cursor-style");
+	if (c == 0)
+		return;
+
+	s->default_mode = 0;
+	screen_set_cursor_style(c - 1, &s->default_cstyle, &s->default_mode);
+}
+
 /* Set screen cursor style and mode. */
 void
 screen_set_cursor_style(u_int style, enum screen_cursor_style *cstyle,
@@ -235,11 +263,11 @@ screen_set_cursor_colour(struct screen *s, int colour)
 
 /* Set screen title. */
 int
-screen_set_title(struct screen *s, const char *title, int untrusted)
+screen_set_title(struct screen *s, const char *title, int flags)
 {
 	char	*new_title;
 
-	new_title = clean_name(title, untrusted);
+	new_title = clean_name(title, flags|CLEAN_NOSLASH);
 	if (new_title == NULL)
 		return (0);
 	free(s->title);
@@ -249,11 +277,11 @@ screen_set_title(struct screen *s, const char *title, int untrusted)
 
 /* Set screen path. */
 int
-screen_set_path(struct screen *s, const char *path, int untrusted)
+screen_set_path(struct screen *s, const char *path, int flags)
 {
 	char	*new_path;
 
-	new_path = clean_name(path, untrusted);
+	new_path = clean_name(path, flags|CLEAN_NOSLASH);
 	if (new_path == NULL)
 		return (0);
 	free(s->path);
@@ -322,7 +350,6 @@ screen_set_progress_bar(struct screen *s, enum progress_bar_state pbs, int p)
 		s->progress_bar.progress = p;
 }
 
-
 /* Resize screen with options. */
 void
 screen_resize_cursor(struct screen *s, u_int sx, u_int sy, int reflow,
@@ -342,6 +369,8 @@ screen_resize_cursor(struct screen *s, u_int sx, u_int sy, int reflow,
 	if (sy < 1)
 		sy = 1;
 
+	if (sx != screen_size_x(s) || sy != screen_size_y(s))
+		s->grid->resize_generation++;
 	if (sx != screen_size_x(s)) {
 		s->grid->sx = sx;
 		screen_reset_tabs(s);
@@ -352,7 +381,7 @@ screen_resize_cursor(struct screen *s, u_int sx, u_int sy, int reflow,
 		screen_resize_y(s, sy, eat_empty, &cy);
 
 	if (reflow)
-		screen_reflow(s, sx, &cx, &cy, cursor);
+		screen_reflow(s, sx, &cx, &cy, eat_empty, cursor);
 
 	if (cy >= s->grid->hsize) {
 		s->cx = cx;
@@ -431,6 +460,7 @@ screen_resize_y(struct screen *s, u_int sy, int eat_empty, u_int *cy)
 		if (gd->flags & GRID_HISTORY) {
 			gd->hscrolled += needed;
 			gd->hsize += needed;
+			grid_compact_history(gd, needed);
 		} else if (needed > 0 && available > 0) {
 			if (available > needed)
 				available = needed;
@@ -479,9 +509,8 @@ screen_resize_y(struct screen *s, u_int sy, int eat_empty, u_int *cy)
 
 /* Set selection. */
 void
-screen_set_selection(struct screen *s, u_int sx, u_int sy,
-    u_int ex, u_int ey, u_int rectangle, u_int clipx, int modekeys,
-    struct grid_cell *gc)
+screen_set_selection(struct screen *s, u_int sx, u_int sy, u_int ex, u_int ey,
+    u_int rectangle, int modekeys, struct grid_cell *gc)
 {
 	if (s->sel == NULL)
 		s->sel = xcalloc(1, sizeof *s->sel);
@@ -495,7 +524,16 @@ screen_set_selection(struct screen *s, u_int sx, u_int sy,
 	s->sel->sy = sy;
 	s->sel->ex = ex;
 	s->sel->ey = ey;
-	s->sel->clipx = clipx;
+}
+
+/* Translate visible columns to selection coordinates. */
+void
+screen_set_selection_offset(struct screen *s, u_int clipx, u_int offx)
+{
+	if (s->sel != NULL) {
+		s->sel->clipx = clipx;
+		s->sel->offx = offx;
+	}
 }
 
 /* Clear selection. */
@@ -525,6 +563,7 @@ screen_check_selection(struct screen *s, u_int px, u_int py)
 		return (0);
 	if (px < sel->clipx)
 		return (0);
+	px = px - sel->clipx + sel->offx;
 
 	if (sel->rectangle) {
 		if (sel->sy < sel->ey) {
@@ -647,7 +686,8 @@ screen_select_cell(struct screen *s, struct grid_cell *dst,
 
 /* Reflow wrapped lines. */
 static void
-screen_reflow(struct screen *s, u_int new_x, u_int *cx, u_int *cy, int cursor)
+screen_reflow(struct screen *s, u_int new_x, u_int *cx, u_int *cy,
+    int eat_empty, int cursor)
 {
 	u_int	wx, wy;
 
@@ -657,7 +697,7 @@ screen_reflow(struct screen *s, u_int new_x, u_int *cx, u_int *cy, int cursor)
 		    wy);
 	}
 
-	grid_reflow(s->grid, new_x);
+	grid_reflow(s->grid, new_x, eat_empty ? *cy : UINT_MAX);
 
 	if (cursor) {
 		grid_unwrap_position(s->grid, cx, cy, wx, wy);

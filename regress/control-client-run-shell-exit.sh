@@ -64,7 +64,7 @@ lose_client()
 error_or_exit()
 {
 	! $TMUX has-session -t main 2>/dev/null ||
-	    output_has "Unknown command: $1" $TMUX show-messages
+	    output_has "message: unknown command: $1" $TMUX show-messages
 }
 
 late_error()
@@ -101,7 +101,7 @@ printf 'if-shell -b "%s" wibble3\n' "$GATE" >&3
 wait_until test -f "$DIR/started" || fail "stopped if-shell did not start"
 kill -STOP "$pid" || exit 1
 # Arm the timer and destroy its target session in one command queue. The
-# timer cannot parse wibble2 until that queue has cleared the client's session.
+# timer cannot invoke wibble2 until that queue has cleared the client's session.
 $TMUX run-shell -b -d 0.01 -t stopped -C wibble2 \; \
     kill-session -t stopped || fail "destroy stopped session failed"
 $TMUX has-session -t stopped 2>/dev/null && fail "stopped session still exists"

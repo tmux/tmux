@@ -1,4 +1,4 @@
-/* $OpenBSD: window-buffer.c,v 1.53 2026/10/08 07:50:05 nicm Exp $ */
+/* $OpenBSD: window-buffer.c,v 1.55 2026/12/08 12:46:09 nicm Exp $ */
 
 /*
  * Copyright (c) 2017 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -160,6 +160,7 @@ window_buffer_build(void *modedata, struct sort_criteria *sort_crit,
 		paste_buffer_data(l[i], &item->size);
 		item->order = paste_buffer_order(l[i]);
 	}
+	free(l);
 
 	if (cmd_find_valid_state(&data->fs)) {
 		s = data->fs.s;
@@ -477,7 +478,7 @@ window_buffer_do_paste(void *modedata, void *itemdata, struct client *c,
 	struct window_buffer_itemdata	*item = itemdata;
 
 	if (paste_get_name(item->name) != NULL)
-		mode_tree_run_command(c, NULL, data->command, item->name);
+		mode_tree_run_command(c, NULL, data->command, item->name, NULL);
 }
 
 static void

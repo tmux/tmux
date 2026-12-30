@@ -1,4 +1,4 @@
-/* $OpenBSD: options.c,v 1.95 2026/11/16 14:00:11 nicm Exp $ */
+/* $OpenBSD: options.c,v 1.103 2026/12/28 10:26:17 nicm Exp $ */
 
 /*
  * Copyright (c) 2008 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -438,6 +438,19 @@ options_set_monitor_data(struct options_entry *o, void *data)
 }
 
 void
+options_free_monitors(struct options *oo)
+{
+	struct options_entry	*o;
+
+	RB_FOREACH(o, options_tree, &oo->tree) {
+		if (o->monitor_data != NULL) {
+			hooks_monitor_free(o->monitor_data);
+			o->monitor_data = NULL;
+		}
+	}
+}
+
+void
 options_hook_fired(struct options_entry *o)
 {
 	o->fire_count++;
@@ -817,13 +830,13 @@ options_match(const char *s, char **key, int *ambiguous)
 	const char				*name;
 	size_t					 namelen;
 
+	*ambiguous = 0;
+
 	parsed = options_parse(s, key);
 	if (parsed == NULL)
 		return (NULL);
-	if (*parsed == '@') {
-		*ambiguous = 0;
+	if (*parsed == '@')
 		return (parsed);
-	}
 
 	name = options_map_name(parsed);
 	namelen = strlen(name);
@@ -847,7 +860,6 @@ options_match(const char *s, char **key, int *ambiguous)
 	}
 	free(parsed);
 	if (found == NULL) {
-		*ambiguous = 0;
 		free(*key);
 		*key = NULL;
 		return (NULL);
@@ -879,6 +891,14 @@ options_match_get(struct options *oo, const char *s, char **key, int only,
 }
 
 const char *
+options_entry_string(struct options_entry *o)
+{
+	if (!OPTIONS_IS_STRING(o))
+		fatalx("option %s is not a string", o->name);
+	return (o->value.string);
+}
+
+const char *
 options_get_string(struct options *oo, const char *name)
 {
 	struct options_entry	*o;
@@ -886,9 +906,7 @@ options_get_string(struct options *oo, const char *name)
 	o = options_get(oo, name);
 	if (o == NULL)
 		fatalx("missing option %s", name);
-	if (!OPTIONS_IS_STRING(o))
-		fatalx("option %s is not a string", name);
-	return (o->value.string);
+	return (options_entry_string(o));
 }
 
 long long
@@ -1345,23 +1363,49 @@ options_from_string(struct options *oo, const struct options_table_entry *oe,
 }
 
 static void
-options_fit_window(struct window *w)
+options_fit_window(struct window *w, const char *name)
 {
 	struct layout_cell	*lc;
+	struct window_pane	*wp;
+	struct style		*sy;
+	char			*before = NULL, *after;
 	int			 changed;
 
+	if (window_zoomed_pane(w) != NULL)
+		before = layout_dump_window(w, 0);
+	if (strcmp(name, "pane-scrollbars") == 0)
+		w->sb = options_get_number(w->options, name);
+	else if (strcmp(name, "pane-scrollbars-style") == 0) {
+		TAILQ_FOREACH(wp, &w->panes, entry) {
+			sy = &wp->scrollbar_style;
+			style_set_scrollbar_style_from_option(sy, wp->options);
+		}
+	}
+
 	lc = layout_fit(w, &changed);
-	if (lc == NULL)
+	if (lc == NULL) {
+		free(before);
 		return;
+	}
 	if ((layout_cell_is_tiled(lc) || layout_cell_has_tiled_child(lc)) &&
-	    (lc->g.sx > w->sx || lc->g.sy > w->sy))
+	    (lc->g.sx > w->sx || lc->g.sy > w->sy)) {
+		free(before);
 		resize_window(w, lc->g.sx, lc->g.sy, -1, -1);
-	else if (layout_fix_panes(w, NULL) || changed)
+		return;
+	}
+	changed |= layout_fix_panes(w, NULL);
+	if (!changed && before != NULL) {
+		after = layout_dump_window(w, 0);
+		changed = (after != NULL && strcmp(before, after) != 0);
+		free(after);
+	}
+	free(before);
+	if (changed)
 		events_fire_window("window-layout-changed", w);
 }
 
 void
-options_push_changes(const char *name)
+options_push_changes(struct options *oo, const char *name)
 {
 	struct client		*loop;
 	struct session		*s;
@@ -1389,11 +1433,13 @@ options_push_changes(const char *name)
 				w->active->flags |= PANE_CHANGED;
 		}
 	}
-	if (strcmp(name, "cursor-colour") == 0) {
+	if (strcmp(name, "cursor-colour") == 0 ||
+	    strcmp(name, "copy-mode-cursor-colour") == 0) {
 		RB_FOREACH(wp, window_pane_tree, &all_window_panes)
 			window_pane_default_cursor(wp);
 	}
-	if (strcmp(name, "cursor-style") == 0) {
+	if (strcmp(name, "cursor-style") == 0 ||
+	    strcmp(name, "copy-mode-cursor-style") == 0) {
 		RB_FOREACH(wp, window_pane_tree, &all_window_panes)
 			window_pane_default_cursor(wp);
 	}
@@ -1436,8 +1482,21 @@ options_push_changes(const char *name)
 	    strcmp(name, "pane-scrollbars-style") == 0 ||
 	    strcmp(name, "pane-border-type") == 0)
 		redraw_invalidate_all_scenes();
-	if (strcmp(name, "monitor-silence") == 0)
-		alerts_reset_all();
+	if (strcmp(name, "monitor-silence") == 0) {
+		if (oo == global_w_options) {
+			RB_FOREACH(w, windows, &windows) {
+				if (options_get_only(w->options, name) == NULL)
+					alerts_reset(w);
+			}
+		} else {
+			RB_FOREACH(w, windows, &windows) {
+				if (w->options == oo) {
+					alerts_reset(w);
+					break;
+				}
+			}
+		}
+	}
 	if (strcmp(name, "window-style") == 0 ||
 	    strcmp(name, "window-active-style") == 0) {
 		RB_FOREACH(wp, window_pane_tree, &all_window_panes)
@@ -1451,19 +1510,17 @@ options_push_changes(const char *name)
 		RB_FOREACH(wp, window_pane_tree, &all_window_panes)
 			colour_palette_from_option(&wp->palette, wp->options);
 	}
-	if (strcmp(name, "pane-border-status") == 0 ||
-	    strcmp(name, "pane-scrollbars") == 0 ||
-	    strcmp(name, "pane-scrollbars-position") == 0 ||
+	if (strcmp(name, "pane-scrollbars") == 0 ||
+	    strcmp(name, "pane-scrollbars-style") == 0 ||
 	    strcmp(name, "pane-border-type") == 0) {
+		RB_FOREACH(w, windows, &windows)
+			options_fit_window(w, name);
+	} else if (strcmp(name, "pane-border-status") == 0 ||
+	    strcmp(name, "pane-scrollbars-position") == 0) {
 		RB_FOREACH(w, windows, &windows) {
-			w->sb = options_get_number(w->options,
-			    "pane-scrollbars");
 			w->sb_pos = options_get_number(w->options,
 			    "pane-scrollbars-position");
-			if (strcmp(name, "pane-scrollbars") == 0 ||
-			    strcmp(name, "pane-border-type") == 0)
-				options_fit_window(w);
-			else if (layout_fix_panes(w, NULL))
+			if (layout_fix_panes(w, NULL))
 				events_fire_window("window-layout-changed", w);
 		}
 	}
@@ -1471,16 +1528,13 @@ options_push_changes(const char *name)
 		RB_FOREACH(wp, window_pane_tree, &all_window_panes)
 			window_pane_scrollbar_hide(wp);
 	}
-	if (strcmp(name, "pane-scrollbars-style") == 0) {
-		RB_FOREACH(wp, window_pane_tree, &all_window_panes) {
-			style_set_scrollbar_style_from_option(
-			    &wp->scrollbar_style, wp->options);
-		}
-		RB_FOREACH(w, windows, &windows)
-			options_fit_window(w);
-	}
-	if (strcmp(name, "codepoint-widths") == 0)
+	if (strcmp(name, "codepoint-widths") == 0 ||
+	    strcmp(name, "ambiguous-width") == 0 ||
+	    strcmp(name, "unicode-cluster-width") == 0) {
 		utf8_update_width_cache();
+		RB_FOREACH(w, windows, &windows)
+			window_set_fill_cells(w);
+	}
 	if (strcmp(name, "input-buffer-size") == 0)
 		input_set_buffer_size(options_get_number(global_options, name));
 	if (strcmp(name, "history-limit") == 0) {

@@ -1,4 +1,4 @@
-/* $OpenBSD: cmd-switch-client.c,v 1.77 2026/10/15 07:25:07 nicm Exp $ */
+/* $OpenBSD: cmd-switch-client.c,v 1.80 2026/12/28 10:26:17 nicm Exp $ */
 
 /*
  * Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -60,9 +60,8 @@ cmd_switch_client_exec(struct cmd *self, struct cmdq_item *item)
 	struct session		*s;
 	struct winlink		*wl;
 	struct window		*w;
-	struct window_pane	*wp;
+	struct window_pane	*wp, *zwp = NULL;
 	const char		*tablename;
-	struct key_table	*table;
 	struct sort_criteria	 sort_crit;
 	uid_t			 uid;
 
@@ -107,14 +106,11 @@ cmd_switch_client_exec(struct cmd *self, struct cmdq_item *item)
 
 	tablename = args_get(args, 'T');
 	if (tablename != NULL) {
-		table = key_bindings_get_table(tablename, 0);
-		if (table == NULL) {
+		if (key_bindings_get_table(tablename, 0) == NULL) {
 			cmdq_error(item, "table %s doesn't exist", tablename);
 			return (CMD_RETURN_ERROR);
 		}
-		table->references++;
-		key_bindings_unref_table(tc->keytable);
-		tc->keytable = table;
+		server_client_set_key_table(tc, tablename);
 		return (CMD_RETURN_NORMAL);
 	}
 
@@ -155,12 +151,14 @@ cmd_switch_client_exec(struct cmd *self, struct cmdq_item *item)
 				visible = 1;
 			else
 				visible = window_pane_is_visible(wp);
-			if (!visible && window_push_zoom(w, 0, Zflag))
+			if (!visible && Zflag && (~wp->flags & PANE_ZOOMED))
+				zwp = window_zoomed_pane(w);
+			window_redraw_active_switch(w, wp, 1);
+			if (zwp != NULL) {
+				window_zoom_move(zwp, wp);
 				server_redraw_window(w);
-			window_redraw_active_switch(w, wp);
+			}
 			window_set_active_pane(w, wp, 1);
-			if (!visible && window_pop_zoom(w))
-				server_redraw_window(w);
 		}
 		if (wl != NULL) {
 			session_set_current(s, wl);

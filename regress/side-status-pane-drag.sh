@@ -1,5 +1,7 @@
 #!/bin/sh
 
+. ./regress-common.inc
+
 # Creating, moving and resizing panes must use window coordinates with a
 # side status line, including when the horizontal status is at the top.
 
@@ -42,15 +44,9 @@ drag()
 
 check()
 {
-	i=0
-	while [ "$i" -lt 50 ]; do
-		got=$($TMUX display -p -t "$1" \
-		    '#{pane_left},#{pane_top},#{pane_width},#{pane_height}')
-		[ "$got" = "$2" ] && return
-		sleep 0.1
-		i=$((i + 1))
-	done
-	fail "pane $1: got '$got', expected '$2'"
+	wait_for_output "$2" $TMUX display -p -t "$1" \
+	    '#{pane_left},#{pane_top},#{pane_width},#{pane_height}' ||
+		fail "pane $1: expected '$2'"
 }
 
 $TMUX new-session -d -s inner -x 80 -y 24 'sleep 100' || exit 1

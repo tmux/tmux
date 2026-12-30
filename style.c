@@ -1,4 +1,4 @@
-/* $OpenBSD: style.c,v 1.49 2026/11/13 09:58:45 nicm Exp $ */
+/* $OpenBSD: style.c,v 1.50 2026/12/14 17:11:48 nicm Exp $ */
 
 /*
  * Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -264,14 +264,14 @@ style_parse(struct style *sy, const struct grid_cell *base, const char *in)
 				sy->width = (int)n;
 				sy->width_percentage = 1;
 			} else {
-				n = strtonum(tmp + 6, 0, UINT_MAX, &errstr);
+				n = strtonum(tmp + 6, 0, 1000, &errstr);
 				if (errstr != NULL)
 					goto error;
 				sy->width = (int)n;
 				sy->width_percentage = 0;
 			}
 		} else if (end > 4 && strncasecmp(tmp, "pad=", 4) == 0) {
-			n = strtonum(tmp + 4, 0, UINT_MAX, &errstr);
+			n = strtonum(tmp + 4, 0, 1000, &errstr);
 			if (errstr != NULL)
 				goto error;
 			sy->pad = (int)n;

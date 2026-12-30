@@ -30,38 +30,14 @@ fail()
 
 wait_format()
 {
-	target=$1
-	format=$2
-	want=$3
-
-	i=0
-	while [ "$i" -lt 50 ]; do
-		got=$($TMUX display-message -p -t "$target" "$format" 2>/dev/null)
-		[ "$got" = "$want" ] && return 0
-		sleep 0.2
-		i=$((i + 1))
-	done
-	fail "$target: expected '$want' for $format, got '$got'"
+	wait_for_output "$3" $TMUX display-message -p -t "$1" "$2" ||
+		fail "expected $2 for $1 to be '$3'"
 }
 
 wait_option()
 {
-	option=$1
-	want=$2
-
-	i=0
-	while [ "$i" -lt 50 ]; do
-		got=$($TMUX show -gv "$option" 2>/dev/null)
-		[ "$got" = "$want" ] && return 0
-		sleep 0.2
-		i=$((i + 1))
-	done
-	fail "$option: expected '$want', got '$got'"
-}
-
-wait_clients()
-{
-	wait_for_clients "$1" $TMUX || fail "expected $1 clients"
+	wait_for_output "$2" $TMUX show -gv "$1" ||
+		fail "expected $1 to be '$2'"
 }
 
 $TMUX new-session -d -s m -x 80 -y 24 'cat' || exit 1
@@ -73,7 +49,7 @@ $TMUX set -g display-panes-format \
 	fail "set display-panes-format failed"
 
 $TMUX2 new-session -d -s out -x 80 -y 24 "$TMUX attach -t m" || exit 1
-wait_clients 1
+wait_for_clients 1 $TMUX || fail "client did not attach"
 p0_size=$($TMUX display-message -p -t "$p0" '#{pane_width}x#{pane_height}')
 p1_size=$($TMUX display-message -p -t "$p1" '#{pane_width}x#{pane_height}')
 
@@ -84,14 +60,7 @@ capture()
 
 wait_capture()
 {
-	i=0
-	while [ "$i" -lt 50 ]; do
-		CAPTURED=$(capture)
-		printf '%s\n' "$CAPTURED" | grep -F -q "$1" && return 0
-		sleep 0.2
-		i=$((i + 1))
-	done
-	fail "timed out waiting for '$1' in capture"
+	wait_for_text "$1" capture || fail "timed out waiting for '$1'"
 }
 
 # Entry, default zoom, and exit.
@@ -101,7 +70,9 @@ wait_format "$p0" '#{window_zoomed_flag}' '1'
 wait_format "$p0" '#{pane_unzoomed_width}x#{pane_unzoomed_height}' \
     "$p0_size"
 wait_capture "P0:$p0_size"
-wait_capture "P1:$p1_size"
+p1_expanded=$($TMUX display-message -p -t "$p1" \
+    '#{pane_unzoomed_width}x#{pane_unzoomed_height}')
+wait_capture "P1:$p1_expanded"
 $TMUX send-keys -t "$p0" q || fail "exit panes mode failed"
 wait_format "$p0" '#{pane_in_mode}' '0'
 wait_format "$p0" '#{window_zoomed_flag}' '0'
@@ -123,7 +94,9 @@ wait_format "$p0" '#{window_zoomed_flag}' '1'
 wait_format "$p0" '#{pane_unzoomed_width}x#{pane_unzoomed_height}' \
     "$p0_size"
 wait_capture "S0:$p0_size"
-wait_capture "S1:$p1_size"
+p1_expanded=$($TMUX display-message -p -t "$p1" \
+    '#{pane_unzoomed_width}x#{pane_unzoomed_height}')
+wait_capture "S1:$p1_expanded"
 $TMUX send-keys -t "$p0" q || fail "exit scrollbar panes mode failed"
 wait_format "$p0" '#{pane_in_mode}' '0'
 $TMUX set -w -t m:0 pane-scrollbars off ||
@@ -262,7 +235,9 @@ $TMUX display-panes -d 0 -t "$p0" || fail "display-panes status failed"
 wait_format "$p0" '#{pane_mode}' 'panes-mode'
 wait_capture 'STATUS-TOP'
 wait_capture "T0:$status_p0_size"
-wait_capture "T1:$status_p1_size"
+status_p1_expanded=$($TMUX display-message -p -t "$p1" \
+    '#{pane_unzoomed_width}x#{pane_unzoomed_height}')
+wait_capture "T1:$status_p1_expanded"
 CAPTURED=$(capture)
 first=$(printf '%s\n' "$CAPTURED" | sed -n '1p')
 second=$(printf '%s\n' "$CAPTURED" | sed -n '2p')
@@ -352,8 +327,6 @@ for axis in h v; do
 		wait_capture BODY1
 		op0_size=$($TMUX display-message -p -t "$op0" \
 		    '#{pane_width}x#{pane_height}')
-		op1_size=$($TMUX display-message -p -t "$op1" \
-		    '#{pane_width}x#{pane_height}')
 		$TMUX set -w display-panes-format \
 		    'O#{pane_index}:#{pane_unzoomed_width}x#{pane_unzoomed_height}' || exit 1
 		for zoom in 0 1; do
@@ -368,6 +341,8 @@ for axis in h v; do
 			# Labels and content must start immediately inside the preview
 			# border, including when a left scrollbar reserved three columns.
 			wait_capture "│O0:$op0_size"
+			op1_size=$($TMUX display-message -p -t "$op1" \
+			    '#{pane_unzoomed_width}x#{pane_unzoomed_height}')
 			wait_capture "│O1:$op1_size"
 			wait_capture '│BODY0'
 			wait_capture '│BODY1'
@@ -385,8 +360,8 @@ for axis in h v; do
 	done
 done
 
-# A single separate pane cannot zoom: its preview fills the area inside the
-# existing border, and leaving the mode must restore that same geometry.
+# A single tiled pane has room for its preview inside its separate border.
+# Leaving the mode must restore the same geometry.
 for type in separate separate-active; do
 	$TMUX new-window -t m: -n single 'printf "TOP\nONLY\n"; exec cat' \; \
 	    resize-window -x 80 -y 24 \; \
@@ -410,5 +385,21 @@ for type in separate separate-active; do
 	    "$only_geometry" ] || fail "$type: overlay changed single-pane geometry"
 	$TMUX kill-window -t m:single || exit 1
 done
+
+# Resize a shared window after the session that opened panes mode closes.
+$TMUX new-window -t m: -n shared 'cat' \; \
+    resize-window -x 80 -y 24 \; split-window -d 'cat' || exit 1
+$TMUX new-session -d -s owner 'cat' || exit 1
+$TMUX link-window -s m:shared -t owner:1 \; select-window -t owner:1 || exit 1
+$TMUX set -w -t m:shared display-panes-format \
+    'SHARED#{pane_index}:#{active_window_index}!' || exit 1
+$TMUX display-panes -d 0 -t owner:1.0 || exit 1
+wait_capture 'SHARED0:1!'
+$TMUX kill-session -t owner || exit 1
+$TMUX resize-window -t m:shared -x 79 -y 23 || exit 1
+wait_format m:shared.0 '#{window_width}' 79
+$TMUX send-keys -t m:shared.0 1 || exit 1
+wait_format m:shared.0 '#{pane_in_mode}:#{pane_active}' '0:1'
+wait_format m:shared.0 '#{window_zoomed_flag}' 0
 
 exit 0

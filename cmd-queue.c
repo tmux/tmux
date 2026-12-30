@@ -1,4 +1,4 @@
-/* $OpenBSD: cmd-queue.c,v 1.126 2026/10/27 13:00:14 nicm Exp $ */
+/* $OpenBSD: cmd-queue.c,v 1.132 2026/12/30 09:31:35 nicm Exp $ */
 
 /*
  * Copyright (c) 2013 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -34,19 +34,37 @@ enum cmdq_type {
 	CMDQ_INVOKE,
 };
 
+/* State of a command's deferred guard in control mode. */
+enum cmdq_guard_state {
+	CMDQ_GUARD_NONE,
+	CMDQ_GUARD_PENDING,
+	CMDQ_GUARD_OPEN,
+	CMDQ_GUARD_ERROR,
+};
+
+/*
+ * A deferred wait blocks only items inserted after the same initial item.
+ * The invoker handles command failure within each parse tree sequence.
+ */
+struct cmdq_seq {
+	u_int			 references;
+	struct cmdq_item	*wait;
+};
+
 /* Command queue item. */
 struct cmdq_item {
 	char			*name;
 	struct cmdq_list	*queue;
-	struct cmdq_item	*next;
 
 	struct client		*client;
 	struct client		*target_client;
 
 	enum cmdq_type		 type;
+	struct cmdq_seq		*seq;
 
 	u_int			 number;
 	time_t			 time;
+	enum cmdq_guard_state	 guard;
 
 	int			 flags;
 
@@ -84,6 +102,7 @@ struct cmdq_state {
 /* Command queue. */
 struct cmdq_list {
 	struct cmdq_item	*item;
+	struct cmdq_item	*waiting;
 	struct cmdq_item_list	 list;
 };
 
@@ -306,56 +325,42 @@ cmdq_merge_formats(struct cmdq_item *item, struct format_tree *ft)
 		format_merge(ft, item->state->formats);
 }
 
-/* Append an item. */
+/* Insert an item, inheriting any deferred wait from its parent. */
+static struct cmdq_item *
+cmdq_insert(struct client *c, struct cmdq_list *queue, struct cmdq_item *after,
+    struct cmdq_item *item)
+{
+	if (after == NULL)
+		item->seq = xcalloc(1, sizeof *item->seq);
+	else
+		item->seq = after->seq;
+	item->seq->references++;
+
+	if (c != NULL)
+		c->references++;
+	item->client = c;
+	item->queue = queue;
+	if (after == NULL)
+		TAILQ_INSERT_TAIL(&queue->list, item, entry);
+	else
+		TAILQ_INSERT_AFTER(&queue->list, after, item, entry);
+	log_debug("%s %s: %s sequence %p", __func__, cmdq_name(c),
+	    item->name, item->seq);
+	return (item);
+}
+
+/* Append an item with a new sequence. */
 struct cmdq_item *
 cmdq_append(struct client *c, struct cmdq_item *item)
 {
-	struct cmdq_list	*queue = cmdq_get(c);
-	struct cmdq_item	*next;
-
-	do {
-		next = item->next;
-		item->next = NULL;
-
-		if (c != NULL)
-			c->references++;
-		item->client = c;
-
-		item->queue = queue;
-		TAILQ_INSERT_TAIL(&queue->list, item, entry);
-		log_debug("%s %s: %s", __func__, cmdq_name(c), item->name);
-
-		item = next;
-	} while (item != NULL);
-	return (TAILQ_LAST(&queue->list, cmdq_item_list));
+	return (cmdq_insert(c, cmdq_get(c), NULL, item));
 }
 
-/* Insert an item. */
+/* Insert an item after an existing item and share its sequence. */
 struct cmdq_item *
 cmdq_insert_after(struct cmdq_item *after, struct cmdq_item *item)
 {
-	struct client		*c = after->client;
-	struct cmdq_list	*queue = after->queue;
-	struct cmdq_item	*next;
-
-	do {
-		next = item->next;
-		item->next = after->next;
-		after->next = item;
-
-		if (c != NULL)
-			c->references++;
-		item->client = c;
-
-		item->queue = queue;
-		TAILQ_INSERT_AFTER(&queue->list, after, item, entry);
-		log_debug("%s %s: %s after %s", __func__, cmdq_name(c),
-		    item->name, after->name);
-
-		after = item;
-		item = next;
-	} while (item != NULL);
-	return (after);
+	return (cmdq_insert(after->client, after->queue, after, item));
 }
 
 /* Insert a hook. */
@@ -381,7 +386,7 @@ cmdq_insert_hook(__unused struct session *s, struct cmdq_item *item,
 	va_end(ap);
 
 	ep = event_payload_create();
-	if (current != NULL)
+	if (current != NULL && cmd_find_valid_state(current))
 		event_payload_set_target(ep, current);
 	event_payload_set_pointer(ep, "_cmdq_item", item, NULL, NULL);
 
@@ -418,10 +423,37 @@ cmdq_insert_hook(__unused struct session *s, struct cmdq_item *item,
 	free(name);
 }
 
+/* Start a deferred reply. */
+static void
+cmdq_open_guard(struct cmdq_item *item)
+{
+	if (item->guard != CMDQ_GUARD_PENDING)
+		return;
+	item->guard = CMDQ_GUARD_OPEN;
+	cmdq_guard(item, "begin", !!(item->state->flags & CMDQ_STATE_CONTROL));
+}
+
+/* Finish the reply, starting a block even if the reply is empty. */
+static void
+cmdq_close_guard(struct cmdq_item *item, const char *guard)
+{
+	cmdq_open_guard(item);
+	cmdq_guard(item, guard, !!(item->state->flags & CMDQ_STATE_CONTROL));
+	item->guard = CMDQ_GUARD_NONE;
+}
+
 /* Continue processing command queue. */
 void
 cmdq_continue(struct cmdq_item *item)
 {
+	if (item->guard == CMDQ_GUARD_ERROR)
+		cmdq_close_guard(item, "error");
+	else if (item->guard != CMDQ_GUARD_NONE)
+		cmdq_close_guard(item, "end");
+	if (item->queue->waiting == item)
+		item->queue->waiting = NULL;
+	if (item->seq->wait == item)
+		item->seq->wait = NULL;
 	item->flags &= ~CMDQ_WAITING;
 }
 
@@ -436,11 +468,13 @@ cmdq_prompt_key(struct cmdq_item *item)
 		return (NULL);
 	next = TAILQ_NEXT(item, entry);
 	while (next != NULL) {
-		flags = next->flags;
-		if (flags & CMDQ_WAITING)
-			return (NULL);
-		if ((flags & CMDQ_KEY) && (~flags & CMDQ_KEYOFFERED))
-			return (next);
+		if (next->seq->wait == NULL) {
+			flags = next->flags;
+			if (flags & CMDQ_WAITING)
+				return (NULL);
+			if ((flags & CMDQ_KEY) && (~flags & CMDQ_KEYOFFERED))
+				return (next);
+		}
 		next = TAILQ_NEXT(next, entry);
 	}
 	return (NULL);
@@ -464,6 +498,8 @@ cmdq_offer_key(struct cmdq_item *item)
 static void
 cmdq_remove(struct cmdq_item *item)
 {
+	if (--item->seq->references == 0)
+		free(item->seq);
 	if (item->client != NULL)
 		server_client_unref(item->client);
 	if (item->cmd != NULL)
@@ -598,12 +634,17 @@ cmdq_fire_command(struct cmdq_item *item)
 		cmdq_add_message(item);
 	if (log_get_level() > 1) {
 		tmp = cmd_print(cmd);
-		log_debug("%s %s: %s", __func__, name, tmp);
+		log_debug("%s %s: (%p) %s", __func__, name, item->seq, tmp);
 		free(tmp);
 	}
 
 	flags = !!(state->flags & CMDQ_STATE_CONTROL);
-	cmdq_guard(item, "begin", flags);
+	if (saved != NULL &&
+	    (saved->flags & CLIENT_CONTROL) &&
+	    (entry->flags & CMD_DEFERGUARD))
+		item->guard = CMDQ_GUARD_PENDING;
+	else
+		cmdq_guard(item, "begin", flags);
 
 	if (flags &&
 	    saved != NULL &&
@@ -660,6 +701,14 @@ cmdq_fire_command(struct cmdq_item *item)
 
 out:
 	item->client = saved;
+
+	/*
+	 * Defer the reply until the command completes so pane output and
+	 * notifications can reach the client during the wait.
+	 */
+	if (CMD_RETURN_IS_WAIT(retval) && item->guard == CMDQ_GUARD_PENDING)
+		return (retval);
+
 	if (retval == CMD_RETURN_ERROR) {
 		fsp = NULL;
 		if (cmd_find_valid_state(&item->target))
@@ -670,9 +719,9 @@ out:
 			fsp = &fs;
 		cmdq_insert_hook(fsp != NULL ? fsp->s : NULL, item, fsp,
 		    "command-error");
-		cmdq_guard(item, "error", flags);
+		cmdq_close_guard(item, "error");
 	} else
-		cmdq_guard(item, "end", flags);
+		cmdq_close_guard(item, "end");
 	return (retval);
 }
 
@@ -720,6 +769,24 @@ cmdq_fire_callback(struct cmdq_item *item)
 	return (item->cb(item, item->data));
 }
 
+/*
+ * Return the item blocking the queue, or the first item whose sequence has
+ * no deferred wait.
+ */
+static struct cmdq_item *
+cmdq_next_item(struct cmdq_list *queue)
+{
+	struct cmdq_item	*item;
+
+	if (queue->waiting != NULL)
+		return (queue->waiting);
+	TAILQ_FOREACH(item, &queue->list, entry) {
+		if (item->seq->wait == NULL)
+			return (item);
+	}
+	return (NULL);
+}
+
 /* Process next item on command queue. */
 u_int
 cmdq_next(struct client *c)
@@ -738,7 +805,7 @@ cmdq_next(struct client *c)
 
 	log_debug("%s %s: enter", __func__, name);
 	for (;;) {
-		item = queue->item = TAILQ_FIRST(&queue->list);
+		queue->item = item = cmdq_next_item(queue);
 		if (item == NULL)
 			break;
 
@@ -747,7 +814,8 @@ cmdq_next(struct client *c)
 		 * their place. Other waits need an external event to continue.
 		 */
 		if (item->flags & CMDQ_WAITING) {
-			if ((next = cmdq_prompt_key(item)) == NULL)
+			next = cmdq_prompt_key(item);
+			if (next == NULL)
 				goto waiting;
 			if (cmdq_offer_key(next) != 0)
 				continue;
@@ -769,7 +837,6 @@ cmdq_next(struct client *c)
 				retval = cmdq_fire_command(item);
 				if (item->invoke_state != NULL)
 					cmd_invoke_result(item->invoke_state, retval);
-
 				break;
 			case CMDQ_CALLBACK:
 				retval = cmdq_fire_callback(item);
@@ -783,9 +850,18 @@ cmdq_next(struct client *c)
 			}
 			item->flags |= CMDQ_FIRED;
 
-			if (retval == CMD_RETURN_WAIT) {
+			if (CMD_RETURN_IS_WAIT(retval)) {
 				item->flags |= CMDQ_WAITING;
-				goto waiting;
+				if (retval == CMD_RETURN_WAIT ||
+				    c == NULL ||
+				    c->session == NULL ||
+				    (c->flags & CLIENT_CONTROL)) {
+					queue->waiting = item;
+					goto waiting;
+				}
+				item->seq->wait = item;
+				items++;
+				continue;
 			}
 			items++;
 		}
@@ -793,7 +869,7 @@ cmdq_next(struct client *c)
 	}
 	queue->item = NULL;
 
-	log_debug("%s %s: exit (empty)", __func__, name);
+	log_debug("%s %s: exit", __func__, name);
 	return (items);
 
 waiting:
@@ -830,6 +906,7 @@ cmdq_guard(struct cmdq_item *item, const char *guard, int flags)
 void
 cmdq_print_data(struct cmdq_item *item, struct evbuffer *evb)
 {
+	cmdq_open_guard(item);
 	server_client_print(item->client, 1, evb);
 }
 
@@ -869,6 +946,12 @@ cmdq_error(struct cmdq_item *item, const char *fmt, ...)
 
 	log_debug("%s: %s", __func__, msg);
 
+	/* An invoke error has no command item to guard its reply. */
+	if (item->type == CMDQ_INVOKE)
+		item->guard = CMDQ_GUARD_PENDING;
+	cmdq_open_guard(item);
+	if (item->guard == CMDQ_GUARD_OPEN)
+		item->guard = CMDQ_GUARD_ERROR;
 	if (c == NULL) {
 		cmd_get_source(cmd, &file, &line);
 		if (!cfg_finished) {
@@ -899,6 +982,8 @@ cmdq_error(struct cmdq_item *item, const char *fmt, ...)
 		*msg = toupper((u_char) *msg);
 		status_message_set(c, -1, 1, 0, 0, "%s", msg);
 	}
+	if (item->type == CMDQ_INVOKE)
+		cmdq_close_guard(item, "error");
 
 	free(msg);
 }

@@ -22,7 +22,7 @@ EOF
 
 $TMUX -f"$TMP" -C new <<EOF >"$OUT"
 EOF
-if ! grep -q "^%config-error $TMP:1: unknown command: wibble$" "$OUT"; then
+if ! grep -Fxq "%config-error $TMP:1: unknown command: wibble" "$OUT"; then
 	cat "$OUT" >&2
 	exit 1
 fi
@@ -31,8 +31,8 @@ cat <<EOF >"$TMP"
 wibble wobble
 EOF
 
-echo "source $TMP" | $TMUX -C new  >"$OUT"
-if ! grep -q "^%config-error $TMP:1: unknown command: wibble$" "$OUT"; then
+echo "source $TMP" | $TMUX -C new >"$OUT"
+if ! grep -Fxq "%config-error $TMP:1: unknown command: wibble" "$OUT"; then
 	cat "$OUT" >&2
 	exit 1
 fi

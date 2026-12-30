@@ -1,4 +1,4 @@
-/* $OpenBSD: window.c,v 1.392 2026/11/16 20:28:53 nicm Exp $ */
+/* $OpenBSD: window.c,v 1.412 2026/12/30 10:08:48 nicm Exp $ */
 
 /*
  * Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -24,6 +24,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <fnmatch.h>
+#include <poll.h>
 #include <regex.h>
 #include <signal.h>
 #include <stdint.h>
@@ -400,10 +401,24 @@ window_find_by_id(u_int id)
 }
 
 void
-window_update_activity(struct window *w)
+window_update_activity(struct window *w, struct window_pane *wp)
 {
+	struct options	*oo;
+
 	gettimeofday(&w->activity_time, NULL);
-	alerts_queue(w, WINDOW_ACTIVITY);
+
+	/*
+	 * Check monitor-activity here since only the window is queued.
+	 * Always reset the silence timer.
+	 */
+	if (wp != NULL)
+		oo = wp->options;
+	else
+		oo = w->options;
+	if (options_get_number(oo, "monitor-activity"))
+		alerts_queue(w, WINDOW_ACTIVITY);
+	else
+		alerts_reset(w);
 }
 
 struct window *
@@ -449,7 +464,7 @@ window_create(u_int sx, u_int sy, u_int xpixel, u_int ypixel)
 
 	if (gettimeofday(&w->creation_time, NULL) != 0)
 		fatal("gettimeofday failed");
-	window_update_activity(w);
+	window_update_activity(w, NULL);
 
 	log_debug("%s: @%u create %ux%u (%ux%u)", __func__, w->id, sx, sy,
 	    w->xpixel, w->ypixel);
@@ -459,21 +474,11 @@ window_create(u_int sx, u_int sy, u_int xpixel, u_int ypixel)
 static void
 window_destroy(struct window *w)
 {
-	struct window_pane	*wp;
-
 	log_debug("window @%u destroyed (%d references)", w->id, w->references);
 
-	if (w->flags & WINDOW_ZOOMED) {
-		w->flags &= ~WINDOW_ZOOMED;
-		TAILQ_FOREACH(wp, &w->panes, entry) {
-			wp->flags &= ~PANE_ZOOMED;
-			wp->saved_layout_cell = NULL;
-		}
-	}
 	RB_REMOVE(windows, &windows, w);
 
 	layout_free_cell(w->layout_root, 0);
-	layout_free_cell(w->saved_layout_root, 0);
 	free(w->old_layout);
 
 	menu_destroy(w);
@@ -497,13 +502,27 @@ window_destroy(struct window *w)
 int
 window_pane_destroy_ready(struct window_pane *wp)
 {
-	int	n;
+	int		n;
+#ifdef __linux__
+	struct pollfd	pfd;
+#endif
 
 	if (wp->pipe_fd != -1 && EVBUFFER_LENGTH(wp->pipe_event->output) != 0)
 		return (0);
+#ifdef __linux__
+	/*
+	 * Linux's FIONREAD does not count all queued data; poll forces it to
+	 * update.
+	 */
+	if (wp->fd != -1) {
+		pfd.fd = wp->fd;
+		pfd.events = POLLIN;
+		poll(&pfd, 1, 0);
+	}
+#endif
+
 	if (ioctl(wp->fd, FIONREAD, &n) != -1 && n > 0)
 		return (0);
-
 	if (~wp->flags & PANE_EXITED)
 		return (0);
 
@@ -558,11 +577,11 @@ window_pane_remove_ref(struct window_pane *wp, const char *from)
 }
 
 void
-window_set_name(struct window *w, const char *new_name, int untrusted)
+window_set_name(struct window *w, const char *new_name, int flags)
 {
 	char	*last, *name;
 
-	name = clean_name(new_name, untrusted);
+	name = clean_name(new_name, flags|CLEAN_NOSLASH);
 	if (name != NULL) {
 		last = xstrdup(w->name);
 		free(w->name);
@@ -659,7 +678,7 @@ window_pane_contains(struct window_pane *wp, u_int x, u_int y)
 		return (0);
 
 	window_pane_full_size_offset(wp, &xoff, &yoff, &sx, &sy);
-	if (!window_pane_is_floating(wp)) {
+	if (!window_pane_is_floating_and_unzoomed(wp)) {
 		if ((int)x < xoff || x > xoff + sx)
 			return (0);
 		if ((int)y < yoff || y > yoff + sy)
@@ -757,17 +776,29 @@ int
 window_set_active_pane(struct window *w, struct window_pane *wp, int notify)
 {
 	struct window_pane *lastwp;
-	int		    unzoomed;
+	int		    unzoomed = 0;
 
 	log_debug("%s: pane %%%u", __func__, wp->id);
 
-	if (wp == w->active)
-		return (0);
 	if (w->modal != NULL && wp != w->modal)
 		return (0);
-	unzoomed = (w->flags & WINDOW_ZOOMED) && !window_pane_is_visible(wp);
-	if (unzoomed)
-		window_unzoom(w, 1);
+	if (wp == w->active && window_pane_is_visible(wp))
+		return (0);
+	if (!window_pane_is_visible(wp)) {
+		/*
+		 * A floating or zoomed pane can be raised. To show a covered
+		 * tiled pane, unzoom the window.
+		 */
+		if (window_pane_is_floating(wp)) {
+			window_raise_pane(wp);
+			if (!window_pane_is_visible(wp))
+				return (0);
+		} else {
+			window_unzoom(w, 1);
+			unzoomed = 1;
+		}
+	}
+
 	lastwp = w->active;
 
 	window_pane_stack_remove(&w->last_panes, wp);
@@ -811,13 +842,18 @@ window_pane_get_palette(struct window_pane *wp, int c)
 }
 
 void
-window_redraw_active_switch(struct window *w, struct window_pane *wp)
+window_redraw_active_switch(struct window *w, struct window_pane *wp, int raise)
 {
 	struct grid_cell	*gc1, *gc2;
 	int			 c1, c2;
 
 	if (w->modal != NULL && wp != w->modal)
 		return;
+	if (raise &&
+	    window_pane_is_floating_and_unzoomed(wp) &&
+	    wp != TAILQ_FIRST(&w->z_index) &&
+	    window_pane_is_visible(wp))
+		window_raise_pane(wp);
 	if (wp == w->active)
 		return;
 
@@ -847,14 +883,6 @@ window_redraw_active_switch(struct window *w, struct window_pane *wp)
 		if (wp == w->active)
 			break;
 
-		/* If the pane is floating, move to the front. */
-		if (window_pane_is_floating(wp)) {
-			TAILQ_REMOVE(&w->z_index, wp, zentry);
-			TAILQ_INSERT_HEAD(&w->z_index, wp, zentry);
-			wp->flags |= PANE_REDRAW;
-			redraw_invalidate_scene(w);
-		}
-
 		wp = w->active;
 		if (wp == NULL)
 			break;
@@ -878,8 +906,8 @@ window_get_active_at(struct window *w, u_int x, u_int y)
 	}
 
 	/*
-	 * A floating pane is above every tiled pane, including their status
-	 * lines, so check those first.
+	 * Check floating and zoomed panes from front to back in Z order.
+	 * They also cover the status lines of tiled panes below them.
 	 */
 	TAILQ_FOREACH(wp, &w->z_index, zentry) {
 		if (window_pane_is_floating(wp) &&
@@ -894,8 +922,9 @@ window_get_active_at(struct window *w, u_int x, u_int y)
 		 */
 		TAILQ_FOREACH(wp, &w->z_index, zentry) {
 			if (!window_pane_is_visible(wp) ||
-			    window_pane_is_floating(wp))
+			    window_pane_is_floating_and_unzoomed(wp)) {
 				continue;
+			}
 
 			window_pane_full_size_offset(wp, &xoff, &yoff, &sx,
 			    &sy);
@@ -910,7 +939,7 @@ window_get_active_at(struct window *w, u_int x, u_int y)
 		if (!window_pane_is_visible(wp))
 			continue;
 		window_pane_full_size_offset(wp, &xoff, &yoff, &sx, &sy);
-		if (!window_pane_is_floating(wp)) {
+		if (!window_pane_is_floating_and_unzoomed(wp)) {
 			/*
 			 * Tiled - to and including the right border, excluding
 			 * the bottom border. pane-border-type separate draws a
@@ -1004,181 +1033,338 @@ window_find_string(struct window *w, const char *s)
 	return (window_get_active_at(w, x, y));
 }
 
-int
-window_zoom(struct window_pane *wp)
+/* Get pane zindex class. */
+enum zindex_class
+window_pane_zindex_class(struct window_pane *wp)
+{
+	if (wp == wp->window->modal)
+		return (ZINDEX_MODAL);
+	if (wp->flags & PANE_ALWAYSONTOP)
+		return (ZINDEX_ALWAYSONTOP);
+	return (ZINDEX_NORMAL);
+}
+
+/* Find the next visible floating pane in the same zindex class. */
+struct window_pane *
+window_pane_zindex_adjacent(struct window_pane *wp, int forward)
+{
+	struct window_pane	*other;
+
+	other = wp;
+	do {
+		if (forward)
+			other = TAILQ_PREV(other, window_panes_zindex, zentry);
+		else
+			other = TAILQ_NEXT(other, zentry);
+	} while (other != NULL && other->layout_cell == NULL);
+	if (other == NULL || !window_pane_is_floating(other))
+		return (NULL);
+	if (window_pane_zindex_class(other) != window_pane_zindex_class(wp))
+		return (NULL);
+	return (other);
+}
+
+/* Move a pane to the front of its zindex class. */
+void
+window_raise_pane(struct window_pane *wp)
+{
+	struct window		*w = wp->window;
+	struct window_pane	*wp1, *previous;
+
+	if (wp->layout_cell != NULL && !window_pane_is_floating(wp))
+		return;
+	previous = TAILQ_PREV(wp, window_panes_zindex, zentry);
+	TAILQ_REMOVE(&w->z_index, wp, zentry);
+	TAILQ_FOREACH(wp1, &w->z_index, zentry) {
+		if (wp1 == w->modal)
+			continue;
+		if ((wp1->flags & PANE_ALWAYSONTOP) &&
+		    (~wp->flags & PANE_ALWAYSONTOP) &&
+		    window_pane_is_floating(wp1)) {
+			continue;
+		}
+		break;
+	}
+	if (wp1 == NULL)
+		TAILQ_INSERT_TAIL(&w->z_index, wp, zentry);
+	else
+		TAILQ_INSERT_BEFORE(wp1, wp, zentry);
+	if (previous == TAILQ_PREV(wp, window_panes_zindex, zentry))
+		return;
+	window_redraw_floating_pane(wp, wp->xoff, wp->yoff, wp->sx, wp->sy);
+	redraw_invalidate_scene(w);
+}
+
+/* Move a pane to the back of its zindex class. */
+void
+window_lower_pane(struct window_pane *wp)
 {
 	struct window		*w = wp->window;
 	struct window_pane	*wp1;
-	struct layout_cell	*lc;
-	struct layout_geometry	 lg;
 
-	if (w->flags & WINDOW_ZOOMED)
-		return (-1);
-	if (window_count_panes(w, 1) == 1)
-		return (-1);
+	if (wp == w->modal)
+		return;
 
-	if (w->active != wp &&
-	    (w->active == NULL ||
-	    (~w->active->flags & PANE_FLOATOVERZOOM) ||
-	    !window_pane_is_floating(w->active)))
-		window_set_active_pane(w, wp, 1);
-	wp->flags |= PANE_ZOOMED;
-
-	TAILQ_FOREACH(wp1, &w->panes, entry) {
-		wp1->saved_layout_cell = wp1->layout_cell;
-		wp1->layout_cell = NULL;
-	}
-
-	w->saved_layout_root = w->layout_root;
-	layout_init(w, wp);
-	TAILQ_FOREACH(wp1, &w->panes, entry) {
-		lc = wp1->saved_layout_cell;
-		if (wp1 == wp ||
-		    (~wp1->flags & PANE_FLOATOVERZOOM) ||
-		    lc == NULL ||
-		    (~lc->flags & LAYOUT_CELL_FLOATING))
+	TAILQ_REMOVE(&w->z_index, wp, zentry);
+	TAILQ_FOREACH(wp1, &w->z_index, zentry) {
+		if (wp1 == w->modal)
 			continue;
-		memcpy(&lg, &lc->g, sizeof lg);
-		lc = layout_floating_pane(w, wp, &lg);
-		layout_assign_pane(lc, wp1, 0);
+		if (!window_pane_is_floating(wp1))
+			break;
+		if ((wp->flags & PANE_ALWAYSONTOP) &&
+		    (~wp1->flags & PANE_ALWAYSONTOP))
+			break;
 	}
-	/* A floating zoom target is now tiled, so put it behind the floats. */
-	if (wp->saved_layout_cell->flags & LAYOUT_CELL_FLOATING) {
+	if (wp1 == NULL)
+		TAILQ_INSERT_TAIL(&w->z_index, wp, zentry);
+	else
+		TAILQ_INSERT_BEFORE(wp1, wp, zentry);
+	wp->flags |= PANE_REDRAW;
+	redraw_invalidate_scene(w);
+}
+
+/* Restore zindex order after pane positions change. */
+void
+window_fix_pane_zindex(struct window *w)
+{
+	struct window_pane		*wp, *next;
+	struct window_panes_zindex	 top;
+
+	TAILQ_INIT(&top);
+	TAILQ_FOREACH_SAFE(wp, &w->z_index, zentry, next) {
+		if ((wp->flags & PANE_ALWAYSONTOP) &&
+		    window_pane_is_floating(wp)) {
+			TAILQ_REMOVE(&w->z_index, wp, zentry);
+			TAILQ_INSERT_TAIL(&top, wp, zentry);
+		}
+	}
+	TAILQ_CONCAT(&top, &w->z_index, zentry);
+	TAILQ_CONCAT(&w->z_index, &top, zentry);
+	if (w->modal != NULL) {
+		TAILQ_REMOVE(&w->z_index, w->modal, zentry);
+		TAILQ_INSERT_HEAD(&w->z_index, w->modal, zentry);
+	}
+}
+
+/* Find the frontmost visible pane, skipping exclude if given. */
+struct window_pane *
+window_get_top_pane(struct window *w, struct window_pane *exclude)
+{
+	struct window_pane	*wp;
+
+	TAILQ_FOREACH(wp, &w->z_index, zentry) {
+		if (wp != exclude && window_pane_is_visible(wp))
+			break;
+	}
+	return (wp);
+}
+
+/* Clear the zoom flag and move a tiled pane to the back of the Z order. */
+void
+window_unzoom_placement(struct window_pane *wp)
+{
+	struct window	*w = wp->window;
+
+	wp->flags &= ~PANE_ZOOMED;
+	if (!window_pane_is_floating(wp)) {
 		TAILQ_REMOVE(&w->z_index, wp, zentry);
 		TAILQ_INSERT_TAIL(&w->z_index, wp, zentry);
 	}
-	w->flags |= WINDOW_ZOOMED;
-	events_fire_window("window-zoomed", w);
-	events_fire_window("window-layout-changed", w);
+}
 
+/* Restore floating geometry or return the pane to the tiled layout. */
+static void
+window_unzoom_one(struct window_pane *wp, int ordered)
+{
+	struct window		*w = wp->window;
+	struct layout_cell	*lc = wp->layout_cell;
+
+	if (!(lc->flags & LAYOUT_CELL_ZOOMEDTILED))
+		memcpy(&lc->g, &lc->fg, sizeof lc->g);
+	else if (!ordered)
+		layout_unzoom_tiled_pane(w, lc);
+	else {
+		lc->flags &= ~LAYOUT_CELL_ZOOMEDTILED;
+		lc->zoom_order = 0;
+		layout_insert_tiled_cell(w, lc);
+	}
+	window_unzoom_placement(wp);
+}
+
+/* Focus the top pane if a zoomed pane now covers the active one. */
+void
+window_fix_pane_focus(struct window *w)
+{
+	struct window_pane	*wp;
+
+	if (w->active != NULL && !window_pane_is_visible(w->active)) {
+		wp = window_get_top_pane(w, NULL);
+		if (wp != NULL)
+			window_set_active_pane(w, wp, 1);
+	}
+}
+
+/* Update pane sizes, offsets and focus after changing the layout or Z order. */
+void
+window_update_panes(struct window *w, struct window_pane *preferred)
+{
+	layout_fix_offsets(w);
+	layout_fix_panes(w, NULL);
+	if (preferred != NULL && window_pane_is_visible(preferred))
+		window_set_active_pane(w, preferred, 1);
+	window_fix_pane_focus(w);
 	redraw_invalidate_scene(w);
+}
+
+/* Report only a change in whether the window has a zoomed pane. */
+void
+window_notify_zoom(struct window *w, int was_zoomed)
+{
+	int	zoomed = (window_zoomed_pane(w) != NULL);
+
+	if (was_zoomed && !zoomed)
+		events_fire_window("window-unzoomed", w);
+	else if (!was_zoomed && zoomed)
+		events_fire_window("window-zoomed", w);
+}
+
+/* Update pane geometry and focus after unzooming. */
+static void
+window_unzoom_finish(struct window *w, int notify)
+{
+	window_update_panes(w, NULL);
+	if (notify) {
+		window_notify_zoom(w, 1);
+		events_fire_window("window-layout-changed", w);
+	}
+}
+
+/* Record how to restore the pane, then size its cell to fill the window. */
+void
+window_zoom_place(struct window_pane *wp)
+{
+	struct window		*w = wp->window;
+	struct layout_cell	*lc = wp->layout_cell, **cells;
+	struct window_pane	*other;
+	u_int			 i, n;
+
+	if (!window_pane_is_floating(wp)) {
+		/* Remember the zoom order so it survives changes in Z order. */
+		lc->zoom_order = 0;
+		TAILQ_FOREACH(other, &w->panes, entry) {
+			if (other->layout_cell->zoom_order > lc->zoom_order)
+				lc->zoom_order = other->layout_cell->zoom_order;
+		}
+		if (lc->zoom_order == UINT_MAX) {
+			cells = layout_zoomed_tiled_cells(w, &n);
+			for (i = 0; i < n; i++)
+				cells[i]->zoom_order = n - i;
+			free(cells);
+			lc->zoom_order = n;
+		}
+		lc->zoom_order++;
+		layout_remove_tiled_cell(w, lc);
+		lc->flags |= LAYOUT_CELL_FLOATING|LAYOUT_CELL_ZOOMEDTILED;
+	} else if (~lc->flags & LAYOUT_CELL_ZOOMEDTILED)
+		memcpy(&lc->fg, &lc->g, sizeof lc->fg);
+	wp->flags |= PANE_ZOOMED;
+	layout_set_size(lc, w->sx, w->sy, 0, 0);
+}
+
+/* Raise the zoomed pane, update focus and report the layout change. */
+static void
+window_zoom_finish(struct window_pane *wp, int was_zoomed)
+{
+	struct window	*w = wp->window;
+
+	window_raise_pane(wp);
+	window_update_panes(w, wp);
+
+	window_notify_zoom(w, was_zoomed);
+	events_fire_window("window-layout-changed", w);
+}
+
+/* Zoom a pane and focus it if it is exposed. */
+int
+window_zoom(struct window_pane *wp)
+{
+	struct window	*w = wp->window;
+	int		 was_zoomed;
+
+	if ((wp->flags & PANE_ZOOMED) || wp->layout_cell == NULL)
+		return (-1);
+	was_zoomed = (window_zoomed_pane(w) != NULL);
+	window_zoom_place(wp);
+	window_zoom_finish(wp, was_zoomed);
 	return (0);
 }
 
+/* Unzoom one pane. */
+int
+window_unzoom_pane(struct window_pane *wp, int notify)
+{
+	struct window	*w = wp->window;
+
+	if ((~wp->flags & PANE_ZOOMED) || wp->layout_cell == NULL)
+		return (-1);
+	window_unzoom_one(wp, 0);
+	window_unzoom_finish(w, notify);
+	return (0);
+}
+
+/* Unzoom every pane, keeping floating panes in their relative Z order. */
 int
 window_unzoom(struct window *w, int notify)
 {
-	struct window_pane	*wp, *zoomed = NULL;
-	struct layout_cell	*slc;
+	struct window_pane	*wp, *next;
+	struct layout_cell	**cells;
+	u_int			 i, n;
+	int			 changed = 0;
 
-	if (~w->flags & WINDOW_ZOOMED)
-		return (-1);
+	cells = layout_zoomed_tiled_cells(w, &n);
+	for (i = 0; i < n; i++)
+		window_unzoom_one(cells[i]->wp, 1);
+	free(cells);
 
-	TAILQ_FOREACH(wp, &w->panes, entry) {
-		if (wp->flags & PANE_ZOOMED)
-			zoomed = wp;
-		if (~wp->flags & PANE_FLOATOVERZOOM)
-			continue;
-		if (wp->flags & PANE_ZOOMED)
-			continue;
-		slc = wp->saved_layout_cell;
-		if (slc == NULL || wp->layout_cell == NULL)
-			continue;
-		memcpy(&slc->g, &wp->layout_cell->g, sizeof slc->g);
-		memcpy(&slc->fg, &wp->layout_cell->fg, sizeof slc->fg);
-	}
-
-	w->flags &= ~WINDOW_ZOOMED;
-	layout_free(w, 0);
-	w->layout_root = w->saved_layout_root;
-	w->saved_layout_root = NULL;
-
-	TAILQ_FOREACH(wp, &w->panes, entry) {
-		wp->layout_cell = wp->saved_layout_cell;
-		wp->saved_layout_cell = NULL;
-		wp->flags &= ~PANE_ZOOMED;
-	}
-	/* Put a floating zoom target back into the floating part of the list. */
-	if (zoomed != NULL && window_pane_is_floating(zoomed)) {
-		TAILQ_REMOVE(&w->z_index, zoomed, zentry);
-		if (zoomed == w->active)
-			TAILQ_INSERT_HEAD(&w->z_index, zoomed, zentry);
-		else {
-			TAILQ_FOREACH(wp, &w->z_index, zentry) {
-				if (!window_pane_is_floating(wp))
-					break;
-			}
-			if (wp == NULL)
-				TAILQ_INSERT_TAIL(&w->z_index, zoomed, zentry);
-			else
-				TAILQ_INSERT_BEFORE(wp, zoomed, zentry);
+	TAILQ_FOREACH_SAFE(wp, &w->z_index, zentry, next) {
+		if (wp->flags & PANE_ZOOMED) {
+			window_unzoom_one(wp, 1);
+			changed = 1;
 		}
 	}
-	layout_fix_panes(w, NULL);
+	if (!changed && n == 0)
+		return (-1);
 
-	if (notify) {
-		events_fire_window("window-unzoomed", w);
-		events_fire_window("window-layout-changed", w);
-	}
-
-	redraw_invalidate_scene(w);
+	/* Callers replacing the layout update sizes and focus afterwards. */
+	if (notify)
+		window_unzoom_finish(w, 1);
 	return (0);
 }
 
+/* Find the frontmost zoomed pane in Z order. */
 struct window_pane *
 window_zoomed_pane(struct window *w)
 {
 	struct window_pane	*wp;
 
-	if (~w->flags & WINDOW_ZOOMED)
-		return (NULL);
-	TAILQ_FOREACH_REVERSE(wp, &w->z_index, window_panes_zindex, zentry) {
-		if (wp->layout_cell != NULL && !window_pane_is_floating(wp))
-			return (wp);
+	TAILQ_FOREACH(wp, &w->z_index, zentry) {
+		if (wp->flags & PANE_ZOOMED)
+			break;
 	}
-	return (NULL);
+	return (wp);
 }
 
-int
-window_active_pane_is_over_zoom(struct window *w)
+/* Move the zoom from one pane to another. */
+void
+window_zoom_move(struct window_pane *from, struct window_pane *to)
 {
-	if (~w->flags & WINDOW_ZOOMED)
-		return (0);
-	if (w->active == NULL)
-		return (0);
-	if (~w->active->flags & PANE_FLOATOVERZOOM)
-		return (0);
-	return (window_pane_is_floating(w->active));
-}
+	if (from == to || (to->flags & PANE_ZOOMED) || to->layout_cell == NULL)
+		return;
 
-int
-window_push_zoom(struct window *w, int always, int flag)
-{
-	struct window_pane	*wp = window_zoomed_pane(w);
-
-	log_debug("%s: @%u %d", __func__, w->id,
-	    flag && (w->flags & WINDOW_ZOOMED));
-	if (flag && (always || (w->flags & WINDOW_ZOOMED)))
-		w->flags |= WINDOW_WASZOOMED;
-	else
-		w->flags &= ~WINDOW_WASZOOMED;
-	if (w->flags & WINDOW_WASZOOMED)
-		w->was_zoomed = wp;
-	else
-		w->was_zoomed = NULL;
-	return (window_unzoom(w, 1) == 0);
-}
-
-int
-window_pop_zoom(struct window *w)
-{
-	struct window_pane	*wp = w->was_zoomed;
-
-	log_debug("%s: @%u %d", __func__, w->id,
-	    !!(w->flags & WINDOW_WASZOOMED));
-	if (w->flags & WINDOW_WASZOOMED) {
-		w->flags &= ~WINDOW_WASZOOMED;
-		w->was_zoomed = NULL;
-		if (w->active != NULL &&
-		    ((~w->active->flags & PANE_FLOATOVERZOOM) ||
-		    !window_pane_is_floating(w->active)))
-			wp = w->active;
-		if (wp == NULL || !window_has_pane(w, wp))
-			wp = w->active;
-		if (wp != NULL)
-			return (window_zoom(wp) == 0);
-	}
-	return (0);
+	/* Keep the window zoomed while moving the zoom to the target. */
+	window_unzoom_one(from, 0);
+	window_zoom_place(to);
+	window_zoom_finish(to, 1);
 }
 
 struct window_pane *
@@ -1209,15 +1395,18 @@ window_add_pane(struct window *w, struct window_pane *other, u_int hlimit,
 	}
 	if (~flags & SPAWN_FLOATING)
 		TAILQ_INSERT_TAIL(&w->z_index, wp, zentry);
-	else if (w->modal != NULL)
-		TAILQ_INSERT_AFTER(&w->z_index, w->modal, wp, zentry);
 	else {
+		if (flags & SPAWN_ALWAYSONTOP)
+			wp->flags |= PANE_ALWAYSONTOP;
 		TAILQ_INSERT_HEAD(&w->z_index, wp, zentry);
+		if (~flags & SPAWN_MODAL)
+			window_raise_pane(wp);
 	}
 	redraw_invalidate_scene(w);
 	return (wp);
 }
 
+/* Remove references to a pane from the window's saved state. */
 static void
 window_forget_pane(struct window *w, struct window_pane *wp)
 {
@@ -1225,37 +1414,50 @@ window_forget_pane(struct window *w, struct window_pane *wp)
 		server_clear_marked();
 	if (wp == w->modal_last)
 		w->modal_last = NULL;
-	if (wp == w->was_zoomed)
-		w->was_zoomed = NULL;
 	window_pane_stack_remove(&w->last_panes, wp);
 	redraw_invalidate_scene(w);
+}
+
+/* Choose a visible pane to take focus when the active pane leaves. */
+static struct window_pane *
+window_next_active_pane(struct window *w, struct window_pane *wp)
+{
+	struct window_pane	*next;
+
+	next = w->modal_last;
+	if (wp == w->modal && next != NULL && window_pane_is_visible(next))
+		return (next);
+	TAILQ_FOREACH(next, &w->last_panes, sentry) {
+		if (window_pane_is_visible(next))
+			return (next);
+	}
+	next = TAILQ_PREV(wp, window_panes, entry);
+	if (next != NULL && window_pane_is_visible(next))
+		return (next);
+	next = TAILQ_NEXT(wp, entry);
+	if (next != NULL && window_pane_is_visible(next))
+		return (next);
+	return (window_get_top_pane(w, wp));
 }
 
 void
 window_lost_pane(struct window *w, struct window_pane *wp)
 {
-	struct window_pane	*lastwp;
-
 	log_debug("%s: @%u pane %%%u", __func__, w->id, wp->id);
 
 	window_forget_pane(w, wp);
 
+	/* Remove zoom now so the panes it covered are visible again. */
+	if (wp->flags & PANE_ZOOMED) {
+		wp->flags &= ~PANE_ZOOMED;
+		if (window_zoomed_pane(w) == NULL)
+			events_fire_window("window-unzoomed", w);
+	}
+
 	if (wp == w->active) {
-		lastwp = NULL;
-		if (wp == w->modal) {
-			lastwp = w->modal_last;
-			w->modal = NULL;
-			w->modal_last = NULL;
-		}
-		if (lastwp != NULL && window_has_pane(w, lastwp))
-			w->active = lastwp;
-		else
-			w->active = TAILQ_FIRST(&w->last_panes);
-		if (w->active == NULL) {
-			w->active = TAILQ_PREV(wp, window_panes, entry);
-			if (w->active == NULL)
-				w->active = TAILQ_NEXT(wp, entry);
-		}
+		w->active = window_next_active_pane(w, wp);
+		if (wp == w->modal)
+			w->modal = w->modal_last = NULL;
 		if (w->active != NULL) {
 			window_pane_stack_remove(&w->last_panes, w->active);
 			w->active->flags |= PANE_CHANGED;
@@ -1336,15 +1538,17 @@ window_pane_zindex(struct window_pane *wp, u_int *i)
 {
 	struct window		*w = wp->window;
 	struct window_pane	*wq;
+	int			 raised;
 
 	*i = 0;
 	TAILQ_FOREACH(wq, &w->z_index, zentry) {
+		raised = (wq == w->modal || window_pane_is_floating(wq));
 		if (wq == wp) {
-			if (!window_pane_is_floating(wp))
+			if (!raised)
 				(*i)++;
 			return (0);
 		}
-		if (window_pane_is_floating(wq))
+		if (raised)
 			(*i)++;
 	}
 
@@ -1426,7 +1630,7 @@ window_printable_flags(struct winlink *wl, int escape)
 		flags[pos++] = 'M';
 	if (wl->window->modal != NULL)
 		flags[pos++] = 'O';
-	if (wl->window->flags & WINDOW_ZOOMED)
+	if (window_zoomed_pane(wl->window) != NULL)
 		flags[pos++] = 'Z';
 	flags[pos] = '\0';
 	return (flags);
@@ -1447,7 +1651,7 @@ window_pane_printable_flags(struct window_pane *wp)
 		flags[pos++] = 'Z';
 	if (window_pane_is_floating(wp))
 		flags[pos++] = 'F';
-	if (wp->flags & PANE_FLOATOVERZOOM)
+	if (wp->flags & PANE_ALWAYSONTOP)
 		flags[pos++] = 'A';
 	if (wp == w->modal)
 		flags[pos++] = 'O';
@@ -1663,7 +1867,7 @@ window_pane_destroy(struct window_pane *wp)
 	window_pane_clear_prompt(wp);
 
 	window_pane_free_modes(wp);
-	screen_write_sync_clear_dirty(wp);
+	screen_write_clear_pending(wp);
 
 	if (wp->event != NULL) {
 		bufferevent_free(wp->event);
@@ -1690,6 +1894,8 @@ window_pane_destroy(struct window_pane *wp)
 		event_del(&wp->resize_timer);
 	if (event_initialized(&wp->sync_timer))
 		event_del(&wp->sync_timer);
+	if (event_initialized(&wp->write_timer))
+		event_del(&wp->write_timer);
 	if (event_initialized(&wp->sb_auto_timer))
 		event_del(&wp->sb_auto_timer);
 	window_pane_clear_resizes(wp, NULL);
@@ -1786,17 +1992,44 @@ window_pane_clear_resizes(struct window_pane *wp,
 	}
 }
 
+/* Resize an exposed mode only when its screen differs from the pane. */
+static void
+window_pane_resize_mode(struct window_pane *wp)
+{
+	struct window_mode_entry	*wme = TAILQ_FIRST(&wp->modes);
+	struct screen		*s;
+
+	if (wme == NULL || wme->mode->resize == NULL)
+		return;
+	s = wme->screen;
+	if (s != NULL &&
+	    screen_size_x(s) == wp->sx &&
+	    screen_size_y(s) == wp->sy) {
+		return;
+	}
+	wme->mode->resize(wme, wp->sx, wp->sy);
+}
+
+/* Resize pane contents when exposed. */
 void
 window_pane_resize(struct window_pane *wp, u_int sx, u_int sy)
 {
-	struct window_mode_entry	*wme;
 	struct window_pane_resize	*r;
 	struct event_payload		*ep;
 	struct cmd_find_state		 fs;
 
-	if (sx == wp->sx && sy == wp->sy)
+	/* Keep the requested size in the cell until the pane is exposed. */
+	if (wp->layout_cell != NULL && !window_pane_is_visible(wp)) {
+		wp->flags |= PANE_RESIZEDEFERRED;
 		return;
+	}
+	wp->flags &= ~PANE_RESIZEDEFERRED;
+	if (sx == wp->sx && sy == wp->sy) {
+		window_pane_resize_mode(wp);
+		return;
+	}
 
+	screen_write_flush_batch(wp);
 	screen_write_stop_sync(wp);
 
 	r = xmalloc(sizeof *r);
@@ -1816,9 +2049,7 @@ window_pane_resize(struct window_pane *wp, u_int sx, u_int sy)
 		image_grid_resize_width(wp->base.grid, sx);
 #endif
 
-	wme = TAILQ_FIRST(&wp->modes);
-	if (wme != NULL && wme->mode->resize != NULL)
-		wme->mode->resize(wme, sx, sy);
+	window_pane_resize_mode(wp);
 
 	ep = event_payload_create();
 	cmd_find_from_pane(&fs, wp, 0);
@@ -1832,6 +2063,10 @@ window_pane_resize(struct window_pane *wp, u_int sx, u_int sy)
 	events_fire("pane-resized", ep);
 }
 
+/*
+ * Return 0 if the mode was set, 1 if it was already active or failed to
+ * initialize, or -1 if leaving the previous mode killed the pane.
+ */
 int
 window_pane_set_mode(struct window_pane *wp, struct window_pane *swp,
     const struct window_mode *mode, struct cmdq_item *item,
@@ -1841,11 +2076,14 @@ window_pane_set_mode(struct window_pane *wp, struct window_pane *swp,
 	struct window			*w = wp->window;
 	const char			*name = mode->name, *oname = NULL;
 
-	if (!TAILQ_EMPTY(&wp->modes)) {
-		if (TAILQ_FIRST(&wp->modes)->mode == mode)
+	wme = TAILQ_FIRST(&wp->modes);
+	if (wme != NULL) {
+		if (wme->mode == mode)
 			return (1);
-		if (TAILQ_FIRST(&wp->modes)->mode->flags & WINDOW_MODE_NO_STACK)
-			window_pane_reset_mode(wp);
+		if (wme->mode->flags & WINDOW_MODE_NO_STACK) {
+			if (window_pane_reset_mode(wp) == -1)
+				return (-1);
+		}
 	}
 	if (!TAILQ_EMPTY(&wp->modes))
 		oname = TAILQ_FIRST(&wp->modes)->mode->name;
@@ -1875,7 +2113,10 @@ window_pane_set_mode(struct window_pane *wp, struct window_pane *swp,
 	wp->screen = wme->screen;
 
 	wp->flags |= (PANE_REDRAW|PANE_REDRAWSCROLLBAR|PANE_CHANGED);
+	if (mode == &window_copy_mode)
+		mode->resize(wme, wp->sx, wp->sy);
 	layout_fix_panes(w, NULL);
+	w->flags |= WINDOW_UPDATEPOINTER;
 
 	server_redraw_window_borders(wp->window);
 	server_status_window(wp->window);
@@ -1886,7 +2127,8 @@ window_pane_set_mode(struct window_pane *wp, struct window_pane *swp,
 	return (0);
 }
 
-void
+/* Reset the current mode. Return -1 if this killed the pane. */
+int
 window_pane_reset_mode(struct window_pane *wp)
 {
 	struct window_mode_entry	*wme, *next;
@@ -1895,7 +2137,7 @@ window_pane_reset_mode(struct window_pane *wp)
 	const char			*name, *p;
 
 	if (TAILQ_EMPTY(&wp->modes))
-		return;
+		return (0);
 
 	wme = TAILQ_FIRST(&wp->modes);
 	p = wme->mode->name;
@@ -1919,6 +2161,7 @@ window_pane_reset_mode(struct window_pane *wp)
 
 	wp->flags |= (PANE_REDRAW|PANE_REDRAWSCROLLBAR|PANE_CHANGED);
 	layout_fix_panes(w, NULL);
+	w->flags |= WINDOW_UPDATEPOINTER;
 
 	server_redraw_window_borders(wp->window);
 	server_status_window(wp->window);
@@ -1926,16 +2169,22 @@ window_pane_reset_mode(struct window_pane *wp)
 	window_fire_pane_mode_changed("pane-mode-exited", wp, p, name, 0);
 	window_fire_pane_mode_changed("pane-mode-changed", wp, p, name, 0);
 
-	if (kill)
+	if (kill) {
 		server_kill_pane(wp);
+		return (-1);
+	}
+	return (0);
 }
 
-/* Reset all modes. */
-void
+/* Reset all modes. Return -1 if any mode killed the pane. */
+int
 window_pane_reset_mode_all(struct window_pane *wp)
 {
-	while (!TAILQ_EMPTY(&wp->modes))
-		window_pane_reset_mode(wp);
+	while (!TAILQ_EMPTY(&wp->modes)) {
+		if (window_pane_reset_mode(wp) == -1)
+			return (-1);
+	}
+	return (0);
 }
 
 /* Prompt input callback. */
@@ -2008,21 +2257,34 @@ window_pane_set_prompt(struct window_pane *wp, struct client *c,
 	window_fire_pane_prompt("pane-prompt-opened", wp, type);
 }
 
+/* Replace program status. */
+void
+window_pane_set_program_status(struct window_pane *wp, char *state, char *kind,
+    char *name, char *message)
+{
+	free(wp->program_state);
+	free(wp->program_kind);
+	free(wp->program_name);
+	free(wp->program_message);
+	wp->program_state = state;
+	wp->program_kind = kind;
+	wp->program_name = name;
+	wp->program_message = message;
+	if (~wp->flags & PANE_DESTROYED)
+		server_client_program_status_changed(wp);
+}
+
 /* Clear program status. */
 void
 window_pane_clear_program_status(struct window_pane *wp, int all)
 {
-	if (!all && wp->program_state != NULL) {
-		if (strcmp(wp->program_state, "done") == 0 ||
-		    strcmp(wp->program_state, "error") == 0)
-			return;
-	}
-	free(wp->program_state);
-	free(wp->program_name);
-	free(wp->program_message);
-	wp->program_state = NULL;
-	wp->program_name = NULL;
-	wp->program_message = NULL;
+	const char	*ps = wp->program_state;
+
+	if (ps == NULL)
+		return;
+	if (!all && (strcmp(ps, "done") == 0 || strcmp(ps, "error") == 0))
+		return;
+	window_pane_set_program_status(wp, NULL, NULL, NULL, NULL);
 }
 
 /* Close a pane prompt. */
@@ -2072,6 +2334,7 @@ enum prompt_key_result
 window_pane_prompt_key(struct window_pane *wp, struct client *c, key_code key,
     struct mouse_event *m)
 {
+	struct options			*oo = c->session->options;
 	struct prompt			*prompt = wp->prompt;
 	struct window_pane_prompt	*wpp = wp->prompt_data;
 	enum prompt_key_result		 result;
@@ -2091,7 +2354,7 @@ window_pane_prompt_key(struct window_pane *wp, struct client *c, key_code key,
 		    cmd_mouse_at(wp, m, &x, &y, 0) != 0)
 			result = PROMPT_KEY_NOT_HANDLED;
 		else {
-			if (c != NULL && status_at_line(c) == 0)
+			if (options_get_number(oo, "status-position") == 0)
 				py = 0;
 			else
 				py = wp->sy - 1;
@@ -2125,7 +2388,8 @@ window_pane_prompt_key(struct window_pane *wp, struct client *c, key_code key,
 }
 
 static void
-window_pane_copy_paste(struct window_pane *wp, char *buf, size_t len)
+window_pane_copy_paste(struct window_pane *wp, key_code key, char *buf,
+    size_t len)
 {
 	struct window_pane	*loop;
 
@@ -2135,7 +2399,9 @@ window_pane_copy_paste(struct window_pane *wp, char *buf, size_t len)
 		    loop->fd != -1 &&
 		    (~loop->flags & PANE_INPUTOFF) &&
 		    window_pane_is_visible(loop) &&
-		    options_get_number(loop->options, "synchronize-panes")) {
+		    options_get_number(loop->options, "synchronize-panes") &&
+		    (!KEYC_IS_PASTE(key) ||
+		    (loop->screen->mode & MODE_BRACKETPASTE))) {
 			log_debug("%s: %.*s", __func__, (int)len, buf);
 			bufferevent_write(loop->event, buf, len);
 		}
@@ -2167,14 +2433,13 @@ window_pane_paste(struct window_pane *wp, key_code key, char *buf, size_t len)
 	if (wp->fd == -1 || wp->flags & PANE_INPUTOFF)
 		return;
 
-	if (KEYC_IS_PASTE(key) && (~wp->screen->mode & MODE_BRACKETPASTE))
-		return;
-
-	log_debug("%s: %.*s", __func__, (int)len, buf);
-	bufferevent_write(wp->event, buf, len);
+	if (!KEYC_IS_PASTE(key) || (wp->screen->mode & MODE_BRACKETPASTE)) {
+		log_debug("%s: %.*s", __func__, (int)len, buf);
+		bufferevent_write(wp->event, buf, len);
+	}
 
 	if (options_get_number(wp->options, "synchronize-panes"))
-		window_pane_copy_paste(wp, buf, len);
+		window_pane_copy_paste(wp, key, buf, len);
 }
 
 int
@@ -2217,9 +2482,42 @@ window_pane_key(struct window_pane *wp, struct client *c, struct session *s,
 int
 window_pane_is_visible(struct window_pane *wp)
 {
-	if (~wp->window->flags & WINDOW_ZOOMED)
+	struct window		*w = wp->window;
+	struct window_pane	*wp1;
+
+	if (wp->layout_cell == NULL)
+		return (0);
+
+	/* A pane is covered by any zoomed pane in front of it. */
+	TAILQ_FOREACH(wp1, &w->z_index, zentry) {
+		if (wp1 == wp)
+			return (1);
+		if (wp1->flags & PANE_ZOOMED)
+			return (0);
+	}
+	return (1);
+}
+
+int
+window_pane_update_visible(struct window_pane *wp)
+{
+	int	visible = (wp->visible_scenes != 0);
+
+	if (wp->flags & PANE_DESTROYED)
+		return (0);
+	if (visible && (~wp->flags & PANE_VISIBLE)) {
+		log_debug("%s: %%%u visible", __func__, wp->id);
+		wp->flags |= PANE_VISIBLE;
+		events_fire_pane("pane-visible", wp);
 		return (1);
-	return (wp->layout_cell != NULL);
+	}
+	if (!visible && (wp->flags & PANE_VISIBLE)) {
+		log_debug("%s: %%%u invisible", __func__, wp->id);
+		wp->flags &= ~PANE_VISIBLE;
+		events_fire_pane("pane-invisible", wp);
+		return (1);
+	}
+	return (0);
 }
 
 int
@@ -2322,6 +2620,52 @@ window_pane_full_size_offset(struct window_pane *wp, int *xoff, int *yoff,
 }
 
 /*
+ * Get the full size and offset of a pane as if nothing were zoomed, for moving
+ * between panes.
+ */
+static int
+window_pane_layout_size_offset(struct window_pane *wp, struct layout_cell *root,
+    int *xoff, int *yoff, u_int *sx, u_int *sy)
+{
+	struct window		*w = wp->window;
+	struct layout_cell	*lc;
+	struct layout_geometry	*g;
+	int			 status;
+
+	if (root == NULL) {
+		if (wp->flags & PANE_ZOOMED) {
+			lc = wp->layout_cell;
+			g = &lc->fg;
+			if (lc->flags & LAYOUT_CELL_ZOOMEDTILED)
+				g = &lc->saved.g;
+			*xoff = g->xoff;
+			*yoff = g->yoff;
+			*sx = g->sx;
+			*sy = g->sy;
+		} else
+			window_pane_full_size_offset(wp, xoff, yoff, sx, sy);
+		return (1);
+	}
+	lc = layout_find_pane_cell(root, wp);
+	if (!layout_cell_is_tiled(lc))
+		return (0);
+	*xoff = lc->g.xoff;
+	*yoff = lc->g.yoff;
+	*sx = lc->g.sx;
+	*sy = lc->g.sy;
+	layout_apply_borders(w, root, lc, xoff, yoff, sx, sy);
+	status = window_get_pane_status(w);
+	if (!window_border_type_is_separate(w) &&
+	    layout_add_horizontal_border(root, lc, status)) {
+		if (status == PANE_STATUS_TOP)
+			(*yoff)++;
+		if (*sy > 1)
+			(*sy)--;
+	}
+	return (1);
+}
+
+/*
  * Find the pane directly above another. We build a list of those adjacent to
  * top edge and then choose the best.
  */
@@ -2329,6 +2673,7 @@ struct window_pane *
 window_pane_find_up(struct window_pane *wp)
 {
 	struct window		*w;
+	struct layout_cell	*root = NULL;
 	struct window_pane	*next, *best, **list;
 	int			 edge, left, right, end, status, found, gap;
 	int			 xoff, yoff;
@@ -2337,6 +2682,11 @@ window_pane_find_up(struct window_pane *wp)
 	if (wp == NULL)
 		return (NULL);
 	w = wp->window;
+	if ((wp->layout_cell->flags & LAYOUT_CELL_ZOOMEDTILED) ||
+	    (layout_cell_is_tiled(wp->layout_cell) &&
+	    !window_pane_is_visible(wp))) {
+		root = layout_unzoomed_copy(w);
+	}
 	status = window_get_pane_status(w);
 	gap = 1;
 	if (window_border_type_is_separate(w))
@@ -2345,7 +2695,7 @@ window_pane_find_up(struct window_pane *wp)
 	list = NULL;
 	size = 0;
 
-	window_pane_full_size_offset(wp, &xoff, &yoff, &sx, &sy);
+	window_pane_layout_size_offset(wp, root, &xoff, &yoff, &sx, &sy);
 
 	edge = yoff;
 	if (status == PANE_STATUS_TOP) {
@@ -2363,9 +2713,11 @@ window_pane_find_up(struct window_pane *wp)
 	right = xoff + (int)sx;
 
 	TAILQ_FOREACH(next, &w->panes, entry) {
-		window_pane_full_size_offset(next, &xoff, &yoff, &sx, &sy);
-		if (next == wp)
+		if (next == wp ||
+		    !window_pane_layout_size_offset(next, root, &xoff, &yoff,
+		    &sx, &sy)) {
 			continue;
+		}
 		if (yoff + (int)sy + gap != edge)
 			continue;
 		end = xoff + (int)sx - 1;
@@ -2385,6 +2737,7 @@ window_pane_find_up(struct window_pane *wp)
 
 	best = window_pane_choose_best(list, size);
 	free(list);
+	layout_free_cell(root, 0);
 	return (best);
 }
 
@@ -2393,6 +2746,7 @@ struct window_pane *
 window_pane_find_down(struct window_pane *wp)
 {
 	struct window		*w;
+	struct layout_cell	*root = NULL;
 	struct window_pane	*next, *best, **list;
 	int			 edge, left, right, end, status, found, gap;
 	int			 xoff, yoff;
@@ -2401,6 +2755,11 @@ window_pane_find_down(struct window_pane *wp)
 	if (wp == NULL)
 		return (NULL);
 	w = wp->window;
+	if ((wp->layout_cell->flags & LAYOUT_CELL_ZOOMEDTILED) ||
+	    (layout_cell_is_tiled(wp->layout_cell) &&
+	    !window_pane_is_visible(wp))) {
+		root = layout_unzoomed_copy(w);
+	}
 	status = window_get_pane_status(w);
 	gap = 1;
 	if (window_border_type_is_separate(w))
@@ -2409,7 +2768,7 @@ window_pane_find_down(struct window_pane *wp)
 	list = NULL;
 	size = 0;
 
-	window_pane_full_size_offset(wp, &xoff, &yoff, &sx, &sy);
+	window_pane_layout_size_offset(wp, root, &xoff, &yoff, &sx, &sy);
 
 	edge = yoff + (int)sy + gap;
 	if (status == PANE_STATUS_TOP) {
@@ -2423,13 +2782,15 @@ window_pane_find_down(struct window_pane *wp)
 			edge = gap - 1;
 	}
 
-	left = wp->xoff;
-	right = wp->xoff + (int)wp->sx;
+	left = xoff;
+	right = xoff + (int)sx;
 
 	TAILQ_FOREACH(next, &w->panes, entry) {
-		window_pane_full_size_offset(next, &xoff, &yoff, &sx, &sy);
-		if (next == wp)
+		if (next == wp ||
+		    !window_pane_layout_size_offset(next, root, &xoff, &yoff,
+		    &sx, &sy)) {
 			continue;
+		}
 		if (yoff != edge)
 			continue;
 		end = xoff + (int)sx - 1;
@@ -2449,6 +2810,7 @@ window_pane_find_down(struct window_pane *wp)
 
 	best = window_pane_choose_best(list, size);
 	free(list);
+	layout_free_cell(root, 0);
 	return (best);
 }
 
@@ -2457,6 +2819,7 @@ struct window_pane *
 window_pane_find_left(struct window_pane *wp)
 {
 	struct window		*w;
+	struct layout_cell	*root = NULL;
 	struct window_pane	*next, *best, **list;
 	int			 edge, top, bottom, end, found, gap;
 	int			 xoff, yoff;
@@ -2465,6 +2828,11 @@ window_pane_find_left(struct window_pane *wp)
 	if (wp == NULL)
 		return (NULL);
 	w = wp->window;
+	if ((wp->layout_cell->flags & LAYOUT_CELL_ZOOMEDTILED) ||
+	    (layout_cell_is_tiled(wp->layout_cell) &&
+	    !window_pane_is_visible(wp))) {
+		root = layout_unzoomed_copy(w);
+	}
 	gap = 1;
 	if (window_border_type_is_separate(w))
 		gap = 2;
@@ -2472,7 +2840,7 @@ window_pane_find_left(struct window_pane *wp)
 	list = NULL;
 	size = 0;
 
-	window_pane_full_size_offset(wp, &xoff, &yoff, &sx, &sy);
+	window_pane_layout_size_offset(wp, root, &xoff, &yoff, &sx, &sy);
 
 	edge = xoff;
 	if (edge == gap - 1)
@@ -2482,9 +2850,11 @@ window_pane_find_left(struct window_pane *wp)
 	bottom = yoff + (int)sy;
 
 	TAILQ_FOREACH(next, &w->panes, entry) {
-		window_pane_full_size_offset(next, &xoff, &yoff, &sx, &sy);
-		if (next == wp)
+		if (next == wp ||
+		    !window_pane_layout_size_offset(next, root, &xoff, &yoff,
+		    &sx, &sy)) {
 			continue;
+		}
 		if (xoff + (int)sx + gap != edge)
 			continue;
 		end = yoff + (int)sy - 1;
@@ -2504,6 +2874,7 @@ window_pane_find_left(struct window_pane *wp)
 
 	best = window_pane_choose_best(list, size);
 	free(list);
+	layout_free_cell(root, 0);
 	return (best);
 }
 
@@ -2512,6 +2883,7 @@ struct window_pane *
 window_pane_find_right(struct window_pane *wp)
 {
 	struct window		*w;
+	struct layout_cell	*root = NULL;
 	struct window_pane	*next, *best, **list;
 	int			 edge, top, bottom, end, found, gap;
 	int			 xoff, yoff;
@@ -2520,6 +2892,11 @@ window_pane_find_right(struct window_pane *wp)
 	if (wp == NULL)
 		return (NULL);
 	w = wp->window;
+	if ((wp->layout_cell->flags & LAYOUT_CELL_ZOOMEDTILED) ||
+	    (layout_cell_is_tiled(wp->layout_cell) &&
+	    !window_pane_is_visible(wp))) {
+		root = layout_unzoomed_copy(w);
+	}
 	gap = 1;
 	if (window_border_type_is_separate(w))
 		gap = 2;
@@ -2527,19 +2904,21 @@ window_pane_find_right(struct window_pane *wp)
 	list = NULL;
 	size = 0;
 
-	window_pane_full_size_offset(wp, &xoff, &yoff, &sx, &sy);
+	window_pane_layout_size_offset(wp, root, &xoff, &yoff, &sx, &sy);
 
 	edge = xoff + (int)sx + gap;
 	if (edge >= (int)w->sx)
 		edge = gap - 1;
 
-	top = wp->yoff;
-	bottom = wp->yoff + (int)wp->sy;
+	top = yoff;
+	bottom = yoff + (int)sy;
 
 	TAILQ_FOREACH(next, &w->panes, entry) {
-		window_pane_full_size_offset(next, &xoff, &yoff, &sx, &sy);
-		if (next == wp)
+		if (next == wp ||
+		    !window_pane_layout_size_offset(next, root, &xoff, &yoff,
+		    &sx, &sy)) {
 			continue;
+		}
 		if (xoff != edge)
 			continue;
 		end = yoff + (int)sy - 1;
@@ -2559,6 +2938,7 @@ window_pane_find_right(struct window_pane *wp)
 
 	best = window_pane_choose_best(list, size);
 	free(list);
+	layout_free_cell(root, 0);
 	return (best);
 }
 
@@ -2640,17 +3020,17 @@ window_pane_input_callback(struct client *c, __unused const char *path,
 	size_t				 len = EVBUFFER_LENGTH(buffer);
 
 	wp = window_pane_find_by_id(cdata->wp);
-	if (cdata->file != NULL && (wp == NULL || c->flags & CLIENT_DEAD)) {
-		if (wp == NULL) {
-			c->retval = 1;
-			c->flags |= CLIENT_EXIT;
-		}
-		file_cancel(cdata->file);
-	} else if (cdata->file == NULL || closed || error != 0) {
+	if (cdata->file != NULL && wp == NULL) {
+		c->retval = 1;
+		c->flags |= CLIENT_EXIT;
+	}
+	if (cdata->file == NULL || closed || error != 0) {
 		cmdq_continue(cdata->item);
 		server_client_unref(c);
 		free(cdata);
-	} else
+	} else if (wp == NULL)
+		file_cancel(cdata->file);
+	else
 		input_parse_buffer(wp, buf, len);
 	evbuffer_drain(buffer, len);
 }
@@ -2666,7 +3046,7 @@ window_pane_start_input(struct window_pane *wp, struct cmdq_item *item,
 		*cause = xstrdup("pane is not empty");
 		return (-1);
 	}
-	if (c->flags & (CLIENT_DEAD|CLIENT_EXITED))
+	if (c == NULL || (c->flags & (CLIENT_DEAD|CLIENT_EXITED)))
 		return (1);
 	if (c->session != NULL)
 		return (1);
@@ -2704,7 +3084,14 @@ window_pane_update_used_data(struct window_pane *wp,
 void
 window_pane_default_cursor(struct window_pane *wp)
 {
-	screen_set_default_cursor(wp->screen, wp->options);
+	struct window	*w = wp->window;
+	struct screen	*s = wp->screen;
+
+	if (window_pane_mode(wp) != WINDOW_PANE_COPY_MODE &&
+	    window_pane_mode(wp) != WINDOW_PANE_VIEW_MODE)
+		screen_set_default_cursor(s, wp->options);
+	else
+		screen_set_copy_cursor(s, w->options);
 }
 
 int
@@ -2727,7 +3114,7 @@ window_pane_show_scrollbar(struct window_pane *wp)
 
 	if (SCREEN_IS_ALTERNATE(&wp->base))
 		return (0);
-	if ((w->flags & WINDOW_ZOOMED) && w->active != NULL) {
+	if (w->active != NULL && (w->active->flags & PANE_ZOOMED)) {
 		wme = TAILQ_FIRST(&w->active->modes);
 		if (wme != NULL &&
 		    (wme->mode->flags & WINDOW_MODE_HIDE_SCROLLBARS)) {
@@ -3027,7 +3414,7 @@ window_pane_get_pane_lines(struct window_pane *wp)
 {
 	struct options	*oo;
 
-	if (!window_pane_is_floating(wp))
+	if (!window_pane_is_floating_and_unzoomed(wp))
 		oo = wp->window->options;
 	else
 		oo = wp->options;
@@ -3066,7 +3453,7 @@ window_pane_get_pane_status(struct window_pane *wp)
 	    (wp->flags & PANE_ZOOMED))
 		return (PANE_STATUS_OFF);
 
-	if (!window_pane_is_floating(wp))
+	if (!window_pane_is_floating_and_unzoomed(wp))
 		return (window_get_pane_status(wp->window));
 	if (window_pane_get_pane_lines(wp) == PANE_LINES_NONE)
 		return (PANE_STATUS_OFF);
@@ -3090,15 +3477,11 @@ window_pane_is_floating(struct window_pane *wp)
 }
 
 int
-window_pane_is_floating_with_hidden(struct window_pane *wp)
+window_pane_is_floating_and_unzoomed(struct window_pane *wp)
 {
-	struct layout_cell	*lc = wp->layout_cell;
-
-	if (lc == NULL)
-		lc = wp->saved_layout_cell;
-	if (lc == NULL || (lc->flags & LAYOUT_CELL_FLOATING) == 0)
+	if (wp->flags & PANE_ZOOMED)
 		return (0);
-	return (1);
+	return (window_pane_is_floating(wp));
 }
 
 /* Report damage for a floating pane, including its border and scrollbar. */

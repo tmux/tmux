@@ -1,4 +1,4 @@
-/* $OpenBSD: window-switch.c,v 1.9 2026/11/16 12:56:19 nicm Exp $ */
+/* $OpenBSD: window-switch.c,v 1.14 2026/12/28 10:26:17 nicm Exp $ */
 
 /*
  * Copyright (c) 2026 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -48,7 +48,8 @@ static enum prompt_result window_switch_prompt_callback(void *, const char *,
 		"#{?#{!=:#{pane_title},#{host_short}},#{pane_title},}" \
 		"#[default]" \
 		"#{?pane_program_state, #{?is_selected,,#[dim]}" \
-		"#{pane_program_name} #{pane_program_state}#[default],}" \
+		"#{q/e:pane_program_name} #{pane_program_state}" \
+		"#{?pane_program_kind, (#{q/e:pane_program_kind}),}#[default],}" \
 	"," \
 		"#{session_name} " \
 		"#{?is_selected,,#[dim]}" \
@@ -254,11 +255,13 @@ window_switch_build(struct window_switch_modedata *data)
 		sl = sort_get_sessions(&ns, &sort_crit);
 		for (i = 0; i < ns; i++)
 			window_switch_add_session(data, sl[i], &order);
+		free(sl);
 		break;
 	case WINDOW_SWITCH_TYPE_WINDOW:
 		wl = sort_get_winlinks(&nw, &sort_crit);
 		for (i = 0; i < nw; i++)
 			window_switch_add_window(data, wl[i], &order);
+		free(wl);
 		break;
 	case WINDOW_SWITCH_TYPE_INPUT:
 		cmd_find_from_pane(&fs, data->wp, 0);
@@ -272,6 +275,8 @@ window_switch_build(struct window_switch_modedata *data)
 
 	for (i = 0; i < data->item_size; i++) {
 		item = data->item_list[i];
+		if (*item->text == '\0')
+			continue;
 		if (*f == '\0') {
 			m = xreallocarray(m, n + 1, sizeof *m);
 			m[n++] = item;
@@ -464,7 +469,7 @@ window_switch_init(struct window_mode_entry *wme,
 	if (!args_has(args, 'Z'))
 		data->zoomed = -1;
 	else {
-		data->zoomed = (wp->window->flags & WINDOW_ZOOMED);
+		data->zoomed = (wp->flags & PANE_ZOOMED);
 		if (!data->zoomed && window_zoom(wp) == 0)
 			server_redraw_window(wp->window);
 	}
@@ -512,8 +517,8 @@ window_switch_free(struct window_mode_entry *wme)
 	struct window_switch_modedata	*data = wme->data;
 	u_int				 i;
 
-	if (data->zoomed == 0)
-		server_unzoom_window(wme->wp->window);
+	if (data->zoomed == 0 && window_unzoom_pane(wme->wp, 1) == 0)
+		server_redraw_window(wme->wp->window);
 
 	for (i = 0; i < data->item_size; i++)
 		window_switch_free_item(data->item_list[i]);

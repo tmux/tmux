@@ -1,5 +1,7 @@
 #!/bin/sh
 
+. ./regress-common.inc
+
 PATH=/bin:/usr/bin
 TERM=screen
 LC_ALL=C.UTF-8
@@ -33,16 +35,7 @@ fail()
 
 wait_for()
 {
-	pattern=$1
-	timeout=${2:-60}
-	i=0
-
-	while [ "$i" -lt "$timeout" ]; do
-		grep -F -- "$pattern" "$OUT" >/dev/null 2>&1 && return 0
-		sleep 0.1
-		i=$((i + 1))
-	done
-	fail "missing: $pattern"
+	wait_until grep -Fq -- "$1" "$OUT" || fail "missing: $1"
 }
 
 wait_for_count()

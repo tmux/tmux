@@ -167,6 +167,47 @@ test_format "#{<=:6,5}" "0"
 test_format "#{>=:5,5}" "1"
 test_format "#{>=:4,5}" "0"
 
+# Minimum server version.
+test_format "#{v:#{version}}" "1"
+test_format "#{v:}" ""
+test_format "#{v:3}" ""
+test_format "#{v:3.8.1}" ""
+test_format "#{v:next-3.8a}" ""
+test_format "#{v:3.8-rc2x}" ""
+test_format "#{v:3.-1}" ""
+version=$($TMUX display-message -p '#{version}')
+case $version in
+openbsd-*)
+	test_format "#{v:openbsd-1.0}" "1"
+	test_format "#{v:3.8}" ""
+	;;
+*)
+	test_format "#{v:openbsd-1.0}" ""
+	test_format "#{v:3.7a}" "1"
+	test_format "#{v:10.0}" "0"
+	case $version in
+	next-*)
+		base=${version#next-}
+		test_format "#{v:$base-rc}" "0"
+		test_format "#{v:$base}" "0"
+		;;
+	*-rc*)
+		base=${version%-rc*}
+		test_format "#{v:next-$base}" "1"
+		test_format "#{v:$base-rc}" "1"
+		test_format "#{v:$base}" "0"
+		;;
+	*[a-z])
+		test_format "#{v:${version%?}}" "1"
+		;;
+	*)
+		test_format "#{v:$version-rc2}" "1"
+		test_format "#{v:${version}a}" "0"
+		;;
+	esac
+	;;
+esac
+
 # Negation and canonical boolean.
 test_format "#{!:0}" "1"
 test_format "#{!:1}" "0"
@@ -321,6 +362,18 @@ test_format "#{w:@greek}" "3"
 test_format "#{n:@cjk}" "6"
 test_format "#{w:@cjk}" "4"
 
+# Invalid UTF-8 lead bytes are skipped one byte at a time by format_width,
+# format_trim_left, format_trim_right and fuzzy_match alike.
+$TMUX set -g @badutf8 "$(printf '\360abcde')" || exit 1
+$TMUX set -g @badstyle "$(printf '\302#[fg=red]hi')" || exit 1
+test_format "#{w:@badutf8}" "5"
+test_format "#{=3:@badutf8}" "abc"
+test_format "#{=-3:@badutf8}" "cde"
+test_format "#{m/p:e,#{@badutf8}}" "4"
+test_format "#{w:@badstyle}" "2"
+test_format "#{=1:@badstyle}" "#[fg=red]h"
+test_format "#{=-1:@badstyle}" "#[fg=red]i"
+
 
 # --- basename and dirname ------------------------------------------------
 
@@ -359,6 +412,9 @@ test_expand "#{t/f/%Y-%m-%d:@ts}" "2001-09-09"
 test_expand "#{t/f/%H#:%M#:%S:@ts}" "01:46:40"
 # An escaped comma in the custom format is unescaped before strftime.
 test_expand "#{t/f/%Y#,end:@ts}" "2001,end"
+# A result too long for the buffer is empty.
+long=$(printf '%0600d' 0)
+test_expand "[#{t/f/%Y$long:@ts}]" "[]"
 
 # T: expands its argument and then runs the result through strftime with the
 # current time.  A value with no strftime specifier is returned unchanged.
@@ -397,9 +453,8 @@ esac
 
 # Use a window running cat so the content is deterministic (no shell prompt).
 $TMUX new-session -d -s search -x 80 -y 10 'cat'
-sleep 1
 $TMUX send-keys -t search: 'Zebra_Marker_42' Enter
-sleep 1
+wait_for_text Zebra_Marker_42 $TMUX capture-pane -pt search: || exit 1
 # C: returns the (1-based) line number of a match or 0 if not found.
 test_format "#{C:Zebra_Marker_42}" "1" "search:"
 test_format "#{C:Absent_String_999}" "0" "search:"
@@ -640,7 +695,7 @@ $TMUX -C attach -t zeta <"$FIFO1" >/dev/null 2>&1 &
 CC1=$!
 $TMUX -C attach -t alpha <"$FIFO2" >/dev/null 2>&1 &
 CC2=$!
-sleep 1
+wait_for_clients 2 $TMUX || exit 1
 # Two clients attached: L emits one item per client.
 test_format "#{L:x}" "xx"
 # The client sort orders (default, index, name, activity, reversed) are all
@@ -655,7 +710,7 @@ test_format "#{L/r:x}" "xx"
 kill $HOLD2 2>/dev/null
 wait $HOLD2 2>/dev/null
 HOLD2=
-sleep 1
+wait_for_clients 1 $TMUX || exit 1
 test_format "#{L:x}" "x"
 
 exit 0

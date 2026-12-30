@@ -43,6 +43,7 @@
 #include <assert.h>
 #include <fcntl.h>
 #include <stddef.h>
+#include <string.h>
 
 #include "tmux.h"
 

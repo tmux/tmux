@@ -1,4 +1,4 @@
-/* $OpenBSD: session.c,v 1.109 2026/09/25 08:46:06 nicm Exp $ */
+/* $OpenBSD: session.c,v 1.114 2026/12/30 10:08:48 nicm Exp $ */
 
 /*
  * Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -225,6 +225,7 @@ session_destroy(struct session *s, int notify, const char *from)
 
 	free((void *)s->cwd);
 
+	options_free_monitors(s->options);
 	session_remove_ref(s, __func__);
 }
 
@@ -276,7 +277,7 @@ session_update_activity(struct session *s, struct timeval *from)
 struct session *
 session_next_session(struct session *s, struct sort_criteria *sort_crit)
 {
-	struct session	**l;
+	struct session	**l, *next;
 	u_int		  n, i;
 
 	if (RB_EMPTY(&sessions) || !session_alive(s))
@@ -292,14 +293,16 @@ session_next_session(struct session *s, struct sort_criteria *sort_crit)
 	i++;
 	if (i == n)
 		i = 0;
-	return (l[i]);
+	next = l[i];
+	free(l);
+	return (next);
 }
 
 /* Find the previous usable session. */
 struct session *
 session_previous_session(struct session *s, struct sort_criteria *sort_crit)
 {
-	struct session	**l;
+	struct session	**l, *prev;
 	u_int		  n, i;
 
 	if (RB_EMPTY(&sessions) || !session_alive(s))
@@ -315,7 +318,9 @@ session_previous_session(struct session *s, struct sort_criteria *sort_crit)
 	if (i == 0)
 		i = n;
 	i--;
-	return (l[i]);
+	prev = l[i];
+	free(l);
+	return (prev);
 }
 
 /* Attach a window to a session. */
@@ -513,13 +518,14 @@ session_set_current(struct session *s, struct winlink *wl)
 	winlink_stack_remove(&s->lastw, wl);
 	winlink_stack_push(&s->lastw, s->curw);
 	s->curw = wl;
+	wl->window->flags |= WINDOW_UPDATEPOINTER;
 	if (options_get_number(global_options, "focus-events")) {
 		if (old != NULL)
 			window_update_focus(old->window);
 		window_update_focus(wl->window);
 	}
 	winlink_clear_flags(wl);
-	window_update_activity(wl->window);
+	window_update_activity(wl->window, NULL);
 	tty_update_window_offset(wl->window);
 	session_fire_window_changed(s, wl, old);
 	return (0);
@@ -591,8 +597,12 @@ session_group_fire(const char *name, struct session_group *sg,
 void
 session_group_add(struct session_group *sg, struct session *s)
 {
+	struct session	*target = TAILQ_FIRST(&sg->sessions);
+
 	if (session_group_contains(s) == NULL) {
 		TAILQ_INSERT_TAIL(&sg->sessions, s, gentry);
+		if (target != NULL)
+			session_group_synchronize1(target, s);
 		session_group_fire("session-added-to-group", sg, s);
 	}
 }
@@ -638,25 +648,6 @@ session_group_attached_count(struct session_group *sg)
 	TAILQ_FOREACH(s, &sg->sessions, gentry)
 		n += s->attached;
 	return (n);
-}
-
-/* Synchronize a session to its session group. */
-void
-session_group_synchronize_to(struct session *s)
-{
-	struct session_group	*sg;
-	struct session		*target;
-
-	if ((sg = session_group_contains(s)) == NULL)
-		return;
-
-	target = NULL;
-	TAILQ_FOREACH(target, &sg->sessions, gentry) {
-		if (target != s)
-			break;
-	}
-	if (target != NULL)
-		session_group_synchronize1(target, s);
 }
 
 /* Synchronize a session group to a session. */
@@ -714,8 +705,6 @@ session_group_synchronize1(struct session *target, struct session *s)
 	/* Fix up the current window. */
 	if (s->curw != NULL)
 		s->curw = winlink_find_by_index(&s->windows, s->curw->idx);
-	else if (target->curw != NULL)
-		s->curw = winlink_find_by_index(&s->windows, target->curw->idx);
 	if (s->curw == NULL)
 		s->curw = RB_MIN(winlinks, &s->windows);
 

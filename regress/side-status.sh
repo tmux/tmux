@@ -58,7 +58,7 @@ $TMUX2 set -g status-right ""
 $TMUX2 set -g side-status left
 
 $TMUX send-keys "exec $TEST_TMUX -LtestB$$ -f/dev/null attach" Enter
-sleep 1
+wait_for_clients 1 $TMUX2 || fail "inner client did not attach"
 compare side-left
 
 # A floating pane at the window's top left corner sits beside the side status

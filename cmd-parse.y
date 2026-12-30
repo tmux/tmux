@@ -1,4 +1,4 @@
-/* $OpenBSD: cmd-parse.y,v 1.64 2026/10/27 15:36:33 nicm Exp $ */
+/* $OpenBSD: cmd-parse.y,v 1.66 2026/12/08 15:32:02 nicm Exp $ */
 
 /*
  * Copyright (c) 2019 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -109,7 +109,7 @@ static struct cmd_parse_nodes	*cmd_parse_wrap(struct cmd_parse_node *);
 static struct cmd_parse_node	*cmd_parse_make_assign(enum cmd_parse_node_type,
 		    struct cmd_parse_node *);
 static struct cmd_parse_node	*cmd_parse_token_from_string(const char *);
-static void	 cmd_parse_onegroup(struct cmd_parse_node *);
+static void	 cmd_parse_onesequence(struct cmd_parse_node *);
 static void	 cmd_parse_print_sequence(char **, struct cmd_parse_node *,
 		    u_int, int);
 static void	 cmd_parse_print_item(char **, struct cmd_parse_node *, u_int,
@@ -613,16 +613,16 @@ cmd_parse_token_from_string(const char *s)
 
 /*
  * Merge consecutive sequence siblings into one at every node. This implements
- * CMD_PARSE_ONEGROUP: newlines no longer split sequences, so a string parsed
+ * CMD_PARSE_ONESEQUENCE: newlines no longer split sequences, so a string parsed
  * over several lines behaves as a single failure scope.
  */
 static void
-cmd_parse_onegroup(struct cmd_parse_node *node)
+cmd_parse_onesequence(struct cmd_parse_node *node)
 {
 	struct cmd_parse_node	*child, *child1, *first = NULL;
 
 	TAILQ_FOREACH(child, &node->children, entry)
-		cmd_parse_onegroup(child);
+		cmd_parse_onesequence(child);
 
 	TAILQ_FOREACH_SAFE(child, &node->children, entry, child1) {
 		if (child->type != CMD_PARSE_SEQUENCE) {
@@ -677,13 +677,13 @@ cmd_parse_run_parser(char **cause)
 		cmd_parse_append(&root->children, ps->commands);
 		ps->commands = NULL;
 	}
-	if (ps->input->flags & CMD_PARSE_ONEGROUP)
-		cmd_parse_onegroup(root);
+	if (ps->input->flags & CMD_PARSE_ONESEQUENCE)
+		cmd_parse_onesequence(root);
 
 	tree = xcalloc(1, sizeof *tree);
 	tree->references = 1;
 	tree->file = ps->input->file != NULL ? xstrdup(ps->input->file) : NULL;
-	tree->flags = (ps->input->flags & ~CMD_PARSE_ONEGROUP);
+	tree->flags = (ps->input->flags & ~CMD_PARSE_ONESEQUENCE);
 	tree->root = root;
 	return (tree);
 }
@@ -750,11 +750,11 @@ cmd_parse_from_string(const char *s, struct cmd_parse_input *pi, char **cause)
 		memset(&input, 0, sizeof input);
 
 	/*
-	 * When parsing a string, put commands in one group even if there are
+	 * When parsing a string, use one sequence even if there are
 	 * multiple lines. This means { a \n b } is identical to "a ; b" when
 	 * given as an argument to another command.
 	 */
-	input.flags |= CMD_PARSE_ONEGROUP;
+	input.flags |= CMD_PARSE_ONESEQUENCE;
 	return (cmd_parse_from_buffer(s, strlen(s), &input, cause));
 }
 
@@ -959,7 +959,7 @@ cmd_parse_from_arguments(struct args_value *values, u_int count,
 	new->references = 1;
 	if (pi != NULL) {
 		new->file = pi->file != NULL ? xstrdup(pi->file) : NULL;
-		new->flags = (pi->flags & ~CMD_PARSE_ONEGROUP);
+		new->flags = (pi->flags & ~CMD_PARSE_ONESEQUENCE);
 	}
 	new->root = root;
 	return (new);
@@ -1207,9 +1207,12 @@ cmd_parse_print_indent(char **buf, u_int depth)
 }
 
 static void
-cmd_parse_print_string(char **buf, struct cmd_parse_node *string)
+cmd_parse_print_string(char **buf, struct cmd_parse_node *string, int escaped)
 {
 	struct cmd_parse_node	*child;
+	const char		*s;
+	char			*copy;
+	size_t			 size;
 
 	if (TAILQ_EMPTY(&string->children)) {
 		cmd_parse_strcat(buf, "''");
@@ -1219,7 +1222,15 @@ cmd_parse_print_string(char **buf, struct cmd_parse_node *string)
 	TAILQ_FOREACH(child, &string->children, entry) {
 		switch (child->type) {
 		case CMD_PARSE_TEXT:
-			cmd_parse_print_text(buf, child->value);
+			s = child->value;
+			/* bind-key will split the printed arguments again. */
+			if (escaped && TAILQ_NEXT(child, entry) == NULL &&
+			    (size = strlen(s)) != 0 && s[size - 1] == ';') {
+				xasprintf(&copy, "%.*s\\;", (int)size - 1, s);
+				cmd_parse_print_text(buf, copy);
+				free(copy);
+			} else
+				cmd_parse_print_text(buf, s);
 			break;
 		case CMD_PARSE_ENVIRONMENT:
 			cmd_parse_strcat(buf, "${%s}", child->value);
@@ -1292,7 +1303,8 @@ cmd_parse_print_command(char **buf, struct cmd_parse_node *cmd, u_int depth,
 		if (child->type == CMD_PARSE_COMMANDS)
 			cmd_parse_print_commands(buf, child, depth, flags);
 		else
-			cmd_parse_print_string(buf, child);
+			cmd_parse_print_string(buf, child, depth == 0 &&
+			    (flags & CMD_PARSE_PRINT_ARGUMENTS));
 	}
 }
 
@@ -1316,7 +1328,7 @@ cmd_parse_print_if(char **buf, struct cmd_parse_node *node, u_int depth,
 
 	child = TAILQ_FIRST(&node->children);
 	cmd_parse_strcat(buf, "%%if ");
-	cmd_parse_print_string(buf, child);
+	cmd_parse_print_string(buf, child, 0);
 
 	for (child = TAILQ_NEXT(child, entry); child != NULL;
 	    child = TAILQ_NEXT(child, entry)) {
@@ -1329,7 +1341,7 @@ cmd_parse_print_if(char **buf, struct cmd_parse_node *node, u_int depth,
 			sub = TAILQ_FIRST(&child->children);
 			cmd_parse_print_break(buf, depth, oneline);
 			cmd_parse_strcat(buf, "%%elif ");
-			cmd_parse_print_string(buf, sub);
+			cmd_parse_print_string(buf, sub, 0);
 			for (sub = TAILQ_NEXT(sub, entry); sub != NULL;
 			    sub = TAILQ_NEXT(sub, entry)) {
 				cmd_parse_print_break(buf, depth, oneline);
@@ -1362,11 +1374,11 @@ cmd_parse_print_item(char **buf, struct cmd_parse_node *item, u_int depth,
 		break;
 	case CMD_PARSE_ASSIGN:
 		cmd_parse_strcat(buf, "%s=", item->value);
-		cmd_parse_print_string(buf, TAILQ_FIRST(&item->children));
+		cmd_parse_print_string(buf, TAILQ_FIRST(&item->children), 0);
 		break;
 	case CMD_PARSE_HIDDEN_ASSIGN:
 		cmd_parse_strcat(buf, "%%hidden %s=", item->value);
-		cmd_parse_print_string(buf, TAILQ_FIRST(&item->children));
+		cmd_parse_print_string(buf, TAILQ_FIRST(&item->children), 0);
 		break;
 	case CMD_PARSE_IF:
 		cmd_parse_print_if(buf, item, depth, flags);

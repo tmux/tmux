@@ -43,6 +43,34 @@ ZZZZZ
 22222
 44444'
 
+# Move overlapping and disjoint groups of lines in both directions.
+start_pane il-overlap 4 6 '111\n222\n333\n444\n555\n666\033[2;1H\033[2L'
+check_capture il-overlap '111
+
+
+222
+333
+444'
+
+start_pane il-disjoint 4 6 '111\n222\n333\n444\n555\n666\033[2;1H\033[3L'
+check_capture il-disjoint '111
+
+
+
+222
+333'
+
+start_pane dl-overlap 4 6 '111\n222\n333\n444\n555\n666\033[2;1H\033[2M'
+check_capture dl-overlap '111
+444
+555
+666'
+
+start_pane dl-disjoint 4 6 '111\n222\n333\n444\n555\n666\033[2;1H\033[3M'
+check_capture dl-disjoint '111
+555
+666'
+
 start_pane nel 5 3 'AA\033EBC\n'
 check_capture nel 'AA
 BC'

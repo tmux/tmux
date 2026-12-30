@@ -1,5 +1,7 @@
 #!/bin/sh
 
+. ./regress-common.inc
+
 # Mirror of floating-pane-drag-wide-character.sh for the *right* edge of a
 # damage rectangle. redraw_damage_grow_span_clip() (screen-redraw.c) widens
 # a damage rectangle's right edge by one cell whenever it isn't already at
@@ -50,29 +52,11 @@ cleanup()
 }
 trap cleanup 0 1 15
 
-wait_for_client()
-{
-	i=0
-	while [ "$i" -lt 50 ]; do
-		CLIENT=$($INNER list-clients -F '#{client_name}' 2>/dev/null)
-		[ -n "$CLIENT" ] && return 0
-		sleep 0.1
-		i=$((i + 1))
-	done
-	fail "inner client did not attach"
-}
-
 wait_outer_has()
 {
-	marker=$1
-	i=0
-	while [ "$i" -lt 50 ]; do
-		$OUTER capture-pane -p -t outer:0.0 >"$CAPTURE" 2>/dev/null || true
-		grep -q "$marker" "$CAPTURE" && return 0
-		sleep 0.1
-		i=$((i + 1))
-	done
-	fail "outer client did not show $marker"
+	wait_until capture_has_text "$1" "$CAPTURE" \
+	    $OUTER capture-pane -p -t outer:0.0 ||
+		fail "outer client did not show $1"
 }
 
 slice_columns()
@@ -145,7 +129,7 @@ $OUTER respawn-pane -k -t outer:0.0 \
     "$TEST_TMUX -Lwidecharr-inner-$$ -f/dev/null attach-session -t inner" ||
     exit 1
 
-wait_for_client
+wait_for_clients 1 $INNER || fail "inner client did not attach"
 wait_outer_has '界界界'
 $OUTER capture-pane -p -t outer:0.0 >"$BASE" || exit 1
 

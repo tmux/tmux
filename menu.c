@@ -1,4 +1,4 @@
-/* $OpenBSD: menu.c,v 1.74 2026/10/27 08:49:17 nicm Exp $ */
+/* $OpenBSD: menu.c,v 1.75 2026/12/08 12:46:09 nicm Exp $ */
 
 /*
  * Copyright (c) 2019 Nicholas Marriott <nicholas.marriott@gmail.com>

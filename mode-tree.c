@@ -1,4 +1,4 @@
-/* $OpenBSD: mode-tree.c,v 1.106 2026/10/23 12:18:58 nicm Exp $ */
+/* $OpenBSD: mode-tree.c,v 1.109 2026/12/28 10:26:17 nicm Exp $ */
 
 /*
  * Copyright (c) 2017 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -621,7 +621,7 @@ mode_tree_zoom(struct mode_tree_data *mtd, struct args *args)
 	struct window_pane	*wp = mtd->wp;
 
 	if (args_has(args, 'Z')) {
-		mtd->zoomed = (wp->window->flags & WINDOW_ZOOMED);
+		mtd->zoomed = (wp->flags & PANE_ZOOMED);
 		if (!mtd->zoomed && window_zoom(wp) == 0)
 			server_redraw_window(wp->window);
 	} else
@@ -637,7 +637,9 @@ mode_tree_set_height(struct mode_tree_data *mtd)
 	if (mtd->heightcb != NULL) {
 		height = mtd->heightcb(mtd, screen_size_y(s));
 		if (height < screen_size_y(s))
-		    mtd->height = screen_size_y(s) - height;
+			mtd->height = screen_size_y(s) - height;
+		else
+			mtd->height = screen_size_y(s);
 	} else {
 		if (mtd->preview == MODE_TREE_PREVIEW_NORMAL) {
 			mtd->height = (screen_size_y(s) / 3) * 2;
@@ -654,7 +656,7 @@ mode_tree_set_height(struct mode_tree_data *mtd)
 		} else
 			mtd->height = screen_size_y(s);
 	}
-	if (screen_size_y(s) - mtd->height < 2)
+	if (mtd->height < 2 || screen_size_y(s) - mtd->height < 2)
 		mtd->height = screen_size_y(s);
 }
 
@@ -719,8 +721,8 @@ mode_tree_free(struct mode_tree_data *mtd)
 {
 	struct window_pane	*wp = mtd->wp;
 
-	if (mtd->zoomed == 0)
-		server_unzoom_window(wp->window);
+	if (mtd->zoomed == 0 && window_unzoom_pane(wp, 1) == 0)
+		server_redraw_window(wp->window);
 
 	mtd->dead = 1;
 	mode_tree_remove_ref(mtd);
@@ -1832,31 +1834,37 @@ mode_tree_key(struct mode_tree_data *mtd, struct client *c, key_code *key,
 	return (0);
 }
 
-void
+struct cmdq_item *
 mode_tree_run_command(struct client *c, struct cmd_find_state *fs,
-    const char *template, const char *name)
+    const char *template, const char *name, struct cmdq_item *after)
 {
 	struct cmd_parse_tree	*tree;
-	struct cmdq_item	*new_item;
+	struct cmdq_item	*item;
 	struct cmdq_state	*state;
-	char			*command, *error;
+	char			*cmd, *error;
 
-	command = cmd_template_replace(template, name, 1);
-	if (command != NULL && *command != '\0') {
-		state = cmdq_new_state(fs, NULL, 0);
-		tree = cmd_parse_from_string(command, NULL, &error);
-		if (tree == NULL) {
-			if (c != NULL) {
-				*error = toupper((u_char)*error);
-				status_message_set(c, -1, 1, 0, 0, "%s", error);
-			}
-			free(error);
-		} else {
-			new_item = cmd_invoke_get(tree, state, NULL);
-			cmdq_append(c, new_item);
-			cmd_parse_free(tree);
-		}
-		cmdq_free_state(state);
+	if (name == NULL)
+		return (NULL);
+	cmd = cmd_template_replace(template, name, 1);
+	if (*cmd == '\0') {
+		free(cmd);
+		return (NULL);
 	}
-	free(command);
+	tree = cmd_parse_from_string(cmd, NULL, &error);
+	free(cmd);
+	if (tree == NULL) {
+		if (c != NULL) {
+			*error = toupper((u_char)*error);
+			status_message_set(c, -1, 1, 0, 0, "%s", error);
+		}
+		free(error);
+		return (NULL);
+	}
+	state = cmdq_new_state(fs, NULL, 0);
+	item = cmd_invoke_get(tree, state, NULL);
+	cmdq_free_state(state);
+	cmd_parse_free(tree);
+	if (after == NULL)
+		return (cmdq_append(c, item));
+	return (cmdq_insert_after(after, item));
 }

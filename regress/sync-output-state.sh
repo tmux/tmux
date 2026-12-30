@@ -89,6 +89,21 @@ reset_screen()
 	check_screen reset
 }
 
+check_batch()
+{
+	before=$($INNER list-clients -F '#{client_written}') || exit 1
+	emit "$burst"
+	check_screen "$1"
+	sleep 0.05
+	after=$($INNER list-clients -F '#{client_written}') || exit 1
+	bytes=$((after - before))
+	if [ "$2" = on ]; then
+		[ "$bytes" -lt 500 ] || fail "$1: batch sent $bytes bytes"
+	else
+		[ "$bytes" -gt 800 ] || fail "$1: output batched ($bytes bytes)"
+	fi
+}
+
 $INNER new-session -d -s inner -x 40 -y 8 \
     "stty raw -echo; printf '\033]2;ready\007'; exec cat" || exit 1
 $INNER set-option -g status off || exit 1
@@ -111,6 +126,49 @@ if [ "$1" = bce ]; then
 else
 	grep -Fq 'bce: [missing]' "$DIR/capabilities" || fail 'BCE not disabled'
 fi
+
+# Explicit sync takes over until the current alternate-screen visit ends.
+# Non-ASCII characters flush ordinary collection on every write.
+burst=$(awk 'BEGIN {
+	for (i = 0; i < 200; i++)
+		printf "\033[2;1H\303\251\033[2;1H\303\261"
+}')
+for visit in 1 2; do
+	emit '\033[?1049h'
+	check_batch "alternate-batch-$visit" on
+	emit '\033[?2026h\033[3;1Hsync\033[?2026l'
+	emit '\033[?1049h'
+	check_batch "alternate-sync-$visit" off
+	emit '\033[?1049l'
+	check_batch "main-batch-$visit" on
+done
+emit '\033[?2026h\033[?1049h\033[?2026l'
+check_batch alternate-enter-sync off
+
+# Preserve ordinary collected text through full and partial region scrolling.
+emit '\033[8;1H\033[31mfirst\r\n\033[32msecond\r\n\033[34mthird\r\n\033[0m'
+check_screen alternate-collect-scroll
+emit '\033[2;6r\033[6;1H\033[31mregion-one\r\n\033[32mregion-two\r\n\033[0m\033[r'
+check_screen alternate-collect-region
+emit '\033[?1049l'
+
+# Adjacent and overlapping collected runs must retain their styles and text.
+for sync in off on; do
+	reset_screen
+	begin= end=
+	if [ "$sync" = on ]; then
+		begin='\033[?2026h'
+		end='\033[?2026l'
+	fi
+	emit "${begin}\033[1;1H\033[31mabcdef\033[31mghij\033[1;3HXX\033[1;9HYY\033[1;5H....${end}"
+	check_screen "collect-text-$sync"
+	emit "${begin}\033[2;1H\033[31mabcdef\033[32mghij\033[2;3H\033[4mXX\033[24mYY\033[0m${end}"
+	check_screen "collect-styles-$sync"
+	emit "${begin}\033[3;20H\033[41m\033[1K\033[3;21H\033[K\033[0m${end}"
+	check_screen "collect-clear-$sync"
+	emit "${begin}\033[4;20H\033[41m\033[1K\033[4;21H\033[44m\033[K\033[4;19HAB\033[0m${end}"
+	check_screen "collect-backgrounds-$sync"
+done
 
 # Wrap at the bottom of the screen and of a smaller scroll region. Check
 # logical line joining as well as text, including a wide character wrapping.
@@ -199,6 +257,25 @@ emit '\033[?2026h\033[1;2H\033[0mX\033[4;3H\033[7mY'
 emit '\033[0m\033[7;1H\033[2K\033[?2026l'
 check_screen attributes-sync
 
+# Some terminals use the foreground as well as the background for EL.
+emit '\033[0m\033[2J\033[H\033[32mdefault\033[39m\033[K'
+emit '\033[2;1H\033[32;44mbasic\033[39m\033[K'
+emit '\033[3;1H\033[32;48;5;111mindexed\033[39m\033[K'
+emit '\033[4;1H\033[32;48;2;12;34;56mrgb\033[39m\033[K'
+emit '\033[5;1H\033[0mfinished'
+$OUTER pipe-pane -O -t outer:0.0 "cat >'$DIR/erase'" || exit 1
+$INNER refresh-client || exit 1
+wait_for_text finished cat "$DIR/erase" || exit 1
+$OUTER pipe-pane -t outer:0.0 || exit 1
+check_screen erase-backgrounds
+if [ "$1" = bce ]; then
+	reset_el=$(printf '\033[39m\033[K')
+	for word in default basic indexed rgb; do
+		grep -Fq "$word$reset_el" "$DIR/erase" ||
+		    fail "expected foreground reset before EL after $word"
+	done
+fi
+
 # Editing part of a styled tab must retain the style outside the edit, both
 # in the grid and on the client, with and without synchronized output.
 for style in 4 7; do
@@ -266,6 +343,38 @@ emit '\033[?2026h\033[2;3HX\033[7;29HY\033[8;1H\n'
 emit '\033[8;3HZ\033[?2026l'
 check_screen scroll-client
 check_screen redraw-client second
+
+# Use DL and IL at the top and inside the region, with an edit outside
+# the affected lines before the command and an edit inside them after it.
+for scroll_row in 1 3; do
+	if [ "$scroll_row" = 1 ]; then
+		before=8
+	else
+		before=2
+	fi
+	for scroll in M L; do
+		scroll_test=scroll-$scroll-$scroll_row
+		reset_screen
+		check_screen "$scroll_test-reset" second
+		$OUTER pipe-pane -O -t outer:0.0 "cat >'$DIR/$scroll_test'" ||
+		    exit 1
+		emit "\\033[?2026h\\033[$before;1Hedge"
+		emit "\\033[1;7r\\033[$scroll_row;1H\\033[$scroll"
+		emit '\033[r\033[4;10HX\033[?2026l'
+		check_screen "$scroll_test-client"
+		check_screen "$scroll_test-redraw" second
+		wait_until grep -Fq -e "$(printf '\033[%s' "$scroll")" \
+		    -e "$(printf '\033[1%s' "$scroll")" "$DIR/$scroll_test" ||
+		    fail "$scroll_test: client did not use the scroll command"
+		$OUTER pipe-pane -t outer:0.0 || exit 1
+	done
+done
+
+# An edit made before scrolling has to move with the line.
+reset_screen
+emit '\033[?2026h\033[1;7r\033[3;1HX\033[H\033[M\033[r\033[?2026l'
+check_screen scroll-after-edit
+check_screen scroll-after-edit-redraw second
 
 echo "$1 state checks passed"
 exit 0

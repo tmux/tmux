@@ -1,4 +1,4 @@
-/* $OpenBSD: input-keys.c,v 1.116 2026/11/17 11:16:27 nicm Exp $ */
+/* $OpenBSD: input-keys.c,v 1.119 2026/12/27 22:54:53 nicm Exp $ */
 
 /*
  * Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -397,10 +397,8 @@ input_key_build(void)
 int
 input_key_pane(struct window_pane *wp, key_code key, struct mouse_event *m)
 {
-	if (log_get_level() != 0) {
-		log_debug("writing key 0x%llx (%s) to %%%u", key,
-		    key_string_lookup_key(key, 1), wp->id);
-	}
+	log_debug("writing key 0x%llx (%s) to %%%u", key,
+	    key_string_lookup_key(key, 1), wp->id);
 
 	if (KEYC_IS_MOUSE(key)) {
 		if (m != NULL && m->wp != -1 && (u_int)m->wp == wp->id)
@@ -484,6 +482,7 @@ input_key_vt10x(struct bufferevent *bev, key_code key)
 	struct utf8_data	 ud;
 	key_code		 onlykey;
 	const char		*p;
+	int			 meta;
 	static const char	*standard_map[2] = {
 		"1!9(0)=+;:'\",<.>/-8? 2",
 		"119900=+;;'',,..\x1f\x1f\x7f\x7f\0\0",
@@ -491,16 +490,19 @@ input_key_vt10x(struct bufferevent *bev, key_code key)
 
 	log_debug("%s: key in %llx", __func__, key);
 
-	if (key & KEYC_META)
-		input_key_write(__func__, bev, "\033", 1);
+	/* Defer the Meta prefix until the key can be encoded. */
+	meta = (key & KEYC_META) != 0;
 
 	/*
 	 * There's no way to report modifiers for unicode keys in standard mode
 	 * so lose the modifiers.
 	 */
 	if (KEYC_IS_UNICODE(key)) {
+		/* Prefix Meta keys with Escape. */
+		if (meta)
+			input_key_write(__func__, bev, "\033", 1);
 		utf8_to_data(key, &ud);
-                input_key_write(__func__, bev, ud.data, ud.size);
+		input_key_write(__func__, bev, ud.data, ud.size);
 		return (0);
 	}
 
@@ -535,6 +537,8 @@ input_key_vt10x(struct bufferevent *bev, key_code key)
 
 	log_debug("%s: key out %llx", __func__, key);
 
+	if (meta)
+		input_key_write(__func__, bev, "\033", 1);
 	ud.data[0] = key & 0x7f;
 	input_key_write(__func__, bev, &ud.data[0], 1);
 	return (0);
@@ -576,6 +580,9 @@ input_key(struct screen *s, struct bufferevent *bev, key_code key)
 	struct input_key_entry	*ike = NULL;
 	key_code		 newkey;
 	struct utf8_data	 ud;
+
+	/* Send keys are like any other key here. */
+	key &= ~KEYC_SENT;
 
 	/* Mouse keys need a pane. */
 	if (KEYC_IS_MOUSE(key))

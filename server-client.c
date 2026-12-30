@@ -1,4 +1,4 @@
-/* $OpenBSD: server-client.c,v 1.536 2026/11/16 14:00:11 nicm Exp $ */
+/* $OpenBSD: server-client.c,v 1.562 2026/12/28 10:26:17 nicm Exp $ */
 
 /*
  * Copyright (c) 2009 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -114,18 +114,57 @@ server_client_check_nested(struct client *c)
 	return (0);
 }
 
+/* Fire client key table changed. */
+static void
+server_client_fire_key_table_changed(struct client *c, const char *old)
+{
+	struct event_payload	*ep;
+	struct cmd_find_state	 fs;
+
+	ep = event_payload_create();
+	cmd_find_from_client(&fs, c, 0);
+	event_payload_set_target(ep, &fs);
+	event_payload_set_client(ep, "client", c);
+	if (fs.s != NULL)
+		event_payload_set_session(ep, "session", fs.s);
+	if (fs.w != NULL)
+		event_payload_set_window(ep, "window", fs.w);
+	if (fs.wl != NULL)
+		event_payload_set_int(ep, "window_index", fs.wl->idx);
+	else if (fs.idx != -1)
+		event_payload_set_int(ep, "window_index", fs.idx);
+	if (fs.wp != NULL)
+		event_payload_set_pane(ep, "pane", fs.wp);
+	event_payload_set_string(ep, "key_table", "%s", c->keytable->name);
+	event_payload_set_string(ep, "old_key_table", "%s", old);
+	events_fire("key-table-changed", ep);
+}
+
 /* Set client key table. */
 void
 server_client_set_key_table(struct client *c, const char *name)
 {
+	struct key_table	*table;
+	char			*old = NULL;
+
 	if (name == NULL)
 		name = server_client_get_key_table(c);
 
+	table = key_bindings_get_table(name, 1);
+	table->references++;
+
+	if (strcmp(c->keytable->name, table->name) != 0)
+		old = xstrdup(c->keytable->name);
 	key_bindings_unref_table(c->keytable);
-	c->keytable = key_bindings_get_table(name, 1);
-	c->keytable->references++;
+
+	c->keytable = table;
 	if (gettimeofday(&c->keytable->activity_time, NULL) != 0)
 		fatal("gettimeofday failed");
+
+	if (old != NULL) {
+		server_client_fire_key_table_changed(c, old);
+		free(old);
+	}
 }
 
 static uint64_t
@@ -173,6 +212,11 @@ server_client_create(int fd)
 	c->tty.fg = c->tty.bg = -1;
 	c->references = 1;
 	c->peer = proc_add_peer(server_proc, fd, server_client_dispatch, c);
+	if (proc_send(c->peer, MSG_HELLO, -1, NULL, 0) != 0) {
+		proc_remove_peer(c->peer);
+		free(c);
+		return (NULL);
+	}
 
 	if (gettimeofday(&c->creation_time, NULL) != 0)
 		fatal("gettimeofday failed");
@@ -405,8 +449,10 @@ server_client_set_session(struct client *c, struct session *s)
 		 * Redraw if the session or displayed window changed. Use the
 		 * cached scene because the session's current window is already set.
 		 */
-		if (old != s || !redraw_client_has_window(c, s->curw->window))
+		if (old != s || !redraw_client_has_window(c, s->curw->window)) {
+			s->curw->window->flags |= WINDOW_UPDATEPOINTER;
 			server_redraw_client(c);
+		}
 	}
 
 	server_check_unattached();
@@ -436,6 +482,7 @@ server_client_lost(struct client *c)
 
 	if (c->session != NULL && c->session->curw != NULL)
 		window_update_focus(c->session->curw->window);
+	redraw_free_scene(c);
 
 	cmd_wait_for_client_lost(c);
 	cmdq_next(c);
@@ -525,7 +572,7 @@ server_client_free(__unused int fd, __unused short events, void *arg)
 	log_debug("free client %p (%d references)", c, c->references);
 
 	TAILQ_REMOVE(&dead_clients, c, entry);
-	redraw_free_scene(c->redraw_scene);
+	redraw_free_scene(c);
 	cmdq_free(c->queue);
 
 	if (c->references == 0) {
@@ -541,7 +588,7 @@ server_client_suspend(struct client *c)
 {
 	struct session	*s = c->session;
 
-	if (s == NULL || (c->flags & CLIENT_UNATTACHEDFLAGS))
+	if (s == NULL || (c->flags & (CLIENT_UNATTACHEDFLAGS|CLIENT_CONTROL)))
 		return;
 
 	tty_stop_tty(&c->tty);
@@ -646,21 +693,246 @@ server_client_update_scrollbar_hover(struct client *c, int type, int px, int py)
 	}
 }
 
+/* Get the name of a mouse location, as used in mouse key names. */
+static const char *
+server_client_mouse_location_name(enum key_code_mouse_location loc)
+{
+	switch (loc) {
+	case KEYC_MOUSE_LOCATION_PANE:
+		return ("Pane");
+	case KEYC_MOUSE_LOCATION_STATUS:
+		return ("Status");
+	case KEYC_MOUSE_LOCATION_STATUS_LEFT:
+		return ("StatusLeft");
+	case KEYC_MOUSE_LOCATION_STATUS_RIGHT:
+		return ("StatusRight");
+	case KEYC_MOUSE_LOCATION_STATUS_DEFAULT:
+		return ("StatusDefault");
+	case KEYC_MOUSE_LOCATION_SIDE_STATUS_BORDER:
+		return ("SideStatusBorder");
+	case KEYC_MOUSE_LOCATION_BORDER:
+		return ("Border");
+	case KEYC_MOUSE_LOCATION_SCROLLBAR_UP:
+		return ("ScrollbarUp");
+	case KEYC_MOUSE_LOCATION_SCROLLBAR_SLIDER:
+		return ("ScrollbarSlider");
+	case KEYC_MOUSE_LOCATION_SCROLLBAR_DOWN:
+		return ("ScrollbarDown");
+	case KEYC_MOUSE_LOCATION_EMPTY:
+		return ("Empty");
+	case KEYC_MOUSE_LOCATION_CONTROL0:
+		return ("Control0");
+	case KEYC_MOUSE_LOCATION_CONTROL1:
+		return ("Control1");
+	case KEYC_MOUSE_LOCATION_CONTROL2:
+		return ("Control2");
+	case KEYC_MOUSE_LOCATION_CONTROL3:
+		return ("Control3");
+	case KEYC_MOUSE_LOCATION_CONTROL4:
+		return ("Control4");
+	case KEYC_MOUSE_LOCATION_CONTROL5:
+		return ("Control5");
+	case KEYC_MOUSE_LOCATION_CONTROL6:
+		return ("Control6");
+	case KEYC_MOUSE_LOCATION_CONTROL7:
+		return ("Control7");
+	case KEYC_MOUSE_LOCATION_CONTROL8:
+		return ("Control8");
+	case KEYC_MOUSE_LOCATION_CONTROL9:
+		return ("Control9");
+	case KEYC_MOUSE_LOCATION_SIDE_STATUS:
+		return ("SideStatus");
+	case KEYC_MOUSE_LOCATION_SIDE_STATUS_LEFT:
+		return ("SideStatusLeft");
+	case KEYC_MOUSE_LOCATION_SIDE_STATUS_RIGHT:
+		return ("SideStatusRight");
+	case KEYC_MOUSE_LOCATION_SIDE_STATUS_DEFAULT:
+		return ("SideStatusDefault");
+	case KEYC_MOUSE_LOCATION_SIDE_STATUS_CONTROL0:
+		return ("SideStatusControl0");
+	case KEYC_MOUSE_LOCATION_SIDE_STATUS_CONTROL1:
+		return ("SideStatusControl1");
+	case KEYC_MOUSE_LOCATION_SIDE_STATUS_CONTROL2:
+		return ("SideStatusControl2");
+	case KEYC_MOUSE_LOCATION_SIDE_STATUS_CONTROL3:
+		return ("SideStatusControl3");
+	case KEYC_MOUSE_LOCATION_SIDE_STATUS_CONTROL4:
+		return ("SideStatusControl4");
+	case KEYC_MOUSE_LOCATION_SIDE_STATUS_CONTROL5:
+		return ("SideStatusControl5");
+	case KEYC_MOUSE_LOCATION_SIDE_STATUS_CONTROL6:
+		return ("SideStatusControl6");
+	case KEYC_MOUSE_LOCATION_SIDE_STATUS_CONTROL7:
+		return ("SideStatusControl7");
+	case KEYC_MOUSE_LOCATION_SIDE_STATUS_CONTROL8:
+		return ("SideStatusControl8");
+	case KEYC_MOUSE_LOCATION_SIDE_STATUS_CONTROL9:
+		return ("SideStatusControl9");
+	case KEYC_MOUSE_LOCATION_NOWHERE:
+		return ("Nowhere");
+	}
+	return ("");
+}
+
+/* Can we change the mouse pointer shape? */
+static int
+server_client_can_set_pointer(struct client *c)
+{
+	if (!tty_term_has(c->tty.term, TTYC_SPT))
+		return (0);
+	if (!options_get_number(c->session->options, "mouse-pointer"))
+		return (0);
+	return (1);
+}
+
+/* Set the mouse pointer shape for what is under the mouse. */
+static void
+server_client_update_pointer(struct client *c, struct mouse_event *m,
+    enum key_code_type type, enum key_code_mouse_location loc,
+    struct window_pane *wp, const char *side)
+{
+	struct session		*s = c->session;
+	struct options		*oo;
+	struct format_tree	*ft;
+	const char		*option;
+	char			*shape;
+	u_int			 buttons;
+
+	if (!server_client_can_set_pointer(c))
+		return;
+	if (!options_get_number(s->options, "mouse"))
+		return;
+
+	if (wp != NULL)
+		oo = wp->options;
+	else
+		oo = s->curw->window->options;
+	if (m->sgr_type != ' ')
+		buttons = m->sgr_b;
+	else
+		buttons = m->b;
+
+	ft = format_create(c, NULL, FORMAT_NONE, 0);
+	format_defaults(ft, c, s, s->curw, wp);
+
+	format_add(ft, "mouse_location", "%s",
+	    server_client_mouse_location_name(loc));
+	format_add(ft, "border_side", "%s", side == NULL ? "" : side);
+
+	format_add(ft, "mouse_shift", "%d", !!(buttons & MOUSE_MASK_SHIFT));
+	format_add(ft, "mouse_meta", "%d", !!(buttons & MOUSE_MASK_META));
+	format_add(ft, "mouse_ctrl", "%d", !!(buttons & MOUSE_MASK_CTRL));
+	format_add(ft, "mouse_drag", "%d", type == KEYC_TYPE_MOUSEDRAG);
+
+	if (wp != NULL &&
+	    loc == KEYC_MOUSE_LOCATION_PANE &&
+	    window_pane_mode(wp) == WINDOW_PANE_COPY_MODE)
+		option = "copy-mode-pointer-shape";
+	else
+		option = "pointer-shape";
+	shape = format_expand(ft, options_get_string(oo, option));
+	format_free(ft);
+
+	tty_set_pointer(&c->tty, shape);
+	free(shape);
+}
+
+/* Is this border side on the outside edge of the window? */
+static int
+server_client_outer_border(struct window *w, const char *side, int px, int py)
+{
+	if (strcmp(side, "Left") == 0)
+		return (px == 0);
+	if (strcmp(side, "Right") == 0)
+		return (px == (int)w->sx - 1);
+	if (strcmp(side, "Top") == 0)
+		return (py == 0);
+	return (py == (int)w->sy - 1);
+}
+
+/* Which border of a pane is a point on, if any? */
+static const char *
+server_client_pane_border_side(struct window_pane *wp,
+    struct window_pane *fwp, int px, int py, int separate)
+{
+	struct window	*w = wp->window;
+	int		 sb_w, sb_pad, bdr_top, bdr_bottom, bdr_left, bdr_right;
+	int		 right_limit;
+
+	if (!window_pane_is_visible(fwp))
+		return (NULL);
+	if (window_pane_is_floating_and_unzoomed(fwp) &&
+	    window_pane_get_pane_lines(fwp) == PANE_LINES_NONE)
+		return (NULL);
+	if (window_pane_scrollbar_reserve(fwp)) {
+		sb_w = fwp->scrollbar_style.width;
+		sb_pad = fwp->scrollbar_style.pad;
+	} else {
+		sb_w = 0;
+		sb_pad = 0;
+	}
+	bdr_top = fwp->yoff - 1;
+	bdr_bottom = fwp->yoff + fwp->sy;
+	bdr_left = fwp->xoff - 1;
+	if (w->sb_pos == PANE_SCROLLBARS_LEFT) {
+		bdr_left -= sb_pad + sb_w;
+		bdr_right = fwp->xoff + fwp->sx;
+	} else {
+		/* PANE_SCROLLBARS_RIGHT or none. */
+		bdr_right = fwp->xoff + fwp->sx + sb_pad + sb_w;
+	}
+	if (py >= fwp->yoff - 1 && py <= fwp->yoff + (int)fwp->sy) {
+		if (px == bdr_right)
+			return ("Right");
+		/* Also check left border. */
+		if ((window_pane_is_floating_and_unzoomed(wp) || separate) &&
+		    px == bdr_left) {
+			return ("Left");
+		}
+	}
+
+	/* Include the scrollbar in floating pane borders. */
+	if (window_pane_is_floating_and_unzoomed(fwp))
+		right_limit = bdr_right;
+	else
+		right_limit = fwp->xoff + fwp->sx;
+	if (px >= bdr_left && px <= right_limit) {
+		/* Cells beside floating bottom corners also resize. */
+		if (py == bdr_bottom &&
+		    window_pane_is_floating_and_unzoomed(fwp)) {
+			if (px == bdr_left + 1)
+				return ("Left");
+			if (px == bdr_right - 1)
+				return ("Right");
+		}
+		if (py == bdr_bottom)
+			return ("Bottom");
+		if (py == bdr_top)
+			return ("Top");
+	}
+	return (NULL);
+}
+
 /* Is the mouse inside a pane? */
 static enum key_code_mouse_location
 server_client_check_mouse_in_pane(struct window_pane *wp, int px, int py,
-    u_int *sl_mpos)
+    u_int *sl_mpos, const char **side)
 {
 	struct window		*w = wp->window;
-	struct window_pane	*fwp;
+	struct window_pane	*fwp, *bwp;
+	struct style_range	*sr;
 	int			 pane_status, sb_w, sb_pad, separate;
 	int			 pane_status_line, sl_top, sl_bottom;
-	int			 bdr_bottom, bdr_top, bdr_left, bdr_right;
+	int			 bdr_left, has_border;
 	int			 sb_start, sb_end, sb_overlay;
 
 	pane_status = window_pane_get_pane_status(wp);
 	sb_overlay = window_pane_scrollbar_overlay(wp);
 	separate = window_border_type_is_separate(w);
+	has_border = separate;
+	if (window_pane_is_floating_and_unzoomed(wp) &&
+	    window_pane_get_pane_lines(wp) != PANE_LINES_NONE)
+		has_border = 1;
 
 	if (window_pane_scrollbar_visible(wp)) {
 		sb_w = wp->scrollbar_style.width;
@@ -736,71 +1008,62 @@ server_client_check_mouse_in_pane(struct window_pane *wp, int px, int py,
 				return (KEYC_MOUSE_LOCATION_SCROLLBAR_SLIDER);
 			} else /* py > sl_bottom */
 				return (KEYC_MOUSE_LOCATION_SCROLLBAR_DOWN);
-		} else if ((separate || (window_pane_is_floating(wp) &&
-		    window_pane_get_pane_lines(wp) != PANE_LINES_NONE)) &&
+		} else if (has_border &&
 		    (px == bdr_left ||
 		    py == wp->yoff - 1 ||
 		    py == wp->yoff + (int)wp->sy)) {
 			/* Floating or separate left, bottom or top border. */
-			return (KEYC_MOUSE_LOCATION_BORDER);
+			if (px == bdr_left)
+				*side = "Left";
+			else if (py == wp->yoff - 1)
+				*side = "Top";
+			else
+				*side = "Bottom";
+			if (!window_pane_is_floating_and_unzoomed(wp) &&
+			    server_client_outer_border(w, *side, px, py))
+				*side = NULL;
+			goto border;
 		} else {
 			/* Must be inside the pane. */
 			return (KEYC_MOUSE_LOCATION_PANE);
 		}
 	} else {
-		/* Try the pane borders. */
+		/* Try the pane borders, this pane first. */
+		bwp = wp;
+		*side = server_client_pane_border_side(wp, wp, px, py,
+		    separate);
 		TAILQ_FOREACH(fwp, &w->panes, entry) {
-			if (!window_pane_is_visible(fwp))
-				continue;
-			if (window_pane_is_floating(fwp) &&
-			    window_pane_get_pane_lines(fwp) == PANE_LINES_NONE)
-				continue;
-			if (window_pane_scrollbar_reserve(fwp)) {
-				sb_w = fwp->scrollbar_style.width;
-				sb_pad = fwp->scrollbar_style.pad;
-			} else {
-				sb_w = 0;
-				sb_pad = 0;
-			}
-			bdr_top = fwp->yoff - 1;
-			bdr_bottom = fwp->yoff + fwp->sy;
-			bdr_left = fwp->xoff - 1;
-			if (w->sb_pos == PANE_SCROLLBARS_LEFT) {
-				bdr_left -= sb_pad + sb_w;
-				bdr_right = fwp->xoff + fwp->sx;
-			} else {
-				/* PANE_SCROLLBARS_RIGHT or none. */
-				bdr_right = fwp->xoff + fwp->sx + sb_pad + sb_w;
-			}
-			if (py >= fwp->yoff - 1 &&
-			    py <= fwp->yoff + (int)fwp->sy) {
-				if (px == bdr_right)
-					break;
-				if (window_pane_is_floating(wp) || separate) {
-					/* Also check left border. */
-					if (px == bdr_left)
-						break;
-				}
-			}
-			if (px >= bdr_left && px <= fwp->xoff + (int)fwp->sx) {
-				bdr_bottom = fwp->yoff + fwp->sy;
-				if (py == bdr_bottom)
-					break;
-				if (py == bdr_top)
-					break;
+			if (*side != NULL)
+				break;
+			if (fwp != wp) {
+				bwp = fwp;
+				*side = server_client_pane_border_side(wp, fwp,
+				    px, py, separate);
 			}
 		}
-		if (fwp != NULL)
-			return (KEYC_MOUSE_LOCATION_BORDER);
+		if (*side != NULL) {
+			/* Tiled borders on the edge cannot be dragged. */
+			if (!window_pane_is_floating_and_unzoomed(bwp) &&
+			    server_client_outer_border(w, *side, px, py))
+				*side = NULL;
+			goto border;
+		}
 	}
 	return (KEYC_MOUSE_LOCATION_NOWHERE);
+
+border:
+	log_debug("mouse on pane %%%u border", wp->id);
+	sr = window_pane_status_get_range(wp, px, py);
+	if (sr != NULL)
+		return (KEYC_MOUSE_LOCATION_CONTROL0 + sr->argument);
+	return (KEYC_MOUSE_LOCATION_BORDER);
 }
 
 /* Check for mouse events on the status lines. */
 static int
 server_client_check_mouse_status(struct client *c, struct mouse_event *m,
     enum key_code_type type, u_int x, u_int y,
-    enum key_code_mouse_location *loc)
+    enum key_code_mouse_location *loc, const char **side)
 {
 	struct tty			*tty = &c->tty;
 	struct winlink			*fwl;
@@ -808,20 +1071,19 @@ server_client_check_mouse_status(struct client *c, struct mouse_event *m,
 	struct session			*s = c->session, *fs;
 	struct style_range		*sr;
 	u_int				 n, sidey, separator;
-	int				 side = 0, mflag = tty->mouse_drag_flag;
+	int				 side_status = 0, mflag = tty->mouse_drag_flag;
 	enum key_code_mouse_location	 mloc = tty->mouse_drag_location;
 
 	*loc = KEYC_MOUSE_LOCATION_NOWHERE;
+	*side = NULL;
 
 	m->statusat = status_at_line(c);
 	m->statuslines = status_line_size(c);
 	m->sideat = status_side_at_column(c);
 	m->sidewidth = status_side_size(c);
 
-	if (mflag != 0 && mloc == KEYC_MOUSE_LOCATION_SIDE_STATUS_BORDER) {
-		*loc = KEYC_MOUSE_LOCATION_SIDE_STATUS_BORDER;
-		return (0);
-	}
+	if (mflag != 0 && mloc == KEYC_MOUSE_LOCATION_SIDE_STATUS_BORDER)
+		goto side_border;
 
 	if (m->statusat != -1 &&
 	    y >= (u_int)m->statusat &&
@@ -843,25 +1105,24 @@ server_client_check_mouse_status(struct client *c, struct mouse_event *m,
 		if (separator == 0)
 			separator = m->sidewidth - 1;
 		if (m->sidewidth > 1 && x == separator) {
-			*loc = KEYC_MOUSE_LOCATION_SIDE_STATUS_BORDER;
 			if (type == KEYC_TYPE_MOUSEDRAG && mflag == 0)
 				tty->mouse_drag_status = 1;
-			return (0);
+			goto side_border;
 		}
-		side = 1;
+		side_status = 1;
 		sr = status_side_get_range(c, x - m->sideat, y - sidey);
 	}
 	if (type == KEYC_TYPE_MOUSEDRAG && mflag == 0)
 		tty->mouse_drag_status = 1;
 	if (sr == NULL) {
-		if (side)
+		if (side_status)
 			*loc = KEYC_MOUSE_LOCATION_SIDE_STATUS_DEFAULT;
 		else
 			*loc = KEYC_MOUSE_LOCATION_STATUS_DEFAULT;
 		return (0);
 	}
 
-	if (side)
+	if (side_status)
 		*loc = KEYC_MOUSE_LOCATION_SIDE_STATUS;
 	else
 		*loc = KEYC_MOUSE_LOCATION_STATUS;
@@ -870,14 +1131,14 @@ server_client_check_mouse_status(struct client *c, struct mouse_event *m,
 		return (-1);
 	case STYLE_RANGE_LEFT:
 		log_debug("mouse range: left");
-		if (side)
+		if (side_status)
 			*loc = KEYC_MOUSE_LOCATION_SIDE_STATUS_LEFT;
 		else
 			*loc = KEYC_MOUSE_LOCATION_STATUS_LEFT;
 		break;
 	case STYLE_RANGE_RIGHT:
 		log_debug("mouse range: right");
-		if (side)
+		if (side_status)
 			*loc = KEYC_MOUSE_LOCATION_SIDE_STATUS_RIGHT;
 		else
 			*loc = KEYC_MOUSE_LOCATION_STATUS_RIGHT;
@@ -912,12 +1173,20 @@ server_client_check_mouse_status(struct client *c, struct mouse_event *m,
 	case STYLE_RANGE_CONTROL:
 		n = sr->argument; /* parsing keeps this < 10 */
 		log_debug("mouse range: control %u", n);
-		if (side)
+		if (side_status)
 			*loc = KEYC_MOUSE_LOCATION_SIDE_STATUS_CONTROL0 + n;
 		else
 			*loc = KEYC_MOUSE_LOCATION_CONTROL0 + n;
 		break;
 	}
+	return (0);
+
+side_border:
+	*loc = KEYC_MOUSE_LOCATION_SIDE_STATUS_BORDER;
+	if (m->sideat == 0)
+		*side = "Right";
+	else
+		*side = "Left";
 	return (0);
 
 not_on_status:
@@ -927,6 +1196,103 @@ not_on_status:
 	return (0);
 }
 
+/* Convert terminal position to window position. */
+static int
+server_client_mouse_window_pos(struct client *c, struct mouse_event *m, u_int x,
+    u_int y, u_int *px, u_int *py)
+{
+	u_int	sx, sy;
+
+	if (m->sideat == 0 && x >= m->sidewidth)
+		x -= m->sidewidth;
+	else if (m->sideat > 0 && x >= (u_int)m->sideat)
+		x = m->sideat - 1;
+	if (m->statusat == 0 && y >= m->statuslines)
+		y -= m->statuslines;
+	else if (m->statusat > 0 && y >= (u_int)m->statusat)
+		y = m->statusat - 1;
+
+	tty_window_offset(&c->tty, &m->ox, &m->oy, &sx, &sy);
+	log_debug("mouse window @%u at %u,%u (%ux%u)",
+	    c->session->curw->window->id, m->ox, m->oy, sx, sy);
+	if (x > sx || y > sy)
+		return (-1);
+	*px = x + m->ox;
+	*py = y + m->oy;
+	return (0);
+}
+
+/* Update the pointer for a mouse position. */
+static void
+server_client_update_pointer_at(struct client *c, struct mouse_event *m,
+    enum key_code_type type)
+{
+	struct window			*w = c->session->curw->window;
+	struct window_pane		*wp = NULL;
+	struct mouse_event		 hover;
+	enum key_code_mouse_location	 loc;
+	u_int				 px, py, sl_mpos;
+	const char			*side;
+
+	memcpy(&hover, m, sizeof hover);
+	if (server_client_check_mouse_status(c, &hover, type, m->x, m->y,
+	    &loc, &side) == 0 && loc == KEYC_MOUSE_LOCATION_NOWHERE) {
+		if (server_client_mouse_window_pos(c, &hover, m->x, m->y,
+		    &px, &py) == 0)
+			wp = window_get_active_at(w, px, py);
+		if (wp == NULL)
+			loc = KEYC_MOUSE_LOCATION_EMPTY;
+		else {
+			loc = server_client_check_mouse_in_pane(wp, px, py,
+			    &sl_mpos, &side);
+		}
+	}
+	if (wp == NULL && w->modal != NULL) {
+		loc = KEYC_MOUSE_LOCATION_EMPTY;
+		side = NULL;
+	}
+	server_client_update_pointer(c, &hover, type, loc, wp, side);
+}
+
+/* Refresh the pointer after a pane mode changes. */
+static void
+server_client_update_pointer_mode(struct client *c)
+{
+	struct tty		*tty = &c->tty;
+	struct window		*w = c->session->curw->window;
+	struct mouse_event	 m = { 0 };
+
+	if (c->flags & (CLIENT_UNATTACHEDFLAGS|CLIENT_READONLY))
+		return;
+	if (!(tty->flags & TTY_STARTED))
+		return;
+	if (w->menu != NULL || tty->mouse_drag_flag != 0)
+		return;
+	if (tty->mouse_last_modifiers == -1)
+		return;
+
+	m.x = tty->mouse_last_x;
+	m.y = tty->mouse_last_y;
+	m.b = tty->mouse_last_modifiers;
+	m.sgr_type = ' ';
+	server_client_update_pointer_at(c, &m, KEYC_TYPE_MOUSEMOVE);
+}
+
+/* Is this a mouse move event? */
+static int
+server_client_is_mouse_move(struct mouse_event *m)
+{
+	if (m->sgr_type != ' ') {
+		if (!MOUSE_DRAG(m->sgr_b) || !MOUSE_RELEASE(m->sgr_b))
+			return (0);
+		return (1);
+	}
+
+	if (!MOUSE_DRAG(m->b) || !MOUSE_RELEASE(m->b) || !MOUSE_RELEASE(m->lb))
+		return (0);
+	return (1);
+}
+
 /* Check for mouse keys. */
 static key_code
 server_client_check_mouse(struct client *c, struct key_event *event)
@@ -934,16 +1300,16 @@ server_client_check_mouse(struct client *c, struct key_event *event)
 	struct mouse_event		*m = &event->m;
 	struct session			*s = c->session;
 	struct window			*w = s->curw->window;
-	struct window_pane		*wp, *lwp = NULL;
-	u_int				 x, y, sx, sy, px, py, n, sl_mpos = 0;
+	struct window_pane		*wp = NULL, *lwp = NULL;
+	u_int				 x, y, px, py, sl_mpos = 0;
 	u_int				 b, bn;
-	int				 ignore = 0;
-	int				 modal_drag = 0;
+	int				 ignore = 0, modal_drag = 0;
+	int				 have_pane_position = 0;
 	key_code			 key;
 	struct timeval			 tv;
-	struct style_range		*sr;
 	enum key_code_type		 type = KEYC_TYPE_NOTYPE;
 	enum key_code_mouse_location	 loc = KEYC_MOUSE_LOCATION_NOWHERE;
+	const char			*side;
 
 	log_debug("%s mouse %02x at %u,%u (last %u,%u) (%d)", c->name, m->b,
 	    m->x, m->y, m->lx, m->ly, c->tty.mouse_drag_flag);
@@ -961,13 +1327,7 @@ server_client_check_mouse(struct client *c, struct key_event *event)
 		x = m->x, y = m->y, b = m->b;
 		ignore = 1;
 		log_debug("double-click at %u,%u", x, y);
-	} else if ((m->sgr_type != ' ' &&
-	    MOUSE_DRAG(m->sgr_b) &&
-	    MOUSE_RELEASE(m->sgr_b)) ||
-	    (m->sgr_type == ' ' &&
-	    MOUSE_DRAG(m->b) &&
-	    MOUSE_RELEASE(m->b) &&
-	    MOUSE_RELEASE(m->lb))) {
+	} else if (server_client_is_mouse_move(m)) {
 		type = KEYC_TYPE_MOUSEMOVE;
 		x = m->x, y = m->y, b = 0;
 		log_debug("move at %u,%u", x, y);
@@ -1032,10 +1392,14 @@ have_event:
 	m->wp = -1;
 	m->ignore = ignore;
 
-	if (server_client_check_mouse_status(c, m, type, x, y, &loc) != 0)
+	if (server_client_check_mouse_status(c, m, type, x, y,
+	    &loc, &side) != 0) {
+		if (w->modal != NULL)
+			goto outside;
 		return (KEYC_UNKNOWN);
+	}
 	if (w->modal != NULL && loc != KEYC_MOUSE_LOCATION_NOWHERE)
-		return (KEYC_UNKNOWN);
+		goto outside;
 
 	/*
 	 * Not on status line. Adjust position and check for border, pane, or
@@ -1048,28 +1412,11 @@ have_event:
 			m->w = lwp->window->id;
 		}
 	} else if (loc == KEYC_MOUSE_LOCATION_NOWHERE) {
-		if (m->sideat == 0 && x >= m->sidewidth)
-			px = x - m->sidewidth;
-		else if (m->sideat > 0 && x >= (u_int)m->sideat)
-			px = m->sideat - 1;
-		else
-			px = x;
-		if (m->statusat == 0 && y >= m->statuslines)
-			py = y - m->statuslines;
-		else if (m->statusat > 0 && y >= (u_int)m->statusat)
-			py = m->statusat - 1;
-		else
-			py = y;
-
-		tty_window_offset(&c->tty, &m->ox, &m->oy, &sx, &sy);
-		log_debug("mouse window @%u at %u,%u (%ux%u)", w->id, m->ox,
-		    m->oy, sx, sy);
-		if (px > sx || py > sy) {
+		if (server_client_mouse_window_pos(c, m, x, y, &px, &py) != 0) {
 			server_client_update_scrollbar_hover(c, type, -1, -1);
-			return (KEYC_UNKNOWN);
+			goto outside;
 		}
-		px = px + m->ox;
-		py = py + m->oy;
+		have_pane_position = 1;
 		if (w->modal != NULL &&
 		    !window_pane_contains(w->modal, px, py)) {
 			if (lwp == w->modal &&
@@ -1095,7 +1442,7 @@ have_event:
 				    type == KEYC_TYPE_SECONDCLICK ||
 				    type == KEYC_TYPE_TRIPLECLICK))
 					server_kill_pane(w->modal);
-				return (KEYC_UNKNOWN);
+				goto outside;
 			}
 		}
 		server_client_update_scrollbar_hover(c, type, px, py);
@@ -1116,18 +1463,11 @@ have_event:
 		} else {
 			if (!modal_drag) {
 				loc = server_client_check_mouse_in_pane(wp, px,
-				    py, &sl_mpos);
+				    py, &sl_mpos, &side);
 			}
 			if (loc == KEYC_MOUSE_LOCATION_PANE) {
 				log_debug("mouse %u,%u on pane %%%u", x, y,
 				    wp->id);
-			} else if (loc == KEYC_MOUSE_LOCATION_BORDER) {
-				sr = window_pane_status_get_range(wp, px, py);
-				if (sr != NULL) {
-					n = sr->argument;
-					loc = KEYC_MOUSE_LOCATION_CONTROL0 + n;
-				}
-				log_debug("mouse on pane %%%u border", wp->id);
 			} else if (loc == KEYC_MOUSE_LOCATION_SCROLLBAR_UP ||
 			    loc == KEYC_MOUSE_LOCATION_SCROLLBAR_SLIDER ||
 			    loc == KEYC_MOUSE_LOCATION_SCROLLBAR_DOWN) {
@@ -1139,6 +1479,12 @@ have_event:
 		}
 	} else
 		server_client_update_scrollbar_hover(c, type, -1, -1);
+
+	if (c->tty.mouse_drag_flag == 0 &&
+	    (type == KEYC_TYPE_MOUSEMOVE ||
+	    type == KEYC_TYPE_MOUSEUP ||
+	    type == KEYC_TYPE_MOUSEDRAG))
+		server_client_update_pointer(c, m, type, loc, wp, side);
 
 	/* Reset click type or add a click timer if needed. */
 	if (type == KEYC_TYPE_MOUSEDOWN ||
@@ -1187,10 +1533,12 @@ have_event:
 		 * End a mouse drag by passing a MouseDragEnd key corresponding
 		 * to the button that started the drag.
 		 */
-		type = KEYC_TYPE_MOUSEDRAGEND;
 		c->tty.mouse_drag_flag = 0;
 		c->tty.mouse_slider_mpos = -1;
 		c->tty.mouse_last_pane = -1;
+		if (type == KEYC_TYPE_MOUSEUP || type == KEYC_TYPE_MOUSEMOVE)
+			server_client_update_pointer_at(c, m, type);
+		type = KEYC_TYPE_MOUSEDRAGEND;
 	}
 
 	/* Convert to a key binding. */
@@ -1199,7 +1547,7 @@ have_event:
 		if (wp != NULL &&
 		    wp != w->active &&
 		    options_get_number(s->options, "focus-follows-mouse")) {
-			window_redraw_active_switch(w, wp);
+			window_redraw_active_switch(w, wp, 0);
 			window_set_active_pane(w, wp, 1);
 			server_redraw_window_borders(w);
 			server_status_window(w);
@@ -1220,7 +1568,7 @@ have_event:
 			if (c->tty.mouse_drag_status) {
 				c->tty.mouse_drag_x = x;
 				c->tty.mouse_drag_y = y;
-			} else {
+			} else if (have_pane_position) {
 				c->tty.mouse_drag_x = px;
 				c->tty.mouse_drag_y = py;
 			}
@@ -1228,8 +1576,10 @@ have_event:
 		c->tty.mouse_drag_flag = MOUSE_BUTTONS(b) + 1;
 
 		/* Change the pane if the drag did not start on status line. */
-		if (!c->tty.mouse_drag_status && lwp == NULL) {
-			lwp = wp = window_get_active_at(w, px, py);
+		if (!c->tty.mouse_drag_status &&
+		    have_pane_position &&
+		    lwp == NULL) {
+			wp = window_get_active_at(w, px, py);
 			if (wp != NULL)
 				c->tty.mouse_last_pane = wp->id;
 		}
@@ -1281,9 +1631,15 @@ have_event:
 	if (b & MOUSE_MASK_SHIFT)
 		key |= KEYC_SHIFT;
 
-	if (log_get_level() != 0)
-		log_debug("mouse key is %s", key_string_lookup_key (key, 1));
+	log_debug("mouse key is %s", key_string_lookup_key (key, 1));
 	return (key);
+
+outside:
+	if (type == KEYC_TYPE_MOUSEMOVE || type == KEYC_TYPE_MOUSEUP) {
+		server_client_update_pointer(c, m, type,
+		    KEYC_MOUSE_LOCATION_EMPTY, NULL, NULL);
+	}
+	return (KEYC_UNKNOWN);
 }
 
 /* Update client theme colours from server options. */
@@ -1349,24 +1705,29 @@ server_client_update_theme_colours(struct client *c)
 	}
 }
 
-/* Is this a bracket paste key? */
-static int
-server_client_is_bracket_paste(struct client *c, key_code key)
+/* Write paste data to the pane, escaping control characters. */
+static void
+server_client_paste(struct window_pane *wp, struct key_event *event)
 {
-	if ((key & KEYC_MASK_KEY) == KEYC_PASTE_START) {
-		c->flags |= CLIENT_BRACKETPASTING;
-		c->paste_time = current_time;
-		log_debug("%s: bracket paste on", c->name);
-		return (0);
+	char	*cp, *end, ch;
+	size_t	 i;
+
+	/* Leave bracketed paste markers intact. */
+	if (KEYC_IS_PASTE(event->key)) {
+		window_pane_paste(wp, event->key, event->buf, event->len);
+		return;
 	}
 
-	if ((key & KEYC_MASK_KEY) == KEYC_PASTE_END) {
-		c->flags &= ~CLIENT_BRACKETPASTING;
-		log_debug("%s: bracket paste off", c->name);
-		return (0);
+	cp = end = xreallocarray(NULL, event->len + 1, 4);
+	for (i = 0; i < event->len; i++) {
+		ch = event->buf[i];
+		if (ch & 0x80)
+			*end++ = ch;
+		else
+			end = vis(end, ch, VIS_SAFE|VIS_NOSLASH, 0);
 	}
-
-	return !!(c->flags & CLIENT_BRACKETPASTING);
+	window_pane_paste(wp, event->key, cp, end - cp);
+	free(cp);
 }
 
 /* Is this fast enough to probably be a paste? */
@@ -1375,9 +1736,9 @@ server_client_is_assume_paste(struct client *c)
 {
 	struct session	*s = c->session;
 	struct timeval	 tv;
-	int		 t;
+	long long	 t;
 
-	if (c->flags & CLIENT_BRACKETPASTING)
+	if (c->flags & CLIENT_BRACKETPASTE)
 		return (0);
 	if ((t = options_get_number(s->options, "assume-paste-time")) == 0)
 		return (0);
@@ -1386,15 +1747,15 @@ server_client_is_assume_paste(struct client *c)
 
 	timersub(&c->activity_time, &c->last_activity_time, &tv);
 	if (tv.tv_sec == 0 && tv.tv_usec < t * 1000) {
-		if (c->flags & CLIENT_ASSUMEPASTING)
+		if (c->flags & CLIENT_ASSUMEPASTE)
 			return (1);
-		c->flags |= CLIENT_ASSUMEPASTING;
+		c->flags |= CLIENT_ASSUMEPASTE;
 		c->paste_time = current_time;
 		log_debug("%s: assume paste on", c->name);
 		return (0);
 	}
-	if (c->flags & CLIENT_ASSUMEPASTING) {
-		c->flags &= ~CLIENT_ASSUMEPASTING;
+	if (c->flags & CLIENT_ASSUMEPASTE) {
+		c->flags &= ~CLIENT_ASSUMEPASTE;
 		log_debug("%s: assume paste off", c->name);
 	}
 	return (0);
@@ -1505,6 +1866,23 @@ server_client_key_callback(struct cmdq_item *item, void *data)
 		fatal("gettimeofday failed");
 	session_update_activity(s, &c->activity_time);
 
+	/*
+	 * Write paste keys without looking at key bindings. A paste cancels the
+	 * prefix and key repeat, as a key with no binding does.
+	 */
+	if (key & KEYC_PASTE) {
+		if (!server_client_is_default_key_table(c, c->keytable) ||
+		    (c->flags & CLIENT_REPEAT)) {
+			server_client_set_key_table(c, NULL);
+			c->flags &= ~CLIENT_REPEAT;
+			server_status_client(c);
+		}
+		wp = wl->window->active;
+		if (wp != NULL && (~c->flags & CLIENT_READONLY))
+			server_client_paste(wp, event);
+		goto out;
+	}
+
 	/* Check for mouse keys. */
 	m->valid = 0;
 	if (key == KEYC_MOUSE || key == KEYC_DOUBLECLICK) {
@@ -1538,17 +1916,19 @@ server_client_key_callback(struct cmdq_item *item, void *data)
 	if (KEYC_IS_MOUSE(key) && !options_get_number(s->options, "mouse"))
 		goto forward_key;
 
-	/* Forward if bracket pasting. */
-	if (server_client_is_bracket_paste (c, key))
-		goto paste_key;
-
 	/* Treat everything as a regular key when pasting is detected. */
 	if (!KEYC_IS_MOUSE(key) &&
+	    (key & KEYC_MASK_KEY) != KEYC_PASTE_START &&
 	    key != KEYC_FOCUS_IN &&
 	    key != KEYC_FOCUS_OUT &&
 	    (~key & KEYC_SENT) &&
-	    server_client_is_assume_paste(c))
-		goto paste_key;
+	    server_client_is_assume_paste(c)) {
+		if (wp != NULL &&
+		    (~c->flags & CLIENT_READONLY) &&
+		    event->buf != NULL)
+			window_pane_paste(wp, key, event->buf, event->len);
+		goto out;
+	}
 
 	/* Forward keys directly if this pane is capturing all keys. */
 	if (wp != NULL &&
@@ -1677,20 +2057,13 @@ try_again:
 		goto out;
 	}
 
-	/*
-	 * No match, try the ANY key.
-	 */
+	/* No match, try the ANY key, unless this is a mouse move. */
+	if (KEYC_IS_TYPE(key, KEYC_TYPE_MOUSEMOVE))
+		goto forward_key;
 	if (key0 != KEYC_ANY) {
 		key0 = KEYC_ANY;
 		goto try_again;
 	}
-
-	/*
-	 * Binding movement keys is useless since we only turn them on when the
-	 * application requests, so don't let them exit the prefix table.
-	 */
-	if (KEYC_IS_TYPE(key, KEYC_TYPE_MOUSEMOVE))
-		goto forward_key;
 
 	/*
 	 * No match in this table. If not in the root table or if repeating
@@ -1720,20 +2093,12 @@ try_again:
 	}
 
 forward_key:
-	if (server_client_handle_dead_key(wp, key))
-		goto out;
 	if (c->flags & CLIENT_READONLY)
+		goto out;
+	if (server_client_handle_dead_key(wp, key))
 		goto out;
 	if (wp != NULL)
 		window_pane_key(wp, c, s, wl, key, m);
-	goto out;
-
-paste_key:
-	if (c->flags & CLIENT_READONLY)
-		goto out;
-	if (event->buf != NULL)
-		window_pane_paste(wp, key, event->buf, event->len);
-	key = KEYC_NONE;
 	goto out;
 
 out:
@@ -1802,116 +2167,134 @@ server_client_handle_key0(struct client *c, struct key_event *event,
 	struct mouse_event	*m = &event->m;
 	struct cmdq_item	*item;
 	struct window_pane	*wp;
-	key_code		 key;
+	key_code		 key = (event->key & ~KEYC_MASK_FLAGS);
 	enum key_event_delivery	 d = event->delivered;
+	int			 paste = !!(event->key & KEYC_PASTE);
 
 	/* A consumed key only needs to be freed by the callback. */
 	if (check && d == KEY_EVENT_CONSUMED)
 		return (0);
 
-	/* Check the client is good to accept input. */
+	/* Check the client can accept input. */
 	if (s == NULL || (c->flags & CLIENT_UNATTACHEDFLAGS))
 		return (0);
 
-	if (event->key == KEYC_REPORT_LIGHT_THEME) {
+	/* Accept theme reports even from read-only clients. */
+	if (key == KEYC_REPORT_LIGHT_THEME) {
 		server_client_report_theme(c, THEME_LIGHT);
 		return (0);
 	}
-	if (event->key == KEYC_REPORT_DARK_THEME) {
+	if (key == KEYC_REPORT_DARK_THEME) {
 		server_client_report_theme(c, THEME_DARK);
 		return (0);
 	}
 
-	/*
-	 * Dead panes waiting for a key, modal cancel keys, panes capturing all
-	 * keys and the command prompt are special cases. The queue might be
-	 * blocked so they need to be processed immediately rather than queued.
-	 */
-	if (~c->flags & CLIENT_READONLY) {
-		if (c->message_string != NULL) {
-			if (c->message_ignore_keys)
-				return (0);
-			status_message_clear(c);
-		}
+	/* Read-only clients may still use key bindings. */
+	if (c->flags & CLIENT_READONLY)
+		goto write;
 
-		wp = s->curw->window->active;
-		if (server_client_handle_dead_key(wp, event->key))
+	/* Mouse motion alone should not dismiss a status message. */
+	if (c->message_string != NULL &&
+	    (key != KEYC_MOUSE || !server_client_is_mouse_move(m))) {
+		if (c->message_ignore_keys)
 			return (0);
-		if (wp != NULL &&
-		    wp == wp->window->modal &&
-		    (wp->flags & PANE_CLOSEONCANCEL) &&
-		    (event->key == '\033' || event->key == ('c'|KEYC_CTRL))) {
-			server_kill_pane(wp);
-			return (0);
-		}
-		if (wp != NULL &&
-		    (wp->flags & PANE_CAPTUREALLKEYS) &&
-		    (~wp->flags & PANE_EXITED) &&
-		    TAILQ_EMPTY(&wp->modes) &&
-		    (!KEYC_IS_MOUSE(event->key) || wp->wait_item != NULL)) {
-			key = event->key;
-			if (KEYC_IS_MOUSE(key)) {
-				key = server_client_check_mouse(c, event);
-				if (key == KEYC_UNKNOWN ||
-				    (u_int)m->wp != wp->id)
-					return (0);
-				m->valid = 1;
-				m->key = key;
-			}
-			window_pane_key(wp, c, s, s->curw, key, m);
-			return (0);
-		}
+		status_message_clear(c);
+	}
 
-		if (server_client_handle_menu_key(c, event))
-			return (0);
-		if (d == KEY_EVENT_NOT_OFFERED && c->prompt != NULL) {
-			switch (status_prompt_key(c, event->key, &event->m)) {
-			case PROMPT_KEY_HANDLED:
-			case PROMPT_KEY_CLOSE:
-				return (0);
-			case PROMPT_KEY_NOT_HANDLED:
-			case PROMPT_KEY_MOVE:
-				break;
-			}
-		}
+	/* Close a dead pane waiting for a key. */
+	wp = s->curw->window->active;
+	if (server_client_handle_dead_key(wp, key))
+		return (0);
 
-		wp = s->curw->window->active;
-		if (wp == NULL || !window_pane_has_prompt(wp)) {
-			TAILQ_FOREACH(wp, &s->curw->window->panes, entry) {
-				if (window_pane_has_prompt(wp) &&
-				    window_pane_is_visible(wp))
-					break;
-			}
+	/* Pasted keys must not close a modal pane. */
+	if (!paste &&
+	    wp != NULL &&
+	    wp == wp->window->modal &&
+	    (wp->flags & PANE_CLOSEONCANCEL) &&
+	    (key == '\033' || key == ('c'|KEYC_CTRL))) {
+		server_kill_pane(wp);
+		return (0);
+	}
+
+	/* Send captured keys directly since the queue may be waiting. */
+	if (wp != NULL &&
+	    (wp->flags & PANE_CAPTUREALLKEYS) &&
+	    (~wp->flags & PANE_EXITED) &&
+	    TAILQ_EMPTY(&wp->modes) &&
+	    (paste || !KEYC_IS_MOUSE(key) || wp->wait_item != NULL)) {
+		if (paste) {
+			server_client_paste(wp, event);
+			return (0);
 		}
-		if (d == KEY_EVENT_NOT_OFFERED &&
-		    wp != NULL &&
-		    window_pane_has_prompt(wp) &&
-		    window_pane_is_visible(wp)) {
-			switch (window_pane_prompt_key(wp, c, event->key,
-			    &event->m)) {
-			case PROMPT_KEY_HANDLED:
-			case PROMPT_KEY_CLOSE:
-			case PROMPT_KEY_MOVE:
+		key = event->key;
+		if (KEYC_IS_MOUSE(key)) {
+			key = server_client_check_mouse(c, event);
+			if (key == KEYC_UNKNOWN || (u_int)m->wp != wp->id)
 				return (0);
-			case PROMPT_KEY_NOT_HANDLED:
-				if (KEYC_IS_MOUSE(event->key))
-					return (0);
-				break;
-			}
+			m->valid = 1;
+			m->key = key;
+		}
+		window_pane_key(wp, c, s, s->curw, key, m);
+		return (0);
+	}
+
+	/* An open menu takes precedence over prompts. */
+	if (server_client_handle_menu_key(c, event))
+		return (0);
+
+	/* Offer each key to the status prompt only once. */
+	if (d == KEY_EVENT_NOT_OFFERED && c->prompt != NULL) {
+		switch (status_prompt_key(c, event->key, m)) {
+		case PROMPT_KEY_HANDLED:
+		case PROMPT_KEY_CLOSE:
+			return (0);
+		case PROMPT_KEY_NOT_HANDLED:
+		case PROMPT_KEY_MOVE:
+			break;
 		}
 	}
+
+	/* Prefer the active pane's prompt over other visible prompts. */
+	wp = s->curw->window->active;
+	if (wp == NULL || !window_pane_has_prompt(wp)) {
+		TAILQ_FOREACH(wp, &s->curw->window->panes, entry) {
+			if (window_pane_has_prompt(wp) &&
+			    window_pane_is_visible(wp))
+				break;
+		}
+	}
+
+	/* Offer the key to the pane prompt and consume any mouse event. */
+	if (d == KEY_EVENT_NOT_OFFERED &&
+	    wp != NULL &&
+	    window_pane_has_prompt(wp) &&
+	    window_pane_is_visible(wp)) {
+		switch (window_pane_prompt_key(wp, c, event->key, m)) {
+		case PROMPT_KEY_HANDLED:
+		case PROMPT_KEY_CLOSE:
+		case PROMPT_KEY_MOVE:
+			return (0);
+		case PROMPT_KEY_NOT_HANDLED:
+			if (KEYC_IS_MOUSE(key))
+				return (0);
+			break;
+		}
+	}
+
+write:
+	/* A key already on the queue keeps its place. */
 	if (check)
 		return (1);
 
-	/*
-	 * Queue after earlier commands. Mark injected keys too, so waiting
-	 * prompts can consume them.
-	 */
+	/* Mark all keys so waiting prompts can consume them. */
 	item = cmdq_get_callback(server_client_key_callback, event);
 	cmdq_add_flags(item, CMDQ_KEY);
+
+	/* Insert injected keys after the command that sent them. */
 	if (after != NULL) {
 		event->client = c;
 		c->references++;
+
 		item = cmdq_insert_after(after, item);
 		if (next != NULL)
 			*next = item;
@@ -1962,21 +2345,26 @@ server_client_handle_key_after(struct client *c, struct key_event *event,
 }
 
 /* Client functions that need to happen every loop. */
-void
+int
 server_client_loop(void)
 {
 	struct client			*c;
 	struct window			*w;
 	struct window_pane		*wp;
 	struct window_mode_entry	*wme;
+	int				 changed = 0;
 
 	/* Check for window resize. This is done before redrawing. */
 	RB_FOREACH(w, windows, &windows)
 		server_client_check_window_resize(w);
 
-	/* Notify modes that pane styles may have changed. */
+	/* Resize newly visible panes and notify modes of style changes. */
 	RB_FOREACH(w, windows, &windows) {
 		TAILQ_FOREACH(wp, &w->panes, entry) {
+			if ((wp->flags & PANE_RESIZEDEFERRED) &&
+			    window_pane_is_visible(wp)) {
+				layout_fix_panes(w, NULL);
+			}
 			if (wp->flags & PANE_STYLECHANGED) {
 				wme = TAILQ_FIRST(&wp->modes);
 				if (wme != NULL &&
@@ -1994,6 +2382,7 @@ server_client_loop(void)
 			server_client_check_redraw(c);
 			server_client_reset_state(c);
 		}
+		redraw_check_scene(c);
 	}
 
 	/*
@@ -2001,6 +2390,7 @@ server_client_loop(void)
 	 * redraws are preserved in client flags.
 	 */
 	RB_FOREACH(w, windows, &windows) {
+		w->flags &= ~WINDOW_UPDATEPOINTER;
 		TAILQ_FOREACH(wp, &w->panes, entry) {
 			if (wp->fd != -1) {
 				server_client_check_pane_resize(wp);
@@ -2014,11 +2404,15 @@ server_client_loop(void)
 		check_window_name(w);
 	}
 
-	/* Send theme updates. */
+	/* Send theme updates and check pane visibility. */
 	RB_FOREACH(w, windows, &windows) {
-		TAILQ_FOREACH(wp, &w->panes, entry)
+		TAILQ_FOREACH(wp, &w->panes, entry) {
 			window_pane_send_theme_update(wp);
+			if (window_pane_update_visible(wp))
+				changed = 1;
+		}
 	}
+	return (changed);
 }
 
 /* Check if window needs to be resized. */
@@ -2058,7 +2452,7 @@ server_client_check_pane_resize(struct window_pane *wp)
 	struct window_pane_resize	*r, *first, *last;
 	struct timeval			 tv = { .tv_usec = 250000 };
 
-	if (TAILQ_EMPTY(&wp->resize_queue))
+	if (TAILQ_EMPTY(&wp->resize_queue) || !window_pane_is_visible(wp))
 		return;
 
 	if (!event_initialized(&wp->resize_timer))
@@ -2216,13 +2610,13 @@ server_client_prompt_cursor(struct client *c, struct window_pane *wp, int *mode,
 	*mode &= ~MODE_CURSOR;
 
 	tty_window_offset(tty, &ox, &oy, &sx, &sy);
-	if (status_at_line(c) == 0)
+	if (options_get_number(c->session->options, "status-position") == 0)
 		py = wp->yoff;
 	else
 		py = wp->yoff + wp->sy - 1;
 	px = wp->xoff + wp->prompt_cx;
 	if (px < (int)ox || px > (int)(ox + sx) ||
-	    py < (int)oy || py > (int)(oy + sy))
+	    py < (int)oy || py >= (int)(oy + sy))
 		return (1);
 
 	*cx = px - ox;
@@ -2256,7 +2650,8 @@ server_client_reset_state(struct client *c)
 	struct window_pane	*wp = w->active, *loop;
 	struct screen		*s = NULL, prompt_screen;
 	struct options		*oo = c->session->options;
-	int			 mode = 0, cursor, flags, pane_mode = 0;
+	int			 mode = 0, cursor, flags, pending = 0;
+	int			 pointer = 0;
 	u_int			 cx = 0, cy = 0, ox, oy, sx, sy, prompt = 0;
 	u_int			 sb_w;
 	struct visible_ranges	*r;
@@ -2278,10 +2673,8 @@ server_client_reset_state(struct client *c)
 		s = c->status.active;
 	if (s != NULL)
 		mode = s->mode;
-	if (log_get_level() != 0) {
-		log_debug("%s: client %s mode %s", __func__, c->name,
-		    screen_mode_to_string(mode));
-	}
+	log_debug("%s: client %s mode %s", __func__, c->name,
+	    screen_mode_to_string(mode));
 
 	/* Reset region and margin. */
 	tty_region_off(tty);
@@ -2319,7 +2712,10 @@ server_client_reset_state(struct client *c)
 		}
 		if (!prompt) {
 			cursor = 0;
-			pane_mode = s->mode;
+			if ((s->mode & MODE_SYNC) ||
+			    s->write_start != s->write_end ||
+			    s->scroll_lines != 0)
+				pending = 1;
 
 			tty_window_offset(tty, &ox, &oy, &sx, &sy);
 			if (wp->xoff + (int)s->cx >= (int)ox &&
@@ -2359,7 +2755,7 @@ server_client_reset_state(struct client *c)
 		}
 	} else if (s == NULL)
 		mode &= ~MODE_CURSOR;
-	if (~pane_mode & MODE_SYNC) {
+	if (!pending) {
 		log_debug("%s: cursor to %u,%u", __func__, cx, cy);
 		tty_cursor(tty, cx, cy);
 	} else {
@@ -2370,10 +2766,11 @@ server_client_reset_state(struct client *c)
 
 	/*
 	 * Set mouse mode if requested. To support dragging, always use button
-	 * mode. For focus-follows-mouse, we need all-motion mode to receive
-	 * movement events.
+	 * mode. The focus-follows-mouse option needs all-motion mode, as does
+	 * changing the pointer shape.
 	 */
 	if (options_get_number(oo, "mouse")) {
+		pointer = server_client_can_set_pointer(c);
 		if (w->menu == NULL) {
 			mode &= ~ALL_MOUSE_MODES;
 			TAILQ_FOREACH(loop, &w->panes, entry) {
@@ -2382,11 +2779,16 @@ server_client_reset_state(struct client *c)
 			}
 		}
 		if (options_get_number(oo, "focus-follows-mouse") ||
+		    pointer ||
 		    w->sb == PANE_SCROLLBARS_MODAL ||
 		    w->sb == PANE_SCROLLBARS_AUTOHIDE)
 			mode |= MODE_MOUSE_ALL;
 		else if (~mode & MODE_MOUSE_ALL)
 			mode |= MODE_MOUSE_BUTTON;
+	}
+	if (!pointer) {
+		tty_reset_pointer(tty);
+		tty->mouse_last_modifiers = -1;
 	}
 
 	/* Clear bracketed paste mode if at the prompt. */
@@ -2395,6 +2797,8 @@ server_client_reset_state(struct client *c)
 
 	/* Set the terminal mode and reset attributes. */
 	tty_update_mode(tty, mode, s);
+	if (pointer && (w->flags & WINDOW_UPDATEPOINTER))
+		server_client_update_pointer_mode(c);
 	tty_reset(tty);
 
 	/* All writing must be done, send a sync end (if it was started). */
@@ -2683,6 +3087,7 @@ server_client_check_redraw(struct client *c)
 			server_client_set_path(c);
 		}
 		server_client_set_progress_bar(c);
+		server_client_set_program_status(c);
 		redraw_screen(c);
 		redraw_client_damage(c);
 	}
@@ -2764,6 +3169,32 @@ server_client_set_progress_bar(struct client *c)
 	tty_set_progress_bar(&c->tty, &c->progress_bar);
 }
 
+/* Set the outer terminal's program status from the active pane. */
+void
+server_client_set_program_status(struct client *c)
+{
+	struct session		*s = c->session;
+	struct window_pane	*wp = NULL;
+
+	if (s != NULL && s->curw != NULL)
+		wp = s->curw->window->active;
+	tty_set_program_status(&c->tty, wp);
+}
+
+/* Forward a status change to clients showing the pane as active. */
+void
+server_client_program_status_changed(struct window_pane *wp)
+{
+	struct client	*c;
+	struct session	*s;
+
+	TAILQ_FOREACH(c, &clients, entry) {
+		s = c->session;
+		if (s != NULL && s->curw != NULL && s->curw->window->active == wp)
+			tty_set_program_status(&c->tty, wp);
+	}
+}
+
 /* Dispatch message from client. */
 static void
 server_client_dispatch(struct imsg *imsg, void *arg)
@@ -2784,6 +3215,10 @@ server_client_dispatch(struct imsg *imsg, void *arg)
 	datalen = imsg->hdr.len - IMSG_HEADER_SIZE;
 
 	switch (imsg->hdr.type) {
+	case MSG_HELLO:
+		if (datalen != 0)
+			goto bad;
+		break;
 	case MSG_IDENTIFY_CLIENTPID:
 	case MSG_IDENTIFY_CWD:
 	case MSG_IDENTIFY_ENVIRON:
@@ -2916,7 +3351,7 @@ server_client_dispatch_command(struct client *c, struct imsg *imsg)
 	size_t			  len;
 	int			  argc = 0;
 	char			**argv, *cause;
-	struct cmdq_item	 *item;
+	struct cmdq_item	 *item, *new_item;
 	struct args_value	 *values;
 	struct cmd_parse_tree	 *tree;
 
@@ -2950,8 +3385,9 @@ server_client_dispatch_command(struct client *c, struct imsg *imsg)
 		item = cmd_invoke_get(tree, NULL, NULL);
 		cmd_parse_free(tree);
 	}
-	cmdq_append(c, item);
-	cmdq_append(c, cmdq_get_callback(server_client_command_done, NULL));
+	item = cmdq_append(c, item);
+	new_item = cmdq_get_callback(server_client_command_done, NULL);
+	cmdq_insert_after(item, new_item);
 
 	return (0);
 
@@ -3102,13 +3538,6 @@ server_client_dispatch_identify(struct client *c, struct imsg *imsg)
 	}
 	if (c->flags & (CLIENT_CONTROL|CLIENT_TERMINAL))
 		events_fire_client("client-created", c);
-
-	/* If pasting has taken too long, turn it off. */
-	if (c->flags & (CLIENT_BRACKETPASTING|CLIENT_ASSUMEPASTING) &&
-	    current_time - c->paste_time > CLIENT_PASTE_TIME_LIMIT) {
-		log_debug("%s: paste time limit exceeded", c->name);
-		c->flags &= ~(CLIENT_BRACKETPASTING|CLIENT_ASSUMEPASTING);
-	}
 
 	/*
 	 * If this is the first client, load configuration files. Any later
@@ -3286,8 +3715,8 @@ server_client_print(struct client *c, int parse, struct evbuffer *evb)
 	void				*data = EVBUFFER_DATA(evb);
 	size_t				 size = EVBUFFER_LENGTH(evb);
 	struct window_pane		*wp;
-	struct window_mode_entry	*wme;
 	char				*sanitized, *msg, *line, empty = '\0';
+	int				 r;
 
 	if (!parse) {
 		utf8_stravisx(&msg, data, size,
@@ -3297,8 +3726,10 @@ server_client_print(struct client *c, int parse, struct evbuffer *evb)
 			msg = &empty;
 		else {
 			msg = EVBUFFER_DATA(evb);
-			if (msg[size - 1] != '\0')
+			if (msg[size - 1] != '\0') {
 				evbuffer_add(evb, "", 1);
+				msg = EVBUFFER_DATA(evb);
+			}
 		}
 	}
 	log_debug("%s: %s", __func__, msg);
@@ -3322,12 +3753,11 @@ server_client_print(struct client *c, int parse, struct evbuffer *evb)
 		}
 		goto out;
 	}
-
 	wp = c->session->curw->window->active;
-	wme = TAILQ_FIRST(&wp->modes);
-	if (wme == NULL || wme->mode != &window_view_mode)
-		window_pane_set_mode(wp, NULL, &window_view_mode, NULL, NULL,
-		    NULL);
+
+	r = window_pane_set_mode(wp, NULL, &window_view_mode, NULL, NULL, NULL);
+	if (r == -1)
+		goto out;
 	if (parse) {
 		do {
 			line = evbuffer_readln(evb, NULL, EVBUFFER_EOL_LF);

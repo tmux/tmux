@@ -45,7 +45,7 @@ struct cmd_parse_input {
 #define CMD_PARSE_PARSEONLY 0x2
 #define CMD_PARSE_NOALIAS 0x4
 #define CMD_PARSE_VERBOSE 0x8
-#define CMD_PARSE_ONEGROUP 0x10
+#define CMD_PARSE_ONESEQUENCE 0x10
 
 	const char		*file;
 	u_int			 line;
@@ -73,6 +73,7 @@ enum cmd_parse_node_type {
 
 #define CMD_PARSE_PRINT_MULTILINE 0x1
 #define CMD_PARSE_PRINT_RAW 0x2
+#define CMD_PARSE_PRINT_ARGUMENTS 0x4
 
 struct cmd_parse_tree	*cmd_parse_from_file(FILE *, struct cmd_parse_input *,
 			    char **);

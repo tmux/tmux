@@ -48,6 +48,7 @@
 #include <assert.h>
 #include <fcntl.h>
 #include <stddef.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/wait.h>
 
@@ -135,6 +136,7 @@ session_cmds_fuzzer_pane(struct window *w)
 
 	wp = window_add_pane(w, NULL, 0, 0);
 	wp->ictx = input_init(wp, NULL);
+	wp->shell = xstrdup("/bin/false");
 	wp->fd = open("/dev/null", O_WRONLY);
 	if (wp->fd == -1)
 		errx(1, "open(\"/dev/null\") failed");
@@ -150,11 +152,13 @@ LLVMFuzzerTestOneInput(const u_char *data, size_t size)
 	struct session		*s1, *s2, *s, *snext;
 	struct window		*w[3];
 	struct window_pane	*host, *wp1, *wp2;
+	u_int			 host_id, wp1_id, wp2_id;
 	struct winlink		*wl;
 	struct paste_buffer	*pb;
 	struct cmd_find_state	 fs;
 	struct cmdq_state	*state;
 	struct cmd_parse_input	 pi;
+	struct cmd_parse_tree	*tree;
 	char			*cmd, *cause = NULL;
 
 	if (size == 0 || size > FUZZER_MAXLEN)
@@ -186,6 +190,9 @@ LLVMFuzzerTestOneInput(const u_char *data, size_t size)
 	host = session_cmds_fuzzer_pane(w[0]);
 	wp1 = session_cmds_fuzzer_pane(w[1]);
 	wp2 = session_cmds_fuzzer_pane(w[2]);
+	host_id = host->id;
+	wp1_id = wp1->id;
+	wp2_id = wp2->id;
 	layout_init(w[0], host);
 	layout_init(w[1], wp1);
 	layout_init(w[2], wp2);
@@ -211,9 +218,13 @@ LLVMFuzzerTestOneInput(const u_char *data, size_t size)
 	memset(&pi, 0, sizeof pi);
 	pi.flags = CMD_PARSE_QUIET;
 	state = cmdq_new_state(&fs, NULL, 0);
-	cmd_parse_and_append(cmd, &pi, NULL, state, &cause);
-	if (cause != NULL)
+	tree = cmd_parse_from_string(cmd, &pi, &cause);
+	if (tree == NULL)
 		free(cause);
+	else {
+		cmdq_append(NULL, cmd_invoke_get(tree, state, NULL));
+		cmd_parse_free(tree);
+	}
 	cmdq_free_state(state);
 
 	/* Run the queue and pump the event loop. */
@@ -227,9 +238,15 @@ LLVMFuzzerTestOneInput(const u_char *data, size_t size)
 	/* Tear the state down the way the server would: every session
 	 * (including ones the commands created), every paste buffer, every
 	 * pane mode, and all spawned children. */
-	window_pane_reset_mode_all(host);
-	window_pane_reset_mode_all(wp1);
-	window_pane_reset_mode_all(wp2);
+	host = window_pane_find_by_id(host_id);
+	if (host != NULL)
+		window_pane_reset_mode_all(host);
+	wp1 = window_pane_find_by_id(wp1_id);
+	if (wp1 != NULL)
+		window_pane_reset_mode_all(wp1);
+	wp2 = window_pane_find_by_id(wp2_id);
+	if (wp2 != NULL)
+		window_pane_reset_mode_all(wp2);
 
 	s = RB_MIN(sessions, &sessions);
 	while (s != NULL) {
@@ -273,6 +290,7 @@ LLVMFuzzerInitialize(__unused int *argc, __unused char ***argv)
 	global_options = options_create(NULL);
 	global_s_options = options_create(NULL);
 	global_w_options = options_create(NULL);
+	TAILQ_INIT(&message_log);
 	for (oe = options_table; oe->name != NULL; oe++) {
 		if (oe->scope & OPTIONS_TABLE_SERVER)
 			options_default(global_options, oe);

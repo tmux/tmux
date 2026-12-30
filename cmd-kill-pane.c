@@ -1,4 +1,4 @@
-/* $OpenBSD: cmd-kill-pane.c,v 1.35 2026/10/09 13:12:14 nicm Exp $ */
+/* $OpenBSD: cmd-kill-pane.c,v 1.36 2026/12/28 10:26:17 nicm Exp $ */
 
 /*
  * Copyright (c) 2009 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -79,7 +79,6 @@ cmd_kill_pane_all(struct cmdq_item *item, const char *filter)
 	struct window_pane	*wp = target->wp;
 	struct window_pane	*loopwp, *tmpwp;
 
-	server_unzoom_window(wl->window);
 	TAILQ_FOREACH_SAFE(loopwp, &wl->window->panes, entry, tmpwp) {
 		if (loopwp == wp)
 			continue;

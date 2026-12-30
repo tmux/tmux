@@ -1,4 +1,4 @@
-/* $OpenBSD: arguments.c,v 1.67 2026/08/25 06:04:33 nicm Exp $ */
+/* $OpenBSD: arguments.c,v 1.71 2026/12/30 09:31:35 nicm Exp $ */
 
 /*
  * Copyright (c) 2010 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -625,6 +625,13 @@ args_escape(const char *s)
 		flags |= VIS_DQ;
 	utf8_stravis(&escaped, s, flags);
 
+	if (quotes == '\'' && strcmp(escaped, s) != 0) {
+		/* Escapes are not processed inside single quotes. */
+		free(escaped);
+		utf8_stravis(&escaped, s, flags|VIS_DQ);
+		quotes = '"';
+	}
+
 	if (quotes == '\'')
 		xasprintf(&result, "'%s'", escaped);
 	else if (quotes == '"') {
@@ -976,6 +983,10 @@ args_string_percentage_and_expand(const char *value, long long minval,
 	size_t		 valuelen = strlen(value);
 	char		*copy, *f;
 
+	if (valuelen == 0) {
+		*cause = xstrdup("empty");
+		return (0);
+	}
 	if (value[valuelen - 1] == '%') {
 		copy = xstrdup(value);
 		copy[valuelen - 1] = '\0';

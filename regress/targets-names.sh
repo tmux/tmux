@@ -33,28 +33,16 @@ fail()
 
 wait_client_target()
 {
-	i=0
-	while [ "$i" -lt 50 ]; do
-		got=$($INNER list-clients -F \
-		    '#{session_id}:#{window_index}:#{pane_id}' 2>/dev/null)
-		[ "$got" = "$1" ] && return 0
-		sleep 0.1
-		i=$((i + 1))
-	done
-	fail "$mode with name '$name': client target '$got', expected '$1'"
+	wait_for_output "$1" $INNER list-clients -F \
+	    '#{session_id}:#{window_index}:#{pane_id}' ||
+		fail "$mode with name '$name': expected client target '$1'"
 }
 
 wait_rows()
 {
-	i=0
-	while [ "$i" -lt 50 ]; do
-		rows=$($OUTER capture-pane -p -t out:0 2>/dev/null | \
-		    grep -Fc "$marker")
-		[ "$rows" -eq "$1" ] && return 0
-		sleep 0.1
-		i=$((i + 1))
-	done
-	fail "$mode with name '$name': found $rows rows, expected $1"
+	wait_until capture_has_count "$marker" "$1" "$DIR/capture" \
+	    $OUTER capture-pane -p -t out:0 ||
+		fail "$mode with name '$name': expected $1 rows"
 }
 
 host=$($INNER new-session -dP -F '#{session_id}' -s host -x80 -y24 \

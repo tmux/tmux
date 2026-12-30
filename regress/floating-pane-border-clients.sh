@@ -1,5 +1,7 @@
 #!/bin/sh
 
+. ./regress-common.inc
+
 # Damage-only redraws must evaluate both active and inactive border styles
 # for each client, even though the cached border cells belong to the pane.
 # Exercise client-dependent colours and dim values separately.
@@ -30,30 +32,11 @@ cleanup()
 }
 trap cleanup 0 1 15
 
-wait_for_clients()
-{
-	i=0
-	while [ "$i" -lt 50 ]; do
-		count=$($INNER list-clients 2>/dev/null | wc -l)
-		[ "$count" -eq 2 ] && return 0
-		sleep 0.1
-		i=$((i + 1))
-	done
-	fail "two inner clients did not attach"
-}
-
 wait_for_marker()
 {
-	target=$1
-	marker=$2
-	i=0
-	while [ "$i" -lt 50 ]; do
-		$OUTER capture-pane -p -t "$target" >"$CAPTURE" || exit 1
-		grep -q "$marker" "$CAPTURE" && return 0
-		sleep 0.1
-		i=$((i + 1))
-	done
-	fail "client in $target did not receive $marker"
+	wait_until capture_has_text "$2" "$CAPTURE" \
+	    $OUTER capture-pane -p -t "$1" ||
+		fail "outer pane $1 did not show $2"
 }
 
 cat >"$DIR/emitter.pl" <<'PERL'
@@ -94,7 +77,7 @@ for target in "$LEFT" "$RIGHT"; do
 	$OUTER respawn-pane -k -t "$target" "$INNER attach-session -t inner" ||
 	    exit 1
 done
-wait_for_clients
+wait_for_clients 2 $INNER || fail "two inner clients did not attach"
 
 NAME1=$($OUTER display-message -p -t "$LEFT" '#{pane_tty}') || exit 1
 NAME2=$($OUTER display-message -p -t "$RIGHT" '#{pane_tty}') || exit 1

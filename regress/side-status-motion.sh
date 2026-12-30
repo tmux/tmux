@@ -47,6 +47,7 @@ $TMUX set -g status off || exit 1
 $TMUX set -g side-status-width 14 || exit 1
 $TMUX set -g assume-paste-time 0 || exit 1
 $TMUX bind -n Any set -g @move any || exit 1
+$TMUX bind -T prefix Any set -g @move any || exit 1
 $TMUX bind -n z set -g @table root || exit 1
 $TMUX bind -T prefix z set -g @table prefix || exit 1
 $TMUX2 new-session -d -s outer -x 80 -y 20 \
@@ -93,11 +94,14 @@ for side in left right; do
 			    fail 'named motion binding did not fire'
 
 			$TMUX unbind -n "$key" || exit 1
+			$TMUX set -g @move pending || exit 1
 			$TMUX set -g @table pending || exit 1
 			$TMUX switch-client -T prefix || exit 1
 			move
 			wait_for_output prefix $TMUX show -gv @table ||
 			    fail 'unbound motion left the prefix table'
+			[ "$($TMUX show -gv @move)" = pending ] ||
+			    fail 'unbound motion triggered Any'
 		done
 	done
 done

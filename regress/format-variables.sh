@@ -1,5 +1,7 @@
 #!/bin/sh
 
+. ./regress-common.inc
+
 # Tests that every format variable listed in tmux(1) (the format_table in
 # format.c) can be expanded without crashing the server, and checks the value
 # of a stable subset.
@@ -25,6 +27,8 @@ TMUX2="$TEST_TMUX -LtestB$$ -f/dev/null"
 NAMES="
 active_window_index
 alternate_on
+alternate_saved_height
+alternate_saved_width
 alternate_saved_x
 alternate_saved_y
 bracket_paste_flag
@@ -77,6 +81,7 @@ history_bytes
 history_collected
 history_generation
 history_limit
+history_scrolled
 history_size
 host
 host_short
@@ -306,12 +311,12 @@ $TMUX set-buffer -b buf0 'somebuffer' || exit 1
 # data to report.
 $TMUX new-session -d -s cov2 -t cov || exit 1
 
-sleep 1
 $TMUX send-keys -t cov:win0.0 'some pane content' Enter
 # Ring the bell in the non-current window so a bell alert is raised on the
 # session (this populates session_alert/session_alerts and window_bell_flag).
-$TMUX send-keys -t cov:win1.0 C-g
-sleep 1
+$TMUX send-keys -t cov:win1.0 C-g Enter
+wait_for_text 'some pane content' $TMUX capture-pane -pt cov:win0.0 || exit 1
+wait_for_output 1 $TMUX display -pt cov:win1.0 '#{window_bell_flag}' || exit 1
 
 # Attach a control-mode client, held open by a background process keeping the
 # write end of a FIFO open, so client_* variables have a client to read.
@@ -326,7 +331,7 @@ CC=$!
 # server gets a genuine terminal, which populates the terminal-dependent client
 # variables (client_termname, cursor_shape, the I modifier, ...).
 $TMUX2 new-session -d -x 90 -y 30 "$TMUX attach -t cov" || exit 1
-sleep 1
+wait_for_clients 2 $TMUX || exit 1
 
 # The real (terminal) client, identified by not being in control mode.
 RC=$($TMUX list-clients -F '#{client_control_mode} #{client_name}' |
@@ -371,6 +376,14 @@ test_var pane_start_command_list "'cat'" -t "$TGT"
 # The grouped session is reported as such.
 test_var session_grouped "1" -t "cov:"
 test_var session_group_size "2" -t "cov:"
+
+# #{line} counts from zero in sorted order, before filtering.
+out=$($TMUX list-windows -t cov -O index -r -F '#{line}:#{window_name}')
+[ "$out" = '0:win1
+1:win0' ] || fail "Unexpected list-windows lines: $out"
+out=$($TMUX list-panes -t cov:win0 -O index -r -f '#{==:#{line},1}' \
+    -F '#{line}:#{pane_index}')
+[ "$out" = '1:0' ] || fail "Unexpected list-panes line: $out"
 
 # list-buffers -F formats each paste buffer (this fills in the paste-buffer
 # format defaults).

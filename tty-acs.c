@@ -1,4 +1,4 @@
-/* $OpenBSD: tty-acs.c,v 1.13 2023/08/08 07:19:48 nicm Exp $ */
+/* $OpenBSD: tty-acs.c,v 1.14 2026/12/09 11:35:15 nicm Exp $ */
 
 /*
  * Copyright (c) 2010 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -206,6 +206,8 @@ tty_acs_needed(struct tty *tty)
 {
 	if (tty == NULL)
 		return (0);
+	if (utf8_ambiguous_is_wide())
+		return (1);
 
 	/*
 	 * If the U8 flag is present, it marks whether a terminal supports

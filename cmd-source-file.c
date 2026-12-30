@@ -1,4 +1,4 @@
-/* $OpenBSD: cmd-source-file.c,v 1.64 2026/10/09 13:12:14 nicm Exp $ */
+/* $OpenBSD: cmd-source-file.c,v 1.66 2026/12/04 10:37:27 nicm Exp $ */
 
 /*
  * Copyright (c) 2008 Tiago Cunha <me@tiagocunha.org>
@@ -89,7 +89,8 @@ cmd_source_file_complete_cb(struct cmdq_item *item, void *data)
 		log_debug("%s: depth now %u", __func__, c->source_file_depth);
 	}
 
-	cfg_print_causes(item);
+	if (cfg_finished)
+		cfg_print_causes(item);
 	cmd_source_file_free_data(cdata);
 	return (CMD_RETURN_NORMAL);
 }
@@ -100,12 +101,8 @@ cmd_source_file_complete(struct cmd_source_file_data *cdata)
 	struct client		*c = cdata->client;
 	struct cmdq_item	*new_item;
 
-	if (!cfg_finished) {
-		cmd_source_file_free_data(cdata);
-		return;
-	}
-
-	if (cdata->retval == CMD_RETURN_ERROR &&
+	if (cfg_finished &&
+	    cdata->retval == CMD_RETURN_ERROR &&
 	    c != NULL &&
 	    c->session == NULL)
 		c->retval = 1;
@@ -114,7 +111,7 @@ cmd_source_file_complete(struct cmd_source_file_data *cdata)
 }
 
 static void
-cmd_source_file_done(__unused struct client *oc, const char *path,
+cmd_source_file_done(struct client *oc, const char *path,
     int error, int closed, struct evbuffer *buffer, void *data)
 {
 	struct cmd_source_file_data	*cdata = data;
@@ -128,6 +125,8 @@ cmd_source_file_done(__unused struct client *oc, const char *path,
 
 	if (!closed)
 		return;
+	if (oc != NULL && (oc->flags & CLIENT_DEAD))
+		goto out;
 
 	if (error != 0)
 		cmdq_error(item, "%s: %s", strerror(error), path);
@@ -140,12 +139,14 @@ cmd_source_file_done(__unused struct client *oc, const char *path,
 	}
 
 	n = ++cdata->current;
-	if (n < cdata->nfiles)
+	if (n < cdata->nfiles) {
 		file_read(c, cdata->files[n], cmd_source_file_done, cdata);
-	else {
-		cmd_source_file_complete(cdata);
-		cmdq_continue(item);
+		return;
 	}
+
+out:
+	cmd_source_file_complete(cdata);
+	cmdq_continue(item);
 }
 
 static void

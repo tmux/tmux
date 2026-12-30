@@ -1,5 +1,7 @@
 #!/bin/sh
 
+. ./regress-common.inc
+
 # Damage redraws must show each client's own pane status, even though the
 # cached status screen is shared between clients.
 
@@ -30,30 +32,11 @@ cleanup()
 }
 trap cleanup 0 1 15
 
-wait_for_clients()
-{
-	i=0
-	while [ "$i" -lt 50 ]; do
-		count=$($INNER list-clients 2>/dev/null | wc -l)
-		[ "$count" -eq 2 ] && return 0
-		sleep 0.1
-		i=$((i + 1))
-	done
-	fail "two inner clients did not attach"
-}
-
 wait_for_marker()
 {
-	target=$1
-	marker=$2
-	i=0
-	while [ "$i" -lt 50 ]; do
-		$OUTER capture-pane -p -t "$target" >"$CAPTURE" || exit 1
-		grep -q "$marker" "$CAPTURE" && return 0
-		sleep 0.1
-		i=$((i + 1))
-	done
-	fail "client in $target did not receive $marker"
+	wait_until capture_has_text "$2" "$CAPTURE" \
+	    $OUTER capture-pane -p -t "$1" ||
+		fail "outer pane $1 did not show $2"
 }
 
 cat >"$DIR/emitter.pl" <<'PERL'
@@ -93,7 +76,7 @@ for target in "$LEFT" "$RIGHT"; do
 	$OUTER respawn-pane -k -t "$target" "$INNER attach-session -t inner" ||
 	    exit 1
 done
-wait_for_clients
+wait_for_clients 2 $INNER || fail "two inner clients did not attach"
 
 NAME1=$($OUTER display-message -p -t "$LEFT" '#{pane_tty}') || exit 1
 NAME2=$($OUTER display-message -p -t "$RIGHT" '#{pane_tty}') || exit 1
@@ -130,12 +113,7 @@ done
 
 # Leave just one client so a cache keyed only by client would remain stale.
 $OUTER respawn-pane -k -t "$RIGHT" 'sleep 100' || exit 1
-i=0
-while [ "$($INNER list-clients | wc -l)" -ne 1 ]; do
-	[ "$i" -lt 50 ] || fail "second client did not detach"
-	sleep 0.1
-	i=$((i + 1))
-done
+wait_for_clients 1 $INNER || fail "second client did not detach"
 $INNER set-environment -g TEST_STATUS_VALUE initial || exit 1
 $INNER set -g pane-border-format 'VALUE=#{TEST_STATUS_VALUE}' || exit 1
 $INNER refresh-client -t "$NAME1" || exit 1

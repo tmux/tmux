@@ -59,7 +59,7 @@ cmd_bind_key_exec(struct cmd *self, struct cmdq_item *item)
 	key_code		 key;
 	const char		*tablename, *note = args_get(args, 'N'), *file;
 	int			 repeat;
-	struct args_value	*value;
+	char			*cause;
 	u_int			 count = args_count(args);
 	struct cmd_parse_tree	*cmd;
 	struct cmd_parse_input	 pi;
@@ -83,9 +83,13 @@ cmd_bind_key_exec(struct cmd *self, struct cmdq_item *item)
 		return (CMD_RETURN_NORMAL);
 	}
 
-	value = args_value(args, 1);
-	if (count == 2 && value->type == ARGS_COMMANDS) {
-		cmd = cmd_parse_add_ref(value->cmd);
+	if (count == 2) {
+		cmd = args_to_commands(self, item, 1, NULL, 0, &cause);
+		if (cmd == NULL) {
+			cmdq_error(item, "%s", cause);
+			free(cause);
+			return (CMD_RETURN_ERROR);
+		}
 		key_bindings_add(tablename, key, note, repeat, cmd);
 		return (CMD_RETURN_NORMAL);
 	}

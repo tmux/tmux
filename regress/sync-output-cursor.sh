@@ -51,16 +51,9 @@ cleanup()
 }
 trap cleanup 0 1 15
 
-wait_for_client()
+client_has_feature()
 {
-	i=0
-	while [ "$i" -lt 50 ]; do
-		$INNER list-clients -F '#{client_termfeatures}' 2>/dev/null |
-		    grep -q "$1" && return 0
-		sleep 0.1
-		i=$((i + 1))
-	done
-	fail "client did not attach"
+	$INNER list-clients -F '#{client_termfeatures}' | grep -q "$1"
 }
 
 cat >"$EMITTER" <<'PERL'
@@ -197,9 +190,9 @@ $OUTER new-session -d -s outer -x 80 -y 24 \
 $OUTER set-option -g status off || exit 1
 $OUTER set-option -g window-size manual || exit 1
 if [ "$MODE" = nosync ]; then
-	wait_for_client .
+	wait_until client_has_feature . || fail "client did not attach"
 else
-	wait_for_client sync
+	wait_until client_has_feature sync || fail "sync client did not attach"
 fi
 
 if [ "$MODE" = prompt ]; then
@@ -207,12 +200,8 @@ if [ "$MODE" = prompt ]; then
 	sleep 0.2
 fi
 
-i=0
-while [ "$i" -lt 50 ] && [ ! -e "$DIR/ready" ]; do
-	sleep 0.1
-	i=$((i + 1))
-done
-[ -e "$DIR/ready" ] || fail "application emitter did not become ready"
+wait_until test -e "$DIR/ready" ||
+	fail "application emitter did not become ready"
 
 $OUTER pipe-pane -O -t outer:0.0 "cat >'$CLIENT_BYTES'" || exit 1
 : >"$CONTROL"

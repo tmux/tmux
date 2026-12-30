@@ -1,4 +1,4 @@
-/* $OpenBSD: server-fn.c,v 1.155 2026/11/12 09:39:30 nicm Exp $ */
+/* $OpenBSD: server-fn.c,v 1.161 2026/12/28 10:26:17 nicm Exp $ */
 
 /*
  * Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -226,11 +226,9 @@ server_kill_pane(struct window_pane *wp)
 		server_kill_window(w, 1);
 		recalculate_sizes();
 	} else {
-		window_push_zoom(w, 0, wp->flags & PANE_FLOATOVERZOOM);
 		server_client_remove_pane(wp);
 		layout_close_pane(wp);
 		window_remove_pane(w, wp);
-		window_pop_zoom(w);
 		server_redraw_window(w);
 	}
 }
@@ -238,11 +236,13 @@ server_kill_pane(struct window_pane *wp)
 void
 server_kill_window(struct window *w, int renumber)
 {
-	struct session	*s, *s1;
+	struct session	*s;
 	struct winlink	*wl;
 
 	window_add_ref(w, __func__);
-	RB_FOREACH_SAFE(s, sessions, &sessions, s1) {
+
+restart:
+	RB_FOREACH(s, sessions, &sessions) {
 		if (!session_has(s, w))
 			continue;
 
@@ -250,7 +250,7 @@ server_kill_window(struct window *w, int renumber)
 		while ((wl = winlink_find_by_window(&s->windows, w)) != NULL) {
 			if (session_detach(s, wl)) {
 				server_destroy_session_group(s);
-				break;
+				goto restart;
 			}
 			server_redraw_session_group(s);
 		}
@@ -362,6 +362,8 @@ server_destroy_pane(struct window_pane *wp, int notify)
 	u_int			 sx = screen_size_x(&wp->base);
 	u_int			 sy = screen_size_y(&wp->base);
 
+	screen_write_flush_batch(wp);
+
 	if (wp->fd != -1) {
 		window_pane_utmp_remove(wp);
 		bufferevent_free(wp->event);
@@ -369,6 +371,7 @@ server_destroy_pane(struct window_pane *wp, int notify)
 		close(wp->fd);
 		wp->fd = -1;
 	}
+
 	if (wp->pipe_fd != -1) {
 		bufferevent_free(wp->pipe_event);
 		wp->pipe_event = NULL;
@@ -419,23 +422,21 @@ server_destroy_pane(struct window_pane *wp, int notify)
 		wp->base.mode &= ~MODE_CURSOR;
 
 		wp->flags |= PANE_REDRAW;
+		window_pane_wait_finish(wp);
 		return;
 	}
 
 	if (notify)
 		server_fire_pane_exit("pane-exited", wp);
 
-	window_push_zoom(w, 0, wp->flags & PANE_FLOATOVERZOOM);
 	server_client_remove_pane(wp);
 	layout_close_pane(wp);
 	window_remove_pane(w, wp);
 
 	if (TAILQ_EMPTY(&w->panes))
 		server_kill_window(w, 1);
-	else {
-		window_pop_zoom(w);
+	else
 		server_redraw_window(w);
-	}
 }
 
 static void
@@ -531,14 +532,14 @@ server_destroy_session(struct session *s)
 void
 server_check_unattached(void)
 {
-	struct session		*s;
+	struct session		*s, *s1;
 	struct session_group	*sg;
 
 	/*
 	 * If any sessions are no longer attached and have destroy-unattached
 	 * set, collect them.
 	 */
-	RB_FOREACH(s, sessions, &sessions) {
+	RB_FOREACH_SAFE(s, sessions, &sessions, s1) {
 		if (s->attached != 0)
 			continue;
 		switch (options_get_number(s->options, "destroy-unattached")) {

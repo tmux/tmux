@@ -1,4 +1,4 @@
-/* $OpenBSD: cmd-new-session.c,v 1.155 2026/10/16 17:28:19 nicm Exp $ */
+/* $OpenBSD: cmd-new-session.c,v 1.157 2026/12/21 08:23:53 nicm Exp $ */
 
 /*
  * Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -109,7 +109,7 @@ cmd_new_session_exec(struct cmd *self, struct cmdq_item *item)
 			free(ename);
 			return (CMD_RETURN_ERROR);
 		}
-		wname = clean_name(ename, 0);
+		wname = clean_name(ename, CLEAN_NOSLASH);
 		free(ename);
 	}
 	if ((tmp = args_get(args, 's')) != NULL) {
@@ -119,7 +119,7 @@ cmd_new_session_exec(struct cmd *self, struct cmdq_item *item)
 			free(ename);
 			goto fail;
 		}
-		sname = clean_name(ename, 0);
+		sname = clean_name(ename, CLEAN_NOSLASH);
 		free(ename);
 	}
 	if (args_has(args, 'A')) {
@@ -162,7 +162,7 @@ cmd_new_session_exec(struct cmd *self, struct cmdq_item *item)
 				    "invalid session group name: %s", group);
 				goto fail;
 			}
-			prefix = clean_name(group, 0);
+			prefix = clean_name(group, CLEAN_NOSLASH);
 		}
 	}
 
@@ -293,25 +293,23 @@ cmd_new_session_exec(struct cmd *self, struct cmdq_item *item)
 	}
 	s = session_create(prefix, sname, cwd, env, oo, tiop);
 
-	/* Spawn the initial window. */
-	sc.item = item;
-	sc.s = s;
-	if (!detached)
-		sc.tc = c;
+	/* Spawn the initial window only if there are no windows to share. */
+	if (sg == NULL && groupwith == NULL) {
+		sc.item = item;
+		sc.s = s;
+		if (!detached)
+			sc.tc = c;
+		sc.name = wname;
+		args_to_vector(args, &sc.argc, &sc.argv);
+		sc.idx = -1;
+		sc.cwd = args_get(args, 'c');
 
-	sc.name = wname;
-	args_to_vector(args, &sc.argc, &sc.argv);
-
-	sc.idx = -1;
-	sc.cwd = args_get(args, 'c');
-
-	sc.flags = 0;
-
-	if (spawn_window(&sc, &cause) == NULL) {
-		session_destroy(s, 0, __func__);
-		cmdq_error(item, "create window failed: %s", cause);
-		free(cause);
-		goto fail;
+		if (spawn_window(&sc, &cause) == NULL) {
+			session_destroy(s, 0, __func__);
+			cmdq_error(item, "create window failed: %s", cause);
+			free(cause);
+			goto fail;
+		}
 	}
 
 	/*
@@ -332,8 +330,6 @@ cmd_new_session_exec(struct cmd *self, struct cmdq_item *item)
 			session_group_add(sg, groupwith);
 		}
 		session_group_add(sg, s);
-		session_group_synchronize_to(s);
-		session_select(s, RB_MIN(winlinks, &s->windows)->idx);
 	}
 	events_fire_session("session-created", s);
 

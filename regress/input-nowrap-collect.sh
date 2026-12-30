@@ -44,4 +44,51 @@ check_cursor toggle '1,1'
 check_flags toggle 'W ABCDE
 - F'
 
+# A collected run must leave REP using its last character.
+start_pane bulk-repeat 12 3 'ABCDE\033[3b'
+check_capture bulk-repeat 'ABCDEEEE'
+check_cursor bulk-repeat '8,0'
+
+# A run spanning rows must preserve both pending wraps.
+start_pane bulk-wrap 5 3 'ABCDEFGHIJK'
+check_capture bulk-wrap 'ABCDE
+FGHIJ
+K'
+check_cursor bulk-wrap '1,2'
+check_flags bulk-wrap 'W ABCDE
+W FGHIJ
+- K'
+
+# A following combining character must attach to the end of the run.
+start_pane bulk-combine 12 3 'abcde\314\201F'
+check_capture bulk-combine 'abcdéF'
+check_cursor bulk-combine '6,0'
+
+# ASCII after an incomplete UTF-8 character must first emit a replacement.
+start_pane bulk-incomplete 16 3 '\342ABCDEFG'
+check_capture bulk-incomplete '�ABCDEFG'
+check_cursor bulk-incomplete '8,0'
+
+# Stop collected runs at controls and UTF-8 bytes at every word offset.
+prefix=abcdefgh
+for offset in 0 1 2 3 4 5 6 7; do
+	start_pane "bulk-return-$offset" 40 3 "$prefix\\rXYZ"
+	check_capture "bulk-return-$offset" "XYZ${prefix#???}"
+	check_cursor "bulk-return-$offset" '3,0'
+
+	start_pane "bulk-del-$offset" 40 3 "$prefix\\177Z"
+	check_capture "bulk-del-$offset" "${prefix}Z"
+	check_cursor "bulk-del-$offset" "$((9 + offset)),0"
+
+	start_pane "bulk-utf8-$offset" 40 3 "$prefix\\303\\251Z"
+	check_capture "bulk-utf8-$offset" "${prefix}éZ"
+	check_cursor "bulk-utf8-$offset" "$((10 + offset)),0"
+	prefix=${prefix}x
+done
+
+# A run starting in wide-character padding must clear the leading cell.
+start_pane bulk-padding 10 3 'A\343\201\202B\r\033[2CXYZ'
+check_capture bulk-padding 'A XYZ'
+check_cursor bulk-padding '5,0'
+
 exit $exit_status

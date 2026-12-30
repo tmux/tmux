@@ -1,4 +1,4 @@
-/* $OpenBSD: grid-view.c,v 1.40 2026/10/20 12:47:57 nicm Exp $ */
+/* $OpenBSD: grid-view.c,v 1.43 2026/12/30 09:56:01 nicm Exp $ */
 
 /*
  * Copyright (c) 2008 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -53,12 +53,11 @@ grid_view_set_padding(struct grid *gd, u_int px, u_int py, int bg)
 }
 
 /* Set cells. */
-void
-grid_view_set_cells(struct grid *gd, u_int px, u_int py,
-    const struct grid_cell *gc, const char *s, size_t slen)
+int
+grid_view_set_cells(struct grid *gd, u_int *px, u_int py,
+    const struct grid_cell *gc, const char *s, u_int *nx, int check)
 {
-	grid_set_cells(gd, grid_view_x(gd, px), grid_view_y(gd, py), gc, s,
-	    slen);
+	return (grid_set_cells(gd, px, grid_view_y(gd, py), gc, s, nx, check));
 }
 
 /* Clear into history. */
@@ -89,6 +88,11 @@ grid_view_clear_history(struct grid *gd, u_int bg)
 		grid_collect_history(gd, 0);
 		grid_scroll_history(gd, bg);
 	}
+
+	/* The last line does not continue on the cleared screen. */
+	gl = grid_get_line(gd, gd->hsize - 1);
+	gl->flags &= ~GRID_LINE_WRAPPED;
+
 	if (last < gd->sy)
 		grid_view_clear(gd, 0, 0, gd->sx, gd->sy - last, bg);
 	gd->hscrolled = 0;
@@ -103,6 +107,16 @@ grid_view_clear(struct grid *gd, u_int px, u_int py, u_int nx, u_int ny,
 	py = grid_view_y(gd, py);
 
 	grid_clear(gd, px, py, nx, ny, bg);
+}
+
+/* Discard a line and its image spans. */
+static void
+grid_view_discard_line(struct grid *gd, u_int py, u_int bg)
+{
+	grid_free_lines(gd, py, 1);
+	grid_empty_line(gd, py, bg);
+	if (py != 0)
+		gd->linedata[py - 1].flags &= ~GRID_LINE_WRAPPED;
 }
 
 /* Scroll region up. */
@@ -132,7 +146,10 @@ grid_view_scroll_region_up(struct grid *gd, u_int rupper, u_int rlower,
 		}
 	} else {
 		rupper = grid_view_y(gd, rupper);
-		rlower = grid_view_y(gd, rlower);
+		if (n == 0) {
+			grid_view_discard_line(gd, rupper, bg);
+			return;
+		}
 #ifdef ENABLE_IMAGES
 		saved = image_grid_save_lines(gd, rupper, rupper + 1, n, 1);
 #endif
@@ -151,14 +168,17 @@ grid_view_scroll_region_down(struct grid *gd, u_int rupper, u_int rlower,
 #ifdef ENABLE_IMAGES
 	struct image_saved	*saved;
 #endif
+	u_int			 n = rlower - rupper;
 
 	rupper = grid_view_y(gd, rupper);
-	rlower = grid_view_y(gd, rlower);
-
+	if (n == 0) {
+		grid_view_discard_line(gd, rupper, bg);
+		return;
+	}
 #ifdef ENABLE_IMAGES
-	saved = image_grid_save_lines(gd, rupper + 1, rupper, rlower - rupper, 1);
+	saved = image_grid_save_lines(gd, rupper + 1, rupper, n, 1);
 #endif
-	grid_move_lines(gd, rupper + 1, rupper, rlower - rupper, bg);
+	grid_move_lines(gd, rupper + 1, rupper, n, bg);
 #ifdef ENABLE_IMAGES
 	image_grid_restore_lines(gd, saved);
 #endif

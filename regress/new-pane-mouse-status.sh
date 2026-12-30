@@ -1,5 +1,7 @@
 #!/bin/sh
 
+. ./regress-common.inc
+
 # A Ctrl-drag starting on the status line must not create a floating pane.
 
 PATH=/bin:/usr/bin
@@ -39,19 +41,6 @@ wait_status()
 	fail "status lines were not redrawn"
 }
 
-wait_option()
-{
-	option=$1
-	i=0
-	while [ "$i" -lt 100 ]; do
-		got=$($TMUX show -gv "$option" 2>/dev/null)
-		[ "$got" = "$2" ] && return
-		sleep 0.05
-		i=$((i + 1))
-	done
-	fail "got $option '$got', expected '$2'"
-}
-
 mouse()
 {
 	seq=$(printf '\033[<%s;%s;%s%s' "$1" "$2" "$3" "$4")
@@ -78,7 +67,8 @@ check_drag()
 	mouse 16 18 "$end" m
 
 	if [ -n "$sync" ]; then
-		wait_option @drag-end done
+		wait_for_output done $TMUX show -gv @drag-end ||
+			fail "drag did not end"
 	fi
 
 	panes=$($TMUX list-panes -F '#{pane_id}') || fail "server exited"

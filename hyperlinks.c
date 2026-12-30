@@ -1,4 +1,4 @@
-/* $OpenBSD: hyperlinks.c,v 1.8 2026/11/13 09:58:45 nicm Exp $ */
+/* $OpenBSD: hyperlinks.c,v 1.9 2026/12/21 11:49:50 nicm Exp $ */
 
 /*
  * Copyright (c) 2021 Will <author@will.party>
@@ -143,6 +143,7 @@ hyperlinks_put(struct hyperlinks *hl, const char *uri_in,
 {
 	struct hyperlinks_uri	 find, *hlu;
 	char			*uri, *internal_id, *external_id;
+	size_t			 len;
 
 	/*
 	 * Anonymous URI are stored with an empty internal ID and the tree
@@ -152,13 +153,18 @@ hyperlinks_put(struct hyperlinks *hl, const char *uri_in,
 	if (internal_id_in == NULL)
 		internal_id_in = "";
 
-	utf8_stravis(&uri, uri_in, VIS_OCTAL|VIS_CSTYLE);
-	if (strlen(uri) > MAX_HYPERLINK_URI) {
+	len = utf8_stravis(&uri, uri_in, VIS_OCTAL|VIS_CSTYLE);
+	if (len > MAX_HYPERLINK_URI) {
 		free(uri);
 		return (0);
 	}
 
-	utf8_stravis(&internal_id, internal_id_in, VIS_OCTAL|VIS_CSTYLE);
+	len = utf8_stravis(&internal_id, internal_id_in, VIS_OCTAL|VIS_CSTYLE);
+	if (len > MAX_HYPERLINK_ID) {
+		free(uri);
+		free(internal_id);
+		return (0);
+	}
 	if (*internal_id != '\0') {
 		find.uri = uri;
 		find.internal_id = internal_id;
