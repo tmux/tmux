@@ -1,4 +1,4 @@
-/* $OpenBSD: alerts.c,v 1.36 2026/12/03 06:25:16 nicm Exp $ */
+/* $OpenBSD: alerts.c,v 1.37 2026/12/30 10:08:48 nicm Exp $ */
 
 /*
  * Copyright (c) 2015 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -114,10 +114,8 @@ alerts_enabled(struct window *w, int flags)
 		if (options_get_number(w->options, "monitor-bell"))
 			return (1);
 	}
-	if (flags & WINDOW_ACTIVITY) {
-		if (options_get_number(w->options, "monitor-activity"))
-			return (1);
-	}
+	if (flags & WINDOW_ACTIVITY)
+		return (1);
 	if (flags & WINDOW_SILENCE) {
 		if (options_get_number(w->options, "monitor-silence") != 0)
 			return (1);
@@ -214,8 +212,6 @@ alerts_check_activity(struct window *w)
 	struct session	*s;
 
 	if (~w->flags & WINDOW_ACTIVITY)
-		return (0);
-	if (!options_get_number(w->options, "monitor-activity"))
 		return (0);
 
 	TAILQ_FOREACH(wl, &w->winlinks, wentry)
