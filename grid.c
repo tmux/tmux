@@ -1,4 +1,4 @@
-/* $OpenBSD: grid.c,v 1.183 2026/12/22 08:55:21 nicm Exp $ */
+/* $OpenBSD: grid.c,v 1.184 2026/12/30 09:56:01 nicm Exp $ */
 
 /*
  * Copyright (c) 2008 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -1860,12 +1860,6 @@ grid_reflow_join(struct grid *target, struct grid *gd, u_int sx, u_int yy,
 		grid_free_line(gd, i);
 		grid_reflow_dead(&gd->linedata[i]);
 	}
-
-	/* Adjust scroll position. */
-	if (gd->hscrolled > to + lines)
-		gd->hscrolled -= lines;
-	else if (gd->hscrolled > to)
-		gd->hscrolled = to;
 }
 
 /* Split this line into several new ones */
@@ -1932,10 +1926,6 @@ grid_reflow_split(struct grid *target, struct grid *gd, u_int sx, u_int yy,
 	grid_reflow_move_osc133(&target->linedata[line], gl, 0, xx, 1);
 	grid_reflow_dead(gl);
 
-	/* Adjust the scroll position. */
-	if (yy <= gd->hscrolled)
-		gd->hscrolled += lines - 1;
-
 	/*
 	 * If the original line had the wrapped flag and there is still space
 	 * in the last new line, try to join with the next lines.
@@ -1944,14 +1934,37 @@ grid_reflow_split(struct grid *target, struct grid *gd, u_int sx, u_int yy,
 		grid_reflow_join(target, gd, sx, yy, width, 1);
 }
 
-/* Reflow lines on grid to new width. */
+/* Reflow to width sx. Set cy to UINT_MAX to keep all empty lines. */
 void
-grid_reflow(struct grid *gd, u_int sx)
+grid_reflow(struct grid *gd, u_int sx, u_int cy)
 {
 	struct grid		*target;
 	struct grid_line	*gl;
 	struct grid_cell	 gc;
-	u_int			 yy, width, i, at;
+	u_int			 yy, width, i, at, px, py, wx, wy, empty = 0;
+
+	/*
+	 * Find the first line since the screen was last cleared. If it is
+	 * empty, use its start, not the end of the wrapped lines.
+	 */
+	grid_wrap_position(gd, 0, gd->hsize - gd->hscrolled, &wx, &wy);
+	if (wx == UINT_MAX)
+		wx = 0;
+
+	/* Keep the first line after a clear at the top while there is room. */
+	for (yy = gd->hsize + gd->sy - 1; yy > cy; yy--) {
+		if (gd->hsize == 0 || gd->hscrolled != 0)
+			break;
+		if (gd->linedata[yy].cellused != 0 ||
+		    gd->linedata[yy].flags & GRID_LINE_OSC133_FLAGS ||
+		    gd->linedata[yy - 1].flags & GRID_LINE_WRAPPED)
+			break;
+#ifdef ENABLE_IMAGES
+		if (image_grid_line_has_images(&gd->linedata[yy]))
+			break;
+#endif
+		empty++;
+	}
 
 	/*
 	 * Create a destination grid. This is just used as a container for the
@@ -2029,11 +2042,24 @@ grid_reflow(struct grid *gd, u_int sx)
 	if (target->sy < gd->sy)
 		grid_reflow_add(target, gd->sy - target->sy);
 	gd->hsize = target->sy - gd->sy;
-	if (gd->hscrolled > gd->hsize)
-		gd->hscrolled = gd->hsize;
 	free(gd->linedata);
 	gd->linedata = target->linedata;
 	free(target);
+
+	/* Adjust the empty lines at the bottom to keep cleared lines hidden. */
+	grid_unwrap_position(gd, &px, &py, wx, wy);
+	for (; gd->hsize > py && empty > 0; empty--) {
+		gd->hsize--;
+		grid_free_line(gd, gd->hsize + gd->sy);
+	}
+	if (gd->hsize < py) {
+		grid_adjust_lines(gd, py + gd->sy);
+		for (yy = gd->hsize + gd->sy; yy < py + gd->sy; yy++)
+			grid_empty_line(gd, yy, 8);
+		gd->hsize = py;
+	}
+	gd->hscrolled = gd->hsize - py;
+
 	gd->compact_lines = 0;
 	grid_compact_history(gd, gd->hsize);
 	gd->scroll_generation++;
