@@ -1,4 +1,4 @@
-/* $OpenBSD: window-panes.c,v 1.10 2026/12/28 10:26:17 nicm Exp $ */
+/* $OpenBSD: window-panes.c,v 1.11 2026/12/30 09:23:37 nicm Exp $ */
 
 /*
  * Copyright (c) 2026 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -432,7 +432,7 @@ window_panes_mark_pane_border_separate(u_char *map, struct window *w,
 
 	TAILQ_FOREACH(wp, &w->panes, entry) {
 		lc = layout_find_pane_cell(root, wp);
-		if (!layout_cell_is_tiled(lc))
+		if (lc == NULL || !layout_cell_is_tiled(lc))
 			continue;
 		if (!window_panes_get_geometry(lc, root, osx, osy, dsx, dsy, &x,
 		    &y, &sx, &sy))
@@ -925,7 +925,7 @@ window_panes_draw_screen(struct window_mode_entry *wme)
 	screen_write_clearscreen(&ctx, 8);
 	TAILQ_FOREACH(wp, &w->panes, entry) {
 		lc = layout_find_pane_cell(root, wp);
-		if (lc->flags & LAYOUT_CELL_FLOATING)
+		if (lc == NULL || (lc->flags & LAYOUT_CELL_FLOATING))
 			continue;
 		window_panes_draw_pane(data, &ctx, lc, root, osx, osy, sx, sy);
 	}
@@ -933,7 +933,7 @@ window_panes_draw_screen(struct window_mode_entry *wme)
 	window_panes_draw_borders(&ctx, w, root, &border_gc, osx, osy, sx, sy);
 	TAILQ_FOREACH_REVERSE(wp, &w->z_index, window_panes_zindex, zentry) {
 		lc = layout_find_pane_cell(root, wp);
-		if (~lc->flags & LAYOUT_CELL_FLOATING)
+		if (lc == NULL || (~lc->flags & LAYOUT_CELL_FLOATING))
 			continue;
 		window_panes_clear_floating_area(&ctx, lc, osx, osy, sx, sy);
 		window_panes_draw_pane(data, &ctx, lc, root, osx, osy, sx, sy);
