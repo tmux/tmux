@@ -1,4 +1,4 @@
-/* $OpenBSD: cmd-resize-pane.c,v 1.78 2026/12/28 10:26:17 nicm Exp $ */
+/* $OpenBSD: cmd-resize-pane.c,v 1.79 2026/12/30 15:08:14 nicm Exp $ */
 
 /*
  * Copyright (c) 2009 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -65,8 +65,11 @@ cmd_resize_pane_exec(struct cmd *self, struct cmdq_item *item)
 	const char		*errstr, *argval;
 	const char		 flags[4] = { 'U', 'D', 'L', 'R' };
 	char			*cause = NULL, flag;
-	int			 adjust, x, y, status = PANE_STATUS_OFF, opposite = 0;
-	long unsigned		 i;
+	int			 adjust, adjustments[nitems(flags)];
+	int			 x = -1, y = -1, opposite = 0;
+	int			 floating = window_pane_is_floating(wp);
+	int			 status = PANE_STATUS_OFF;
+	u_int			 i;
 	struct grid		*gd = wp->base.grid;
 
 	if (args_has(args, 'T')) {
@@ -106,7 +109,37 @@ cmd_resize_pane_exec(struct cmd *self, struct cmdq_item *item)
 			free(cause);
 			return (CMD_RETURN_ERROR);
 		}
-		if (window_pane_is_floating(wp)) {
+	}
+	if (args_has(args, 'y')) {
+		y = args_percentage(args, 'y', 0, PANE_MAXIMUM, w->sy, &cause);
+		if (cause != NULL) {
+			cmdq_error(item, "height %s", cause);
+			free(cause);
+			return (CMD_RETURN_ERROR);
+		}
+	}
+	for (i = 0; i < nitems(flags); i++) {
+		flag = flags[i];
+		if (!args_has(args, flag))
+			continue;
+
+		argval = args_get(args, flag);
+		if (argval == NULL) {
+			if (args_count(args) == 0)
+				argval = "1";
+			else
+				argval = args_string(args, 0);
+		}
+
+		adjustments[i] = strtonum(argval, INT_MIN, INT_MAX, &errstr);
+		if (errstr != NULL) {
+			cmdq_error(item, "adjustment %s", errstr);
+			return (CMD_RETURN_ERROR);
+		}
+	}
+
+	if (x != -1) {
+		if (floating) {
 			if (layout_resize_floating_pane_to(wp, LAYOUT_LEFTRIGHT,
 			    x, &cause) != 0) {
 				cmdq_error(item, "size %s", cause);
@@ -116,15 +149,8 @@ cmd_resize_pane_exec(struct cmd *self, struct cmdq_item *item)
 		} else
 			layout_resize_pane_to(wp, LAYOUT_LEFTRIGHT, x);
 	}
-	if (args_has(args, 'y')) {
-		y = args_percentage(args, 'y', 0, PANE_MAXIMUM, w->sy, &cause);
-		if (cause != NULL) {
-			cmdq_error(item, "height %s", cause);
-			free(cause);
-			return (CMD_RETURN_ERROR);
-		}
-		if (!window_pane_is_floating(wp) &&
-		    !window_border_type_is_separate(w))
+	if (y != -1) {
+		if (!floating && !window_border_type_is_separate(w))
 			status = window_get_pane_status(w);
 		switch (status) {
 		case PANE_STATUS_TOP:
@@ -136,7 +162,7 @@ cmd_resize_pane_exec(struct cmd *self, struct cmdq_item *item)
 				y++;
 			break;
 		}
-		if (window_pane_is_floating(wp)) {
+		if (floating) {
 			if (layout_resize_floating_pane_to(wp, LAYOUT_TOPBOTTOM,
 			    y, &cause) != 0) {
 				cmdq_error(item, "size %s", cause);
@@ -151,26 +177,12 @@ cmd_resize_pane_exec(struct cmd *self, struct cmdq_item *item)
 		flag = flags[i];
 		if (!args_has(args, flag))
 			continue;
-
-		argval = args_get(args, flag);
-		if (argval == NULL) {
-			if (args_count(args) == 0)
-				argval = "1";
-			else
-				argval = args_string(args, 0);
-		}
-
-		adjust = strtonum(argval, INT_MIN, INT_MAX, &errstr);
-		if (errstr != NULL) {
-			cmdq_error(item, "adjustment %s", errstr);
-			return (CMD_RETURN_ERROR);
-		}
-
+		adjust = adjustments[i];
 		type = LAYOUT_TOPBOTTOM;
 		if (flag == 'L' || flag == 'R')
 			type = LAYOUT_LEFTRIGHT;
 
-		if (window_pane_is_floating(wp)) {
+		if (floating) {
 			opposite = (flag == 'L' || flag == 'U');
 
 			if (layout_resize_floating_pane(wp, type, adjust,

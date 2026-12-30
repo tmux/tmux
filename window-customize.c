@@ -1,4 +1,4 @@
-/* $OpenBSD: window-customize.c,v 1.39 2026/12/03 06:25:16 nicm Exp $ */
+/* $OpenBSD: window-customize.c,v 1.40 2026/12/30 14:48:33 nicm Exp $ */
 
 /*
  * Copyright (c) 2020 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -1709,7 +1709,7 @@ window_customize_set_option_callback(struct client *c, void *itemdata,
 
 	if (s == NULL || *s == '\0' || data->dead)
 		return (PROMPT_CLOSE);
-	if (item == NULL || !window_customize_check_item(data, item, NULL))
+	if (!window_customize_check_item(data, item, NULL))
 		return (PROMPT_CLOSE);
 	o = options_get(oo, name);
 	if (o == NULL)
@@ -1759,7 +1759,7 @@ window_customize_set_environment_callback(__unused struct client *c,
 
 	if (s == NULL || data->dead)
 		return (PROMPT_CLOSE);
-	if (item == NULL || !window_customize_check_item(data, item, NULL))
+	if (!window_customize_check_item(data, item, NULL))
 		return (PROMPT_CLOSE);
 
 	flags = item->environ_flags;
@@ -1841,7 +1841,7 @@ window_customize_add_option_callback(struct client *c, void *itemdata,
 
 	if (s == NULL || *s == '\0' || data->dead)
 		return (PROMPT_CLOSE);
-	if (item == NULL || !window_customize_check_item(data, item, NULL))
+	if (!window_customize_check_item(data, item, NULL))
 		return (PROMPT_CLOSE);
 
 	namelen = strcspn(s, " \t");
@@ -1925,7 +1925,7 @@ window_customize_add_environment_callback(struct client *c, void *itemdata,
 
 	if (s == NULL || *s == '\0' || data->dead)
 		return (PROMPT_CLOSE);
-	if (item == NULL || !window_customize_check_item(data, item, NULL))
+	if (!window_customize_check_item(data, item, NULL))
 		return (PROMPT_CLOSE);
 
 	if (*s == '-') {
@@ -2136,7 +2136,7 @@ window_customize_set_option(struct client *c,
 	char					*prompt, *value, *text;
 	struct cmd_find_state			 fs;
 
-	if (item == NULL || !window_customize_check_item(data, item, &fs))
+	if (!window_customize_check_item(data, item, &fs))
 		return;
 	o = options_get(item->oo, name);
 	if (o == NULL)
@@ -2408,7 +2408,7 @@ window_customize_set_command_callback(struct client *c, void *itemdata,
 
 	if (s == NULL || *s == '\0' || data->dead)
 		return (PROMPT_CLOSE);
-	if (item == NULL || !window_customize_get_key(item, NULL, &bd))
+	if (!window_customize_get_key(item, NULL, &bd))
 		return (PROMPT_CLOSE);
 
 	pr = cmd_parse_from_string(s, NULL);
@@ -2445,7 +2445,7 @@ window_customize_set_note_callback(__unused struct client *c, void *itemdata,
 
 	if (s == NULL || *s == '\0' || data->dead)
 		return (PROMPT_CLOSE);
-	if (item == NULL || !window_customize_get_key(item, NULL, &bd))
+	if (!window_customize_get_key(item, NULL, &bd))
 		return (PROMPT_CLOSE);
 
 	free((void *)bd->note);
@@ -2469,7 +2469,7 @@ window_customize_set_key(struct client *c,
 	char					*prompt, *value;
 	struct window_customize_itemdata	*new_item;
 
-	if (item == NULL || !window_customize_get_key(item, NULL, &bd))
+	if (!window_customize_get_key(item, NULL, &bd))
 		return;
 
 	s = mode_tree_get_current_name(data->data);
