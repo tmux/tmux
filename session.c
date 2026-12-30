@@ -1,4 +1,4 @@
-/* $OpenBSD: session.c,v 1.113 2026/12/21 08:23:53 nicm Exp $ */
+/* $OpenBSD: session.c,v 1.114 2026/12/30 10:08:48 nicm Exp $ */
 
 /*
  * Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -527,7 +527,7 @@ session_set_current(struct session *s, struct winlink *wl)
 		window_update_focus(wl->window);
 	}
 	winlink_clear_flags(wl);
-	window_update_activity(wl->window);
+	window_update_activity(wl->window, NULL);
 	tty_update_window_offset(wl->window);
 	session_fire_window_changed(s, wl, old);
 	return (0);

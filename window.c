@@ -1,4 +1,4 @@
-/* $OpenBSD: window.c,v 1.411 2026/12/28 10:26:17 nicm Exp $ */
+/* $OpenBSD: window.c,v 1.412 2026/12/30 10:08:48 nicm Exp $ */
 
 /*
  * Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -403,10 +403,24 @@ window_find_by_id(u_int id)
 }
 
 void
-window_update_activity(struct window *w)
+window_update_activity(struct window *w, struct window_pane *wp)
 {
+	struct options	*oo;
+
 	gettimeofday(&w->activity_time, NULL);
-	alerts_queue(w, WINDOW_ACTIVITY);
+
+	/*
+	 * Check monitor-activity here since only the window is queued.
+	 * Always reset the silence timer.
+	 */
+	if (wp != NULL)
+		oo = wp->options;
+	else
+		oo = w->options;
+	if (options_get_number(oo, "monitor-activity"))
+		alerts_queue(w, WINDOW_ACTIVITY);
+	else
+		alerts_reset(w);
 }
 
 struct window *
@@ -452,7 +466,7 @@ window_create(u_int sx, u_int sy, u_int xpixel, u_int ypixel)
 
 	if (gettimeofday(&w->creation_time, NULL) != 0)
 		fatal("gettimeofday failed");
-	window_update_activity(w);
+	window_update_activity(w, NULL);
 
 	log_debug("%s: @%u create %ux%u (%ux%u)", __func__, w->id, sx, sy,
 	    w->xpixel, w->ypixel);
