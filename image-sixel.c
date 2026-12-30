@@ -24,6 +24,7 @@
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 
 #include "tmux.h"
 
@@ -48,6 +49,16 @@
 
 /* Number of colours in a generated SIXEL palette. */
 #define SIXEL_PALETTE_SIZE 256
+#if SIXEL_PALETTE_SIZE < 1 || SIXEL_PALETTE_SIZE > SIXEL_COLOUR_REGISTERS
+#error "invalid SIXEL palette size"
+#endif
+
+/* Luminance (3*r + 6*g + b) ranges from 0 to 10 * 255 inclusive. */
+#define SIXEL_LUM_STEP 16
+#define SIXEL_LUM_BUCKETS ((10 * 255) / SIXEL_LUM_STEP + 1)
+
+/* Number of palette entries to search at a time. */
+#define SIXEL_BLOCK_SIZE 16
 
 /* Number of histogram levels for each RGB component. */
 #define SIXEL_HGRAM_LEVELS 32
@@ -162,7 +173,7 @@ struct sixel_hgram_entry {
 	uint64_t	b;
 };
 
-/* RGB histogram and occupied-bin bitmask. */
+/* Each bit in occ[r][g] marks one occupied blue level. */
 struct sixel_hgram {
 	struct sixel_hgram_entry	entries[SIXEL_HGRAM_SIZE];
 	uint32_t			occ[SIXEL_HGRAM_LEVELS]
@@ -193,9 +204,9 @@ struct sixel_palette_index {
 	u_char		r[SIXEL_PALETTE_SIZE];
 	u_char		g[SIXEL_PALETTE_SIZE];
 	u_char		b[SIXEL_PALETTE_SIZE];
-	u_char		idx[SIXEL_PALETTE_SIZE];
+	uint16_t	idx[SIXEL_PALETTE_SIZE];
 	uint16_t	lum[SIXEL_PALETTE_SIZE];
-	u_char		pos_lut[160];
+	uint16_t	pos_lut[SIXEL_LUM_BUCKETS];
 };
 
 /* Pixels and dimensions of the image being encoded. */
@@ -915,151 +926,83 @@ sixel_print(struct sixel_image *si, size_t *size)
 	return (buf);
 }
 
-/* Count trailing zero bits in a non-zero 32-bit mask. */
-static u_int
-sixel_ctz32(uint32_t v)
+/* Mask the blue levels within a box. */
+static uint32_t
+sixel_box_mask(struct sixel_box *box)
 {
-#if (defined(__GNUC__) || defined(__clang__)) && UINT_MAX == 0xffffffffU
-	return ((u_int)__builtin_ctz(v));
-#else
-	u_int	n = 0;
-
-	if ((v & 0xffffU) == 0) {
-		n += 16;
-		v >>= 16;
-	}
-	if ((v & 0xffU) == 0) {
-		n += 8;
-		v >>= 8;
-	}
-	if ((v & 0xfU) == 0) {
-		n += 4;
-		v >>= 4;
-	}
-	if ((v & 0x3U) == 0) {
-		n += 2;
-		v >>= 2;
-	}
-	if ((v & 0x1U) == 0)
-		n += 1;
-	return (n);
-#endif
+	return ((UINT32_MAX << box->bmin) &
+	    (UINT32_MAX >> (SIXEL_HGRAM_LEVELS - 1 - box->bmax)));
 }
 
-/* Count leading zero bits in a non-zero 32-bit mask. */
-static u_int
-sixel_clz32(uint32_t v)
+/* Tighten one channel's bounds to the occupied levels in a nonempty box. */
+static void
+sixel_box_bounds(uint32_t bits, u_char *min, u_char *max)
 {
-#if (defined(__GNUC__) || defined(__clang__)) && UINT_MAX == 0xffffffffU
-	return ((u_int)__builtin_clz(v));
-#else
-	u_int	n = 0;
-
-	if ((v & 0xffff0000U) == 0) {
-		n += 16;
-		v <<= 16;
-	}
-	if ((v & 0xff000000U) == 0) {
-		n += 8;
-		v <<= 8;
-	}
-	if ((v & 0xf0000000U) == 0) {
-		n += 4;
-		v <<= 4;
-	}
-	if ((v & 0xc0000000U) == 0) {
-		n += 2;
-		v <<= 2;
-	}
-	if ((v & 0x80000000U) == 0)
-		n += 1;
-	return (n);
-#endif
+	*min = ffs(bits) - 1;
+	while ((bits & (1U << *max)) == 0)
+		(*max)--;
 }
 
-/* Update the occupied bounds and pixel count of the full histogram. */
+/* Shrink a nonempty box to its occupied bins. */
+static void
+sixel_box_shrink(struct sixel_box *box, struct sixel_hgram *hg)
+{
+	uint32_t	mask, bits, rbits = 0, gbits = 0, bbits = 0;
+	u_int		r, g;
+
+	mask = sixel_box_mask(box);
+	for (r = box->rmin; r <= box->rmax; r++) {
+		for (g = box->gmin; g <= box->gmax; g++) {
+			bits = hg->occ[r][g] & mask;
+			if (bits == 0)
+				continue;
+			rbits |= 1U << r;
+			gbits |= 1U << g;
+			bbits |= bits;
+		}
+	}
+	sixel_box_bounds(rbits, &box->rmin, &box->rmax);
+	sixel_box_bounds(gbits, &box->gmin, &box->gmax);
+	sixel_box_bounds(bbits, &box->bmin, &box->bmax);
+}
+
+/* Build the occupancy masks and count the pixels in the initial box. */
 static void
 sixel_box_init(struct sixel_box *box, struct sixel_hgram *hg)
 {
-	uint32_t	rbits = 0, gbits = 0, bbits = 0, row_or, m;
-	u_int		r, g, b, base, c, count = 0;
+	uint32_t	bits;
+	u_int		r, g, b, i = 0, count = 0, n;
 
 	for (r = 0; r < SIXEL_HGRAM_LEVELS; r++) {
-		row_or = 0;
 		for (g = 0; g < SIXEL_HGRAM_LEVELS; g++) {
-			m = 0;
-			base = (r << 10)|(g << 5);
+			bits = 0;
 			for (b = 0; b < SIXEL_HGRAM_LEVELS; b++) {
-				c = hg->entries[base|b].count;
-				if (c != 0) {
-					m |= (uint32_t)1 << b;
-					count += c;
+				n = hg->entries[i++].count;
+				if (n != 0) {
+					bits |= 1U << b;
+					count += n;
 				}
 			}
-			hg->occ[r][g] = m;
-			if (m != 0) {
-				row_or |= m;
-				gbits |= (uint32_t)1 << g;
-			}
-		}
-		if (row_or != 0) {
-			rbits |= (uint32_t)1 << r;
-			bbits |= row_or;
+			hg->occ[r][g] = bits;
 		}
 	}
 	box->count = count;
-	if (rbits != 0) {
-		box->rmin = sixel_ctz32(rbits);
-		box->rmax = 31 - sixel_clz32(rbits);
-		box->gmin = sixel_ctz32(gbits);
-		box->gmax = 31 - sixel_clz32(gbits);
-		box->bmin = sixel_ctz32(bbits);
-		box->bmax = 31 - sixel_clz32(bbits);
-	}
-}
-
-/* Shrink a non-empty colour region's bounds using the occupancy bitmask. */
-static void
-sixel_box_shrink(struct sixel_box *box, const struct sixel_hgram *hg)
-{
-	uint32_t	bmask, rbits = 0, gbits = 0, bbits = 0, row_or, m;
-	u_int		r, g;
-
-	bmask = (~(uint32_t)0 >> (31 - box->bmax)) &
-	    (~(uint32_t)0 << box->bmin);
-	for (r = box->rmin; r <= box->rmax; r++) {
-		row_or = 0;
-		for (g = box->gmin; g <= box->gmax; g++) {
-			m = hg->occ[r][g] & bmask;
-			if (m != 0) {
-				row_or |= m;
-				gbits |= (uint32_t)1 << g;
-			}
-		}
-		if (row_or != 0) {
-			rbits |= (uint32_t)1 << r;
-			bbits |= row_or;
-		}
-	}
-	if (rbits != 0) {
-		box->rmin = sixel_ctz32(rbits);
-		box->rmax = 31 - sixel_clz32(rbits);
-		box->gmin = sixel_ctz32(gbits);
-		box->gmax = 31 - sixel_clz32(gbits);
-		box->bmin = sixel_ctz32(bbits);
-		box->bmax = 31 - sixel_clz32(bbits);
-	}
+	if (count == 0)
+		return;
+	box->rmin = box->gmin = box->bmin = 0;
+	box->rmax = box->gmax = box->bmax = SIXEL_HGRAM_LEVELS - 1;
+	sixel_box_shrink(box, hg);
 }
 
 /* Split a histogram box at its weighted median. */
 static int
 sixel_box_split(struct sixel_box *box, struct sixel_box *new,
-    const struct sixel_hgram *hg)
+    struct sixel_hgram *hg)
 {
 	u_int		levels[SIXEL_HGRAM_LEVELS] = { 0 };
-	uint32_t	bmask, m;
-	u_int		r, g, b, b0, b1, base, channel, first, last, level;
-	u_int		rrange, grange, brange, row_sum, old_count, count = 0;
+	uint32_t	mask, bits;
+	u_int		r, g, b, index, channel, first, last, level;
+	u_int		rrange, grange, brange, sum, count = 0;
 
 	/* Split along the channel with the widest occupied range. */
 	rrange = box->rmax - box->rmin;
@@ -1067,64 +1010,42 @@ sixel_box_split(struct sixel_box *box, struct sixel_box *new,
 	brange = box->bmax - box->bmin;
 	if (rrange == 0 && grange == 0 && brange == 0)
 		return (0);
-	if (grange >= rrange && grange >= brange)
+	if (grange >= rrange && grange >= brange) {
 		channel = 1;
-	else if (rrange >= brange)
-		channel = 0;
-	else
-		channel = 2;
-
-	bmask = (~(uint32_t)0 >> (31 - box->bmax)) &
-	    (~(uint32_t)0 << box->bmin);
-	if (channel == 0) {
-		for (r = box->rmin; r <= box->rmax; r++) {
-			row_sum = 0;
-			for (g = box->gmin; g <= box->gmax; g++) {
-				m = hg->occ[r][g] & bmask;
-				if (m == 0)
-					continue;
-				b0 = sixel_ctz32(m);
-				b1 = 31 - sixel_clz32(m);
-				base = (r << 10)|(g << 5);
-				for (b = b0; b <= b1; b++)
-					row_sum += hg->entries[base|b].count;
-			}
-			levels[r] = row_sum;
-		}
-		first = box->rmin;
-		last = box->rmax;
-	} else if (channel == 1) {
-		for (r = box->rmin; r <= box->rmax; r++) {
-			for (g = box->gmin; g <= box->gmax; g++) {
-				m = hg->occ[r][g] & bmask;
-				if (m == 0)
-					continue;
-				b0 = sixel_ctz32(m);
-				b1 = 31 - sixel_clz32(m);
-				base = (r << 10)|(g << 5);
-				row_sum = 0;
-				for (b = b0; b <= b1; b++)
-					row_sum += hg->entries[base|b].count;
-				levels[g] += row_sum;
-			}
-		}
 		first = box->gmin;
 		last = box->gmax;
+	} else if (rrange >= brange) {
+		channel = 0;
+		first = box->rmin;
+		last = box->rmax;
 	} else {
-		for (r = box->rmin; r <= box->rmax; r++) {
-			for (g = box->gmin; g <= box->gmax; g++) {
-				m = hg->occ[r][g] & bmask;
-				if (m == 0)
-					continue;
-				b0 = sixel_ctz32(m);
-				b1 = 31 - sixel_clz32(m);
-				base = (r << 10)|(g << 5);
-				for (b = b0; b <= b1; b++)
-					levels[b] += hg->entries[base|b].count;
-			}
-		}
+		channel = 2;
 		first = box->bmin;
 		last = box->bmax;
+	}
+
+	/* Visit only occupied bins, clearing the lowest bit after each. */
+	mask = sixel_box_mask(box);
+	for (r = box->rmin; r <= box->rmax; r++) {
+		for (g = box->gmin; g <= box->gmax; g++) {
+			bits = hg->occ[r][g] & mask;
+			if (bits == 0)
+				continue;
+			sum = 0;
+			while (bits != 0) {
+				b = ffs(bits) - 1;
+				bits &= bits - 1;
+				index = (r << 10)|(g << 5)|b;
+				if (channel == 2)
+					levels[b] += hg->entries[index].count;
+				else
+					sum += hg->entries[index].count;
+			}
+			if (channel == 0)
+				levels[r] += sum;
+			else if (channel == 1)
+				levels[g] += sum;
+		}
 	}
 
 	/* Find the weighted median without emptying either resulting box. */
@@ -1137,7 +1058,6 @@ sixel_box_split(struct sixel_box *box, struct sixel_box *new,
 	/* Keep the maximum occupied level in the new box. */
 	if (level == last)
 		level--;
-	old_count = box->count;
 	memcpy(new, box, sizeof *new);
 	if (channel == 0) {
 		box->rmax = level;
@@ -1149,13 +1069,13 @@ sixel_box_split(struct sixel_box *box, struct sixel_box *new,
 		box->bmax = level;
 		new->bmin = level + 1;
 	}
+
+	/* Both halves contain at least one occupied level. */
 	box->count = count;
-	new->count = old_count - count;
-	if (box->count != 0)
-		sixel_box_shrink(box, hg);
-	if (new->count != 0)
-		sixel_box_shrink(new, hg);
-	return (box->count != 0 && new->count != 0);
+	new->count -= count;
+	sixel_box_shrink(box, hg);
+	sixel_box_shrink(new, hg);
+	return (1);
 }
 
 /* Build an adaptive palette from an RGB histogram. */
@@ -1165,13 +1085,11 @@ sixel_make_palette(struct sixel_hgram *hg, struct sixel_rgb *palette)
 	struct sixel_box	 boxes[SIXEL_PALETTE_SIZE], new;
 	struct sixel_box	*box;
 	uint64_t		 best_score, score, rsum, gsum, bsum, count;
-	uint32_t		 bmask, m;
-	u_int			 i, nbox = 1, best, r, g, b, b0, b1, base;
-	u_int			 index, rrange, grange, brange;
+	uint32_t		 mask, bits;
+	u_int			 i, nbox = 1, best, r, g, b, index;
+	u_int			 rrange, grange, brange;
 
 	/* Initialize the first box. */
-	memset(&boxes[0], 0, sizeof boxes[0]);
-	boxes[0].rmax = boxes[0].gmax = boxes[0].bmax = SIXEL_HGRAM_LEVELS - 1;
 	sixel_box_init(&boxes[0], hg);
 	if (boxes[0].count == 0)
 		return (0);
@@ -1203,18 +1121,14 @@ sixel_make_palette(struct sixel_hgram *hg, struct sixel_rgb *palette)
 
 		rsum = gsum = bsum = 0;
 		count = box->count;
-		bmask = (~(uint32_t)0 >> (31 - box->bmax)) &
-		    (~(uint32_t)0 << box->bmin);
+		mask = sixel_box_mask(box);
 		for (r = box->rmin; r <= box->rmax; r++) {
 			for (g = box->gmin; g <= box->gmax; g++) {
-				m = hg->occ[r][g] & bmask;
-				if (m == 0)
-					continue;
-				b0 = sixel_ctz32(m);
-				b1 = 31 - sixel_clz32(m);
-				base = (r << 10)|(g << 5);
-				for (b = b0; b <= b1; b++) {
-					index = base|b;
+				bits = hg->occ[r][g] & mask;
+				while (bits != 0) {
+					b = ffs(bits) - 1;
+					bits &= bits - 1;
+					index = (r << 10)|(g << 5)|b;
 					rsum += hg->entries[index].r;
 					gsum += hg->entries[index].g;
 					bsum += hg->entries[index].b;
@@ -1229,156 +1143,109 @@ sixel_make_palette(struct sixel_hgram *hg, struct sixel_rgb *palette)
 	return (nbox);
 }
 
-/*
- * Build a luminance-sorted SoA index of the palette.
- *
- * Weighted luminance L = 3*r + 6*g + b satisfies the exact Cauchy-Schwarz
- * bound (L - L_k)^2 <= 10 * (3*dr^2 + 6*dg^2 + db^2), because
- * 10*(3*dr^2 + 6*dg^2 + db^2) - (3*dr + 6*dg + db)^2 =
- *     18*(dr - dg)^2 + 3*(dr - db)^2 + 6*(dg - db)^2 >= 0.
- * Entries with (L_k - L)^2 > 10 * best_distance therefore cannot improve on
- * or tie best_distance.
- */
+/* Sort the palette by luminance and store each channel separately. */
 static void
 sixel_palette_index_init(struct sixel_palette_index *pi,
-    const struct sixel_rgb *palette, u_int ncolours)
+    struct sixel_rgb *palette, u_int ncolours)
 {
-	u_int		order[SIXEL_PALETTE_SIZE];
-	uint16_t	lum[SIXEL_PALETTE_SIZE];
-	u_int		i, j, oi;
-	uint16_t	li, target;
+	u_int	i, j, lum;
 
+	/* Insert the indices in order of increasing luminance. */
 	pi->ncolours = ncolours;
 	for (i = 0; i < ncolours; i++) {
-		order[i] = i;
-		lum[i] = 3U * palette[i].r + 6U * palette[i].g + palette[i].b;
-	}
-	for (i = 1; i < ncolours; i++) {
-		oi = order[i];
-		li = lum[oi];
-		j = i;
-		while (j > 0 && lum[order[j - 1]] > li) {
-			order[j] = order[j - 1];
-			j--;
+		lum = 3 * palette[i].r + 6 * palette[i].g + palette[i].b;
+		for (j = i; j > 0 && pi->lum[j - 1] > lum; j--) {
+			pi->lum[j] = pi->lum[j - 1];
+			pi->idx[j] = pi->idx[j - 1];
 		}
-		order[j] = oi;
+		pi->lum[j] = lum;
+		pi->idx[j] = i;
 	}
 	for (i = 0; i < ncolours; i++) {
-		oi = order[i];
-		pi->r[i] = palette[oi].r;
-		pi->g[i] = palette[oi].g;
-		pi->b[i] = palette[oi].b;
-		pi->idx[i] = oi;
-		pi->lum[i] = lum[oi];
+		j = pi->idx[i];
+		pi->r[i] = palette[j].r;
+		pi->g[i] = palette[j].g;
+		pi->b[i] = palette[j].b;
 	}
+
+	/* Choose a starting position for each luminance bucket. */
 	j = 0;
-	for (i = 0; i < 160; i++) {
-		target = i << 4;
-		while (j + 1 < ncolours && pi->lum[j] < target)
+	for (i = 0; i < nitems(pi->pos_lut); i++) {
+		while (j + 1 < ncolours && pi->lum[j] < i * SIXEL_LUM_STEP)
 			j++;
 		pi->pos_lut[i] = j;
 	}
 }
 
-/* Score a contiguous slice of palette entries using packed keys. */
-static int32_t
-sixel_nearest_range(const struct sixel_palette_index *pi, u_int start,
-    u_int end, int32_t ri, int32_t gi, int32_t bi, int32_t best)
+/*
+ * Break ties by the original palette index. Even at 1024 registers the
+ * largest key, (10 * 255 * 255 + 1) * SIXEL_PALETTE_SIZE - 1, fits in int.
+ */
+static int
+sixel_nearest_range(struct sixel_palette_index *pi, u_int start, u_int end,
+    int r, int g, int b, int best)
 {
-	const u_char	*pr = pi->r;
-	const u_char	*pg = pi->g;
-	const u_char	*pb = pi->b;
-	const u_char	*pidx = pi->idx;
-	u_int		 i;
-	int32_t		 dr, dg, db, key;
+	u_int	i;
+	int	dr, dg, db, distance, key;
 
 	for (i = start; i < end; i++) {
-		dr = ri - (int32_t)pr[i];
-		dg = gi - (int32_t)pg[i];
-		db = bi - (int32_t)pb[i];
-		key = ((3 * dr * dr + 6 * dg * dg + db * db) * 256) |
-		    (int32_t)pidx[i];
+		dr = r - pi->r[i];
+		dg = g - pi->g[i];
+		db = b - pi->b[i];
+		distance = 3 * dr * dr + 6 * dg * dg + db * db;
+		key = distance * SIXEL_PALETTE_SIZE + pi->idx[i];
 		if (key < best)
 			best = key;
 	}
 	return (best);
 }
 
-/* Find the closest adaptive palette entry on a colour-cache miss. */
-static u_int
-sixel_nearest_colour_miss(const struct sixel_palette_index *pi,
-    u_int r, u_int g, u_int b)
+/*
+ * By Cauchy-Schwarz, the squared luminance difference (3*dr + 6*dg + db)^2
+ * is at most 10 times the distance (3*dr^2 + 6*dg^2 + db^2). Stop only
+ * when all remaining colours in this direction are too far away to tie.
+ */
+static int
+sixel_too_far(int delta, int best)
 {
-	int32_t		ri, gi, bi, best;
-	uint32_t	lum, dl, bound;
-	u_int		mid_blk, blk_end, hi, lo, nc, next;
-
-	nc = pi->ncolours;
-	ri = (int32_t)r;
-	gi = (int32_t)g;
-	bi = (int32_t)b;
-	if (nc <= 16) {
-		best = sixel_nearest_range(pi, 0, nc, ri, gi, bi, INT32_MAX);
-		return ((u_int)(best & 0xff));
-	}
-
-	lum = 3U * r + 6U * g + b;
-	mid_blk = (u_int)pi->pos_lut[lum >> 4] & ~15U;
-	blk_end = mid_blk + 16 < nc ? mid_blk + 16 : nc;
-	best = sixel_nearest_range(pi, mid_blk, blk_end, ri, gi, bi,
-	    INT32_MAX);
-	bound = 10U * ((uint32_t)best >> 8);
-	lo = mid_blk;
-	hi = blk_end;
-
-	while (lo > 0 || hi < nc) {
-		if (hi < nc) {
-			if (pi->lum[hi] > lum) {
-				dl = pi->lum[hi] - lum;
-				if (dl * dl > bound) {
-					hi = nc;
-					goto check_lo;
-				}
-			}
-			next = hi + 16 < nc ? hi + 16 : nc;
-			best = sixel_nearest_range(pi, hi, next, ri, gi, bi,
-			    best);
-			bound = 10U * ((uint32_t)best >> 8);
-			hi = next;
-		}
-check_lo:
-		if (lo > 0) {
-			if (lum > pi->lum[lo - 1]) {
-				dl = lum - pi->lum[lo - 1];
-				if (dl * dl > bound) {
-					lo = 0;
-					continue;
-				}
-			}
-			lo -= 16;
-			best = sixel_nearest_range(pi, lo, lo + 16, ri, gi, bi,
-			    best);
-			bound = 10U * ((uint32_t)best >> 8);
-		}
-	}
-
-	return ((u_int)(best & 0xff));
+	return (delta > 0 && delta * delta > 10 * (best / SIXEL_PALETTE_SIZE));
 }
 
 /* Find the closest adaptive palette entry for an RGB colour. */
 static u_int
-sixel_nearest_colour(const struct sixel_palette_index *pi, uint16_t *cache,
+sixel_nearest_colour(struct sixel_palette_index *pi, uint16_t *cache,
     u_int r, u_int g, u_int b)
 {
-	u_int	index, best;
+	u_int	index, lo, hi, end;
+	int	lum, best;
 
 	index = ((r >> 3) << 10)|((g >> 3) << 5)|(b >> 3);
 	if (cache[index] != UINT16_MAX)
 		return (cache[index]);
 
-	best = sixel_nearest_colour_miss(pi, r, g, b);
-	cache[index] = (uint16_t)best;
-	return (best);
+	/* Search from the starting block towards brighter colours. */
+	lum = 3 * r + 6 * g + b;
+	lo = pi->pos_lut[lum / SIXEL_LUM_STEP];
+	lo -= lo % SIXEL_BLOCK_SIZE;
+	hi = lo;
+	best = INT_MAX;
+	do {
+		end = hi + SIXEL_BLOCK_SIZE;
+		if (end > pi->ncolours)
+			end = pi->ncolours;
+		best = sixel_nearest_range(pi, hi, end, r, g, b, best);
+		hi = end;
+	} while (hi < pi->ncolours &&
+	    !sixel_too_far(pi->lum[hi] - lum, best));
+
+	/* Search the remaining blocks towards darker colours. */
+	while (lo > 0 && !sixel_too_far(lum - pi->lum[lo - 1], best)) {
+		lo -= SIXEL_BLOCK_SIZE;
+		best = sixel_nearest_range(pi, lo, lo + SIXEL_BLOCK_SIZE,
+		    r, g, b, best);
+	}
+	cache[index] = best % SIXEL_PALETTE_SIZE;
+	return (cache[index]);
 }
 
 /* Clamp an RGB component to the valid range. */
@@ -1433,9 +1300,8 @@ sixel_make_image_palette(struct sixel_source *src, struct sixel_rgb *palette)
 
 /* Choose an indexed colour for a pixel and diffuse it. */
 static u_int
-sixel_dither_pixel(const struct sixel_rgb *palette,
-    const struct sixel_palette_index *pi, uint16_t *cache, const u_char *pixel,
-    int *current, int *next)
+sixel_dither_pixel(struct sixel_rgb *palette, struct sixel_palette_index *pi,
+    uint16_t *cache, const u_char *pixel, int *current, int *next)
 {
 	int	 alphaerr, rerr, gerr, berr;
 	u_int	 alpha, r, g, b, c;
@@ -1488,15 +1354,16 @@ sixel_make_image(struct image *im, u_int cx, u_int cy, u_int csx, u_int csy,
 	struct sixel_rgb		 palette[SIXEL_PALETTE_SIZE];
 	struct sixel_palette_index	 pindex;
 	struct sixel_source		 src;
-	struct image_geom	*ig = image_get_geometry(im);
-	const u_char		*pixel;
-	uint16_t		*cache;
-	int			*current, *next, *tmp;
-	u_int			 x, y, sx, sy, error_index;
-	u_int			 r, g, b, c, i, nc;
-	uint64_t		 dst_w, dst_h, content_width, content_height;
-	uint64_t		 left, right, top, bottom;
-	size_t			 limit;
+	struct image_geom		*ig = image_get_geometry(im);
+	const u_char			*pixel;
+	uint16_t			*cache;
+	int				*current, *next, *tmp;
+	u_int				 x, y, sx, sy, error_index;
+	u_int				 r, g, b, c, i, nc;
+	uint64_t			 dst_w, dst_h, left, right;
+	uint64_t			 top, bottom;
+	uint64_t			 content_width, content_height;
+	size_t				 limit;
 
 	/* Work out the requested cell crop in destination pixel coordinates. */
 	src.image = im;
