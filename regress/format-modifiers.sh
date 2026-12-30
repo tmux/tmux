@@ -167,6 +167,47 @@ test_format "#{<=:6,5}" "0"
 test_format "#{>=:5,5}" "1"
 test_format "#{>=:4,5}" "0"
 
+# Minimum server version.
+test_format "#{v:#{version}}" "1"
+test_format "#{v:}" ""
+test_format "#{v:3}" ""
+test_format "#{v:3.8.1}" ""
+test_format "#{v:next-3.8a}" ""
+test_format "#{v:3.8-rc2x}" ""
+test_format "#{v:3.-1}" ""
+version=$($TMUX display-message -p '#{version}')
+case $version in
+openbsd-*)
+	test_format "#{v:openbsd-1.0}" "1"
+	test_format "#{v:3.8}" ""
+	;;
+*)
+	test_format "#{v:openbsd-1.0}" ""
+	test_format "#{v:3.7a}" "1"
+	test_format "#{v:10.0}" "0"
+	case $version in
+	next-*)
+		base=${version#next-}
+		test_format "#{v:$base-rc}" "0"
+		test_format "#{v:$base}" "0"
+		;;
+	*-rc*)
+		base=${version%-rc*}
+		test_format "#{v:next-$base}" "1"
+		test_format "#{v:$base-rc}" "1"
+		test_format "#{v:$base}" "0"
+		;;
+	*[a-z])
+		test_format "#{v:${version%?}}" "1"
+		;;
+	*)
+		test_format "#{v:$version-rc2}" "1"
+		test_format "#{v:${version}a}" "0"
+		;;
+	esac
+	;;
+esac
+
 # Negation and canonical boolean.
 test_format "#{!:0}" "1"
 test_format "#{!:1}" "0"
