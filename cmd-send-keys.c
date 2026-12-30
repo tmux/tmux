@@ -195,6 +195,15 @@ cmd_send_keys_exec(struct cmd *self, struct cmdq_item *item)
 		return (CMD_RETURN_ERROR);
 	}
 
+	/* Only send input to a hidden pane when explicitly targeted. */
+	if ((wp->flags & PANE_HIDDEN) &&
+	    !args_has(args, 't') &&
+	    !args_has(args, 'K') &&
+	    !args_has(args, 'M') &&
+	    !Xflag) {
+		return (CMD_RETURN_NORMAL);
+	}
+
 	if (args_has(args, 'N')) {
 		np = args_strtonum_and_expand(args, 'N', 1, 1000, item, &cause);
 		if (cause != NULL) {

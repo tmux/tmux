@@ -1452,6 +1452,7 @@ struct window_pane {
 #define PANE_SYNCSEEN 0x1000000
 #define PANE_VISIBLE 0x2000000
 #define PANE_RESIZEDEFERRED 0x4000000
+#define PANE_HIDDEN 0x8000000
 
 	u_int		 visible_scenes;
 	uint64_t	 visible_scene_generation;
@@ -1726,6 +1727,7 @@ struct layout_cell {
 
 	struct layout_geometry	 g;
 	struct layout_geometry	 fg;
+	uint64_t		 hidden_point;	/* hide order, zero if unset */
 	struct layout_saved	 saved;
 	u_int			 generation;
 	u_int			 zoom_order;
@@ -3990,6 +3992,10 @@ void		 window_resize(struct window *, u_int, u_int, int, int);
 void		 window_pane_send_resize(struct window_pane *, u_int, u_int);
 enum zindex_class window_pane_zindex_class(struct window_pane *);
 struct window_pane *window_pane_zindex_adjacent(struct window_pane *, int);
+void		 window_record_hidden_pane(struct window_pane *);
+void		 window_hide_pane(struct window_pane *, int);
+void		 window_unhide_pane(struct window_pane *);
+struct window_pane *window_last_hidden_pane(struct window *);
 void		 window_raise_pane(struct window_pane *);
 void		 window_lower_pane(struct window_pane *);
 void		 window_fix_pane_zindex(struct window *);

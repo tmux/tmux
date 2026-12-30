@@ -261,8 +261,15 @@ layout_make_node(struct layout_cell *lc, enum layout_type type)
 int
 layout_cell_is_tiled(struct layout_cell *lc)
 {
-	return (lc->type == LAYOUT_WINDOWPANE &&
-	    (~lc->flags & LAYOUT_CELL_FLOATING));
+	if (lc->type != LAYOUT_WINDOWPANE ||
+	    (lc->flags & LAYOUT_CELL_FLOATING)) {
+		return (0);
+	}
+
+	/* A zoomed pane may be temporarily tiled while unzooming another. */
+	if ((lc->flags & LAYOUT_CELL_ZOOMEDTILED) || lc->wp == NULL)
+		return (1);
+	return ((lc->wp->flags & PANE_HIDDEN) == 0);
 }
 
 int
@@ -836,8 +843,11 @@ layout_fix_panes(struct window *w, struct window_pane *skip)
 	u_int			 old_sx, old_sy;
 
 	TAILQ_FOREACH(wp, &w->panes, entry) {
-		if (wp->layout_cell == NULL || wp == skip)
+		if (wp->layout_cell == NULL ||
+		    wp == skip ||
+		    (wp->flags & PANE_HIDDEN)) {
 			continue;
+		}
 
 		if (wp->flags & PANE_ZOOMED)
 			layout_set_size(wp->layout_cell, w->sx, w->sy, 0, 0);
@@ -2507,6 +2517,8 @@ layout_insert_tiled_cell(struct window *w, struct layout_cell *lc)
 {
 	struct layout_cell	*root;
 
+	/* Exclude the returning cell while finding space for it. */
+	lc->flags |= LAYOUT_CELL_FLOATING;
 	layout_restore_tiled_cell(w, lc);
 	if (window_border_type_is_separate(w)) {
 		root = layout_fit(w, NULL);
@@ -2527,6 +2539,7 @@ layout_copy_cells(struct layout_cell *lc, struct layout_cell *parent)
 	copy->wp = lc->wp;
 	copy->generation = lc->generation;
 	copy->zoom_order = lc->zoom_order;
+	copy->hidden_point = lc->hidden_point;
 	memcpy(&copy->g, &lc->g, sizeof copy->g);
 	memcpy(&copy->fg, &lc->fg, sizeof copy->fg);
 	memcpy(&copy->saved, &lc->saved, sizeof copy->saved);
@@ -2638,7 +2651,10 @@ layout_unzoomed_copy(struct window *w)
 	for (i = 0; i < n; i++) {
 		lc = layout_find_pane_cell(preview.layout_root, cells[i]->wp);
 		layout_insert_tiled_cell(&preview, lc);
-		lc->flags &= ~LAYOUT_CELL_ZOOMEDTILED;
+
+		/* Keep hidden tiles in the unzoomed layout. */
+		if (~cells[i]->wp->flags & PANE_HIDDEN)
+			lc->flags &= ~LAYOUT_CELL_ZOOMEDTILED;
 	}
 	free(cells);
 	TAILQ_FOREACH(wp, &w->panes, entry) {

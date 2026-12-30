@@ -73,6 +73,9 @@ static struct window_pane *window_pane_create(struct window *, u_int, u_int,
 		    u_int);
 static void	window_pane_destroy(struct window_pane *);
 static void	window_pane_free(struct window_pane *);
+static struct window_pane *window_next_active_pane(struct window *,
+		    struct window_pane *);
+static int	window_unzoom_panes(struct window *, int, int);
 static void	window_pane_scrollbar_timer(int, short, void *);
 static void	window_pane_full_size_offset(struct window_pane *, int *, int *,
 		    u_int *, u_int *);
@@ -693,7 +696,7 @@ window_pane_floating_overlaps(struct window_pane *fwp, struct window_pane *wp)
 	int	fxoff, fyoff, xoff, yoff, border = 0;
 	u_int	fsx, fsy, sx, sy;
 
-	if (!window_pane_is_floating(fwp))
+	if (!window_pane_is_floating(fwp) || !window_pane_is_visible(fwp))
 		return (0);
 
 	window_pane_full_size_offset(fwp, &fxoff, &fyoff, &fsx, &fsy);
@@ -762,26 +765,29 @@ int
 window_set_active_pane(struct window *w, struct window_pane *wp, int notify)
 {
 	struct window_pane *lastwp;
-	int		    unzoomed = 0;
+	int		    visible, redraw = 0;
 
 	log_debug("%s: pane %%%u", __func__, wp->id);
 
 	if (w->modal != NULL && wp != w->modal)
 		return (0);
-	if (wp == w->active && window_pane_is_visible(wp))
-		return (0);
-	if (!window_pane_is_visible(wp)) {
-		/*
-		 * A floating or zoomed pane can be raised. To show a covered
-		 * tiled pane, unzoom the window.
-		 */
+	if (wp->flags & PANE_HIDDEN) {
+		window_unhide_pane(wp);
+		if (window_pane_is_floating(wp))
+			window_raise_pane(wp);
+		redraw = 1;
+	}
+	visible = window_pane_is_visible(wp);
+	if (wp == w->active && visible)
+		return (redraw);
+	if (!visible) {
 		if (window_pane_is_floating(wp)) {
 			window_raise_pane(wp);
 			if (!window_pane_is_visible(wp))
 				return (0);
 		} else {
-			window_unzoom(w, 1);
-			unzoomed = 1;
+			window_unzoom_panes(w, 1, 0);
+			redraw = 1;
 		}
 	}
 
@@ -801,13 +807,8 @@ window_set_active_pane(struct window *w, struct window_pane *wp, int notify)
 
 	tty_update_window_offset(w);
 
-	/*
-	 * Unzooming changes every pane's geometry and needs a full window
-	 * redraw. Otherwise, only the previous and new active pane's border
-	 * and status appearance changed, so avoid redrawing unaffected pane
-	 * content.
-	 */
-	if (unzoomed)
+	/* Unhiding or unzooming panes requires a full redraw. */
+	if (redraw)
 		server_redraw_window(w);
 	else {
 		server_redraw_window_borders(w);
@@ -1081,6 +1082,94 @@ window_raise_pane(struct window_pane *wp)
 	redraw_invalidate_scene(w);
 }
 
+/* Record a hidden pane in the order used by resize-pane -H. */
+void
+window_record_hidden_pane(struct window_pane *wp)
+{
+	static uint64_t	 next_hidden;
+
+	wp->flags |= PANE_HIDDEN;
+	wp->layout_cell->hidden_point = ++next_hidden;
+}
+
+/* Hide a pane and optionally transfer focus as when closing it. */
+void
+window_hide_pane(struct window_pane *wp, int refocus)
+{
+	struct window		*w = wp->window;
+	struct layout_cell	*lc = wp->layout_cell;
+	struct window_pane	*next;
+	int			 tiled;
+
+	if ((wp->flags & PANE_HIDDEN) || wp == w->modal || lc == NULL)
+		return;
+	tiled = layout_cell_is_tiled(lc);
+	if (tiled)
+		layout_remove_tiled_cell(w, lc);
+	window_record_hidden_pane(wp);
+	if (tiled) {
+		layout_fix_offsets(w);
+		layout_fix_panes(w, NULL);
+	}
+
+	if (refocus && wp == w->active) {
+		next = window_next_active_pane(w, wp);
+		if (next != NULL)
+			window_set_active_pane(w, next, 1);
+	}
+	if (wp->flags & PANE_ZOOMED)
+		window_notify_zoom(w, 1);
+	events_fire_window("window-layout-changed", w);
+	redraw_invalidate_scene(w);
+	server_redraw_window(w);
+}
+
+/* Unhide a pane without selecting or raising it. */
+void
+window_unhide_pane(struct window_pane *wp)
+{
+	struct window		*w = wp->window;
+	struct layout_cell	*lc = wp->layout_cell;
+	int			 was_zoomed = 0;
+
+	if (~wp->flags & PANE_HIDDEN)
+		return;
+	if (wp->flags & PANE_ZOOMED)
+		was_zoomed = (window_zoomed_pane(w) != NULL);
+	wp->flags &= ~PANE_HIDDEN;
+	lc->hidden_point = 0;
+	if (!window_pane_is_floating(wp))
+		layout_insert_tiled_cell(w, lc);
+	layout_fix_offsets(w);
+	layout_fix_panes(w, NULL);
+
+	if (wp->flags & PANE_ZOOMED)
+		window_notify_zoom(w, was_zoomed);
+	events_fire_window("window-layout-changed", w);
+	redraw_invalidate_scene(w);
+	server_redraw_window(w);
+}
+
+/* Find the most recently hidden pane in this window. */
+struct window_pane *
+window_last_hidden_pane(struct window *w)
+{
+	struct window_pane	*wp, *last = NULL;
+	struct layout_cell	*lc;
+	uint64_t		 point = 0;
+
+	TAILQ_FOREACH(wp, &w->panes, entry) {
+		lc = wp->layout_cell;
+		if ((wp->flags & PANE_HIDDEN) &&
+		    lc != NULL &&
+		    lc->hidden_point > point) {
+			last = wp;
+			point = lc->hidden_point;
+		}
+	}
+	return (last);
+}
+
 /* Move a pane to the back of its zindex class. */
 void
 window_lower_pane(struct window_pane *wp)
@@ -1167,7 +1256,10 @@ window_unzoom_one(struct window_pane *wp, int ordered)
 
 	if (!(lc->flags & LAYOUT_CELL_ZOOMEDTILED))
 		memcpy(&lc->g, &lc->fg, sizeof lc->g);
-	else if (!ordered)
+	else if (wp->flags & PANE_HIDDEN) {
+		lc->flags &= ~(LAYOUT_CELL_FLOATING|LAYOUT_CELL_ZOOMEDTILED);
+		lc->zoom_order = 0;
+	} else if (!ordered)
 		layout_unzoom_tiled_pane(w, lc);
 	else {
 		lc->flags &= ~LAYOUT_CELL_ZOOMEDTILED;
@@ -1177,7 +1269,7 @@ window_unzoom_one(struct window_pane *wp, int ordered)
 	window_unzoom_placement(wp);
 }
 
-/* Focus the top pane if a zoomed pane now covers the active one. */
+/* Select the top visible pane if the active pane is hidden or covered. */
 void
 window_fix_pane_focus(struct window *w)
 {
@@ -1216,11 +1308,12 @@ window_notify_zoom(struct window *w, int was_zoomed)
 
 /* Update pane geometry and focus after unzooming. */
 static void
-window_unzoom_finish(struct window *w, int notify)
+window_unzoom_finish(struct window *w, int notify, int was_zoomed)
 {
 	window_update_panes(w, NULL);
 	if (notify) {
-		window_notify_zoom(w, 1);
+		if (was_zoomed)
+			window_notify_zoom(w, 1);
 		events_fire_window("window-layout-changed", w);
 	}
 }
@@ -1249,7 +1342,8 @@ window_zoom_place(struct window_pane *wp)
 			lc->zoom_order = n;
 		}
 		lc->zoom_order++;
-		layout_remove_tiled_cell(w, lc);
+		if (~wp->flags & PANE_HIDDEN)
+			layout_remove_tiled_cell(w, lc);
 		lc->flags |= LAYOUT_CELL_FLOATING|LAYOUT_CELL_ZOOMEDTILED;
 	} else if (~lc->flags & LAYOUT_CELL_ZOOMEDTILED)
 		memcpy(&lc->fg, &lc->g, sizeof lc->fg);
@@ -1294,37 +1388,61 @@ window_unzoom_pane(struct window_pane *wp, int notify)
 	if ((~wp->flags & PANE_ZOOMED) || wp->layout_cell == NULL)
 		return (-1);
 	window_unzoom_one(wp, 0);
-	window_unzoom_finish(w, notify);
+	window_unzoom_finish(w, notify, !(wp->flags & PANE_HIDDEN));
 	return (0);
 }
 
-/* Unzoom every pane, keeping floating panes in their relative Z order. */
-int
-window_unzoom(struct window *w, int notify)
+/* Leave hidden panes zoomed when selecting a covered tile. */
+static int
+window_unzoom_panes(struct window *w, int notify, int all)
 {
 	struct window_pane	*wp, *next;
 	struct layout_cell	**cells;
 	u_int			 i, n;
-	int			 changed = 0;
+	int			 changed = 0, ordered = 1, was_zoomed = 0;
 
+	if (notify)
+		was_zoomed = (window_zoomed_pane(w) != NULL);
+
+	/* Restore tiled panes in reverse zoom order. */
 	cells = layout_zoomed_tiled_cells(w, &n);
-	for (i = 0; i < n; i++)
-		window_unzoom_one(cells[i]->wp, 1);
+	for (i = 0; i < n; i++) {
+		wp = cells[i]->wp;
+		if (!all && (wp->flags & PANE_HIDDEN)) {
+			/* Restore older tiles around this hidden zoom. */
+			ordered = 0;
+			continue;
+		}
+		window_unzoom_one(wp, ordered);
+		changed = 1;
+	}
 	free(cells);
 
 	TAILQ_FOREACH_SAFE(wp, &w->z_index, zentry, next) {
-		if (wp->flags & PANE_ZOOMED) {
-			window_unzoom_one(wp, 1);
-			changed = 1;
+		if ((~wp->flags & PANE_ZOOMED) ||
+		    (!all && (wp->flags & PANE_HIDDEN))) {
+			continue;
 		}
+		window_unzoom_one(wp, 1);
+		changed = 1;
 	}
-	if (!changed && n == 0)
+	if (!changed)
 		return (-1);
 
 	/* Callers replacing the layout update sizes and focus afterwards. */
 	if (notify)
-		window_unzoom_finish(w, 1);
+		window_unzoom_finish(w, 1, was_zoomed);
 	return (0);
+}
+
+/* Unzoom every pane, including hidden panes. */
+int
+window_unzoom(struct window *w, int notify)
+{
+	int	result;
+
+	result = window_unzoom_panes(w, notify, 1);
+	return (result);
 }
 
 /* Find the frontmost zoomed pane in Z order. */
@@ -1334,7 +1452,7 @@ window_zoomed_pane(struct window *w)
 	struct window_pane	*wp;
 
 	TAILQ_FOREACH(wp, &w->z_index, zentry) {
-		if (wp->flags & PANE_ZOOMED)
+		if ((wp->flags & PANE_ZOOMED) && (~wp->flags & PANE_HIDDEN))
 			break;
 	}
 	return (wp);
@@ -1436,14 +1554,20 @@ window_lost_pane(struct window *w, struct window_pane *wp)
 	/* Remove zoom now so the panes it covered are visible again. */
 	if (wp->flags & PANE_ZOOMED) {
 		wp->flags &= ~PANE_ZOOMED;
-		if (window_zoomed_pane(w) == NULL)
-			events_fire_window("window-unzoomed", w);
+		if (~wp->flags & PANE_HIDDEN)
+			window_notify_zoom(w, 1);
 	}
 
 	if (wp == w->active) {
 		w->active = window_next_active_pane(w, wp);
 		if (wp == w->modal)
 			w->modal = w->modal_last = NULL;
+		if (w->active == NULL) {
+			/* Keep a target if all remaining panes are hidden. */
+			w->active = TAILQ_PREV(wp, window_panes, entry);
+			if (w->active == NULL)
+				w->active = TAILQ_NEXT(wp, entry);
+		}
 		if (w->active != NULL) {
 			window_pane_stack_remove(&w->last_panes, w->active);
 			w->active->flags |= PANE_CHANGED;
@@ -1482,9 +1606,17 @@ window_pane_at_index(struct window *w, u_int idx)
 struct window_pane *
 window_pane_next_by_number(struct window *w, struct window_pane *wp, u_int n)
 {
+	struct window_pane	*start;
+
 	for (; n > 0; n--) {
-		if ((wp = TAILQ_NEXT(wp, entry)) == NULL)
-			wp = TAILQ_FIRST(&w->panes);
+		start = wp;
+		do {
+			wp = TAILQ_NEXT(wp, entry);
+			if (wp == NULL)
+				wp = TAILQ_FIRST(&w->panes);
+		} while ((wp->flags & PANE_HIDDEN) && wp != start);
+		if (wp->flags & PANE_HIDDEN)
+			return (NULL);
 	}
 
 	return (wp);
@@ -1494,9 +1626,17 @@ struct window_pane *
 window_pane_previous_by_number(struct window *w, struct window_pane *wp,
     u_int n)
 {
+	struct window_pane	*start;
+
 	for (; n > 0; n--) {
-		if ((wp = TAILQ_PREV(wp, window_panes, entry)) == NULL)
-			wp = TAILQ_LAST(&w->panes, window_panes);
+		start = wp;
+		do {
+			wp = TAILQ_PREV(wp, window_panes, entry);
+			if (wp == NULL)
+				wp = TAILQ_LAST(&w->panes, window_panes);
+		} while ((wp->flags & PANE_HIDDEN) && wp != start);
+		if (wp->flags & PANE_HIDDEN)
+			return (NULL);
 	}
 
 	return (wp);
@@ -1563,8 +1703,11 @@ window_count_panes(struct window *w, int with_floating)
 	u_int			 n = 0;
 
 	TAILQ_FOREACH(wp, &w->panes, entry) {
-		if (with_floating || !window_pane_is_floating(wp))
+		if (with_floating ||
+		    (!window_pane_is_floating(wp) &&
+		    (~wp->flags & PANE_HIDDEN))) {
 			n++;
+		}
 	}
 	return (n);
 }
@@ -1637,6 +1780,8 @@ window_pane_printable_flags(struct window_pane *wp)
 		flags[pos++] = 'Z';
 	if (window_pane_is_floating(wp))
 		flags[pos++] = 'F';
+	if (wp->flags & PANE_HIDDEN)
+		flags[pos++] = 'H';
 	if (wp->flags & PANE_ALWAYSONTOP)
 		flags[pos++] = 'A';
 	if (wp == w->modal)
@@ -2471,14 +2616,14 @@ window_pane_is_visible(struct window_pane *wp)
 	struct window		*w = wp->window;
 	struct window_pane	*wp1;
 
-	if (wp->layout_cell == NULL)
+	if (wp->layout_cell == NULL || (wp->flags & PANE_HIDDEN))
 		return (0);
 
 	/* A pane is covered by any zoomed pane in front of it. */
 	TAILQ_FOREACH(wp1, &w->z_index, zentry) {
 		if (wp1 == wp)
 			return (1);
-		if (wp1->flags & PANE_ZOOMED)
+		if ((wp1->flags & PANE_ZOOMED) && (~wp1->flags & PANE_HIDDEN))
 			return (0);
 	}
 	return (1);
@@ -2700,6 +2845,7 @@ window_pane_find_up(struct window_pane *wp)
 
 	TAILQ_FOREACH(next, &w->panes, entry) {
 		if (next == wp ||
+		    (next->flags & PANE_HIDDEN) ||
 		    !window_pane_layout_size_offset(next, root, &xoff, &yoff,
 		    &sx, &sy)) {
 			continue;
@@ -2773,6 +2919,7 @@ window_pane_find_down(struct window_pane *wp)
 
 	TAILQ_FOREACH(next, &w->panes, entry) {
 		if (next == wp ||
+		    (next->flags & PANE_HIDDEN) ||
 		    !window_pane_layout_size_offset(next, root, &xoff, &yoff,
 		    &sx, &sy)) {
 			continue;
@@ -2837,6 +2984,7 @@ window_pane_find_left(struct window_pane *wp)
 
 	TAILQ_FOREACH(next, &w->panes, entry) {
 		if (next == wp ||
+		    (next->flags & PANE_HIDDEN) ||
 		    !window_pane_layout_size_offset(next, root, &xoff, &yoff,
 		    &sx, &sy)) {
 			continue;
@@ -2901,6 +3049,7 @@ window_pane_find_right(struct window_pane *wp)
 
 	TAILQ_FOREACH(next, &w->panes, entry) {
 		if (next == wp ||
+		    (next->flags & PANE_HIDDEN) ||
 		    !window_pane_layout_size_offset(next, root, &xoff, &yoff,
 		    &sx, &sy)) {
 			continue;
