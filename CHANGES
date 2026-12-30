@@ -1,5 +1,18 @@
 CHANGES FROM 3.8b TO 3.9
 
+* Several panes in a window may now be zoomed at once (Michael Grant,
+  issue 5668).
+
+  - resize-pane -Z toggles zoom for the target pane and resize-pane -aZ
+    unzooms all panes in the window.
+
+  - Floating panes can appear above, below or between zoomed panes and
+    move-pane -z changes their order. new-pane -A keeps a pane above
+    ordinary floating panes as well as zoomed panes.
+
+  - Applications in panes covered by a zoomed pane keep their terminal
+    size until they become visible again.
+
 * Improved image support:
 
   - tmux can receive and display images using the Kitty graphics protocol
@@ -7,6 +20,12 @@ CHANGES FROM 3.8b TO 3.9
 
   - Images now scroll with pane content, are clipped correctly around
     floating panes and remain visible in copy mode.
+
+  - tmux can convert between SIXEL and Kitty graphics and draw images
+    using text on terminals which support neither (Michael Grant).
+
+  - image-size-limit, image-total-size-limit and image-total-count-limit
+    control the size and number of images stored by the server.
 
   - The configure flag is now --enable-images.
 
@@ -35,6 +54,9 @@ CHANGES FROM 3.8b TO 3.9
   - tiled-layout-min-columns sets the minimum number of columns in the tiled
     layout (Johhny Halfmoon, issue 5879).
 
+* After break-pane -W, join-pane restores the pane's previous size if the
+  layout is unchanged and there is room (Michael Grant, issue 5668).
+
 * Copy mode improvements:
 
   - when the shell marks commands with OSC 133, copy mode can select, copy
@@ -50,6 +72,10 @@ CHANGES FROM 3.8b TO 3.9
   - copy-mode-cursor-style and copy-mode-cursor-colour control the appearance
     of the cursor in copy mode (issue 5922).
 
+* In copy mode, e with emacs keys or M-e with vi keys opens the selection
+  in an editor (Michael Grant). With vi keys, [ and ] jump to the previous
+  and next shell prompts (issue 6044).
+
 * switch-mode can sort choices by index, name or activity with -O, reverse
   the order with -r, or read choices from a file with -f (issues 5696 and
   5738).
@@ -57,8 +83,22 @@ CHANGES FROM 3.8b TO 3.9
 * In tree mode, R renames the selected session or window or changes a pane
   title (Michael Grant).
 
+* In tree mode, s creates a session and w creates a window (Michael Grant).
+  choose-tree -i starts with information about the selected item in place
+  of the preview (Wei-Lun Li, issue 5834).
+
+* Tab and BTab cycle through command prompt completions and Enter accepts
+  the selected match.
+
 * prompt-completion-format controls how command prompt completions appear
   (Michael Grant).
+
+* list-commands -h (alias help) shows a short description of each command.
+  With -hh, the syntax is also shown (issue 5438).
+
+* tmux no longer interprets bracketed pastes as key bindings or terminal
+  replies (Elias Kunnas, issue 6029). Control characters are escaped as with
+  paste-buffer (issue 6006).
 
 * A new mouse-pointer option instructs tmux to change the mouse pointer shape
   according to the pointer-shape and copy-mode-pointer-shape options on
@@ -67,11 +107,22 @@ CHANGES FROM 3.8b TO 3.9
 * An ambiguous-width option now controls whether East Asian ambiguous width
   characters occupy one or two columns (issue 5942).
 
+* unicode-cluster-width controls whether characters in clusters such as
+  Indic conjuncts are displayed separately or together in one or two
+  columns (Prasanna Joshi, issue 5994).
+
 * window-default-command overrides default-command for individual windows
   (Meriel Sartha Mittelbach).
 
 * run-shell -n names a timer so it can be replaced or cancelled (Conor
   Taylor, issue 5956).
+
+* wait-for -Es prints each matching event and continues waiting. Use -o
+  with wait-for -E to specify the output format (Conor Taylor, issue 6024).
+
+* The pane_visible format shows whether a pane is visible on any attached
+  client, excluding control mode clients. The pane-visible and pane-invisible
+  hooks run when this changes (Conor Taylor, issue 5950).
 
 * The key-table-changed hook now runs when a client changes key tables (Jacob
   Hanks, issue 5979).
@@ -80,9 +131,44 @@ CHANGES FROM 3.8b TO 3.9
   available as formats and forwards the active pane's status to the terminal (Brian
   Cosgrove, issues 5830 and 5907).
 
+* The pane_command_line and hook_command_line formats give the command line
+  if reported by the shell with OSC 133 (issue 5711).
+
+* When several windows match a target, the {best} prefix prefers the current
+  window, then the most recently used, then the one with the lowest index.
+  {exact} is an alias for = in session and window targets (issue 6022).
+
+* rename-session, rename-window and select-pane -T accept -n to use the
+  new name or title without expanding formats (Michael Grant).
+
+* clear-history -l also clears the screen, keeping the cursor line or a
+  specified number of lines ending at the cursor. -l 0 clears the entire
+  screen (issue 6009).
+
 * display-panes -P prints the selected pane ID.
 
 * refresh-client -q asks the terminal for its size (Charlie Stanley, issue 5766).
+
+* send-keys -N now accepts a repeat count of at most 1000.
+
+* The popup-style, popup-border-style and popup-border-lines options and
+  the -N flag to display-popup have been removed.
+
+* If set and nonempty, TMUX_TMPDIR must be an absolute path to an existing
+  directory with no .. components (Alexandre Fiori).
+
+* On Linux the server now uses its own session keyring so it can continue
+  to use keys after logout (Ilya Priven, issue 5709).
+
+* The utmp option controls whether tmux maintains utmp records for panes
+  when built with utempter (Damian Nowak, issue 5657).
+
+* Fix replies to clipboard and colour queries arriving out of order or
+  being lost when both are pending (Dmitry Torokhov, issues 6002, 6008
+  and 6011).
+
+* Prevent lines from before the last screen clear reappearing when a pane
+  is resized (Aditya Merchant, issue 6071).
 
 CHANGES FROM 3.8a TO 3.8b
 
