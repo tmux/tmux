@@ -1,4 +1,4 @@
-/* $OpenBSD: tmux.h,v 1.1553 2026/12/30 10:08:48 nicm Exp $ */
+/* $OpenBSD: tmux.h,v 1.1554 2026/12/30 16:41:02 nicm Exp $ */
 
 /*
  * Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -1213,6 +1213,7 @@ struct screen_write_ctx {
 #define SCREEN_WRITE_CHECKED_IF_OBSCURED 0x4
 #define SCREEN_WRITE_INPUT 0x8
 #define SCREEN_WRITE_PENDING 0x10
+#define SCREEN_WRITE_CHECKED_OFFSET 0x20
 
 	screen_write_init_ctx_cb	 init_ctx_cb;
 	void				*arg;

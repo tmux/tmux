@@ -1,4 +1,4 @@
-/* $OpenBSD: input.c,v 1.309 2026/12/30 10:08:48 nicm Exp $ */
+/* $OpenBSD: input.c,v 1.310 2026/12/30 16:41:02 nicm Exp $ */
 
 /*
  * Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -133,6 +133,7 @@ struct input_ctx {
 	int				flags;
 #define INPUT_DISCARD 0x1
 #define INPUT_LAST 0x2
+#define INPUT_GROUND_TIMER 0x4
 
 	struct input_requests		requests;
 	u_int				request_count;
@@ -781,6 +782,7 @@ input_ground_timer_callback(__unused int fd, __unused short events, void *arg)
 	struct input_ctx	*ictx = arg;
 
 	log_debug("%s: %s expired" , __func__, ictx->state->name);
+	ictx->flags &= ~INPUT_GROUND_TIMER;
 	input_reset(ictx, 0);
 }
 
@@ -790,7 +792,18 @@ input_start_ground_timer(struct input_ctx *ictx)
 {
 	struct timeval	tv = { .tv_sec = 5, .tv_usec = 0 };
 
-	event_add(&ictx->ground_timer, &tv);
+	if (event_add(&ictx->ground_timer, &tv) == 0)
+		ictx->flags |= INPUT_GROUND_TIMER;
+}
+
+/* Stop the timer if waiting for a string terminator. */
+static void
+input_stop_ground_timer(struct input_ctx *ictx)
+{
+	if (ictx->flags & INPUT_GROUND_TIMER) {
+		event_del(&ictx->ground_timer);
+		ictx->flags &= ~INPUT_GROUND_TIMER;
+	}
 }
 
 /* Reset cell state to default. */
@@ -884,7 +897,7 @@ input_free(struct input_ctx *ictx)
 	free(ictx->input_buf);
 
 	free(ictx->since_ground_buf);
-	event_del(&ictx->ground_timer);
+	input_stop_ground_timer(ictx);
 
 	screen_write_stop_sync(ictx->wp);
 	free(ictx);
@@ -1269,7 +1282,7 @@ input_reply(struct input_ctx *ictx, const char *fmt, ...)
 static void
 input_clear(struct input_ctx *ictx)
 {
-	event_del(&ictx->ground_timer);
+	input_stop_ground_timer(ictx);
 
 	*ictx->interm_buf = '\0';
 	ictx->interm_len = 0;
@@ -1289,7 +1302,7 @@ input_clear(struct input_ctx *ictx)
 static void
 input_ground(struct input_ctx *ictx)
 {
-	event_del(&ictx->ground_timer);
+	input_stop_ground_timer(ictx);
 	ictx->since_ground_len = 0;
 	if (ictx->since_ground_space > INPUT_GROUND_START) {
 		ictx->since_ground_space = INPUT_GROUND_START;
