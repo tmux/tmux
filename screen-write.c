@@ -1,4 +1,4 @@
-/* $OpenBSD: screen-write.c,v 1.335 2026/12/30 16:41:02 nicm Exp $ */
+/* $OpenBSD: screen-write.c,v 1.336 2026/12/30 16:49:47 nicm Exp $ */
 
 /*
  * Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -1528,51 +1528,75 @@ screen_write_alignmenttest(struct screen_write_ctx *ctx)
 	screen_write_redraw_pane(ctx, &ttyctx);
 }
 
-/* Break up a tab or wide character. */
+/* Check for padding without unpacking the cell. */
 static int
-screen_write_clear_padding(struct screen_write_ctx *ctx, u_int px)
+screen_write_is_padding(struct screen *s, u_int px)
+{
+	struct grid		*gd = s->grid;
+	struct grid_line	*gl;
+	struct grid_cell_entry	*gce;
+
+	if (px >= gd->sx || s->cy >= gd->sy)
+		return (0);
+	gl = grid_get_line(gd, gd->hsize + s->cy);
+	if (px >= gl->cellsize)
+		return (0);
+
+	gce = &gl->celldata[px];
+	if (~gce->flags & GRID_FLAG_EXTENDED)
+		return (gce->flags & GRID_FLAG_PADDING);
+	if (gce->offset >= gl->extdsize)
+		return (0);
+	return (gl->extddata[gce->offset].flags & GRID_FLAG_PADDING);
+}
+
+/* Break up a tab or wide character and return its leading cell. */
+static u_int
+screen_write_clear_padding1(struct screen_write_ctx *ctx, u_int px,
+    struct grid_cell *gc)
 {
 	struct screen		*s = ctx->s;
 	struct grid		*gd = s->grid;
-	struct grid_cell	 gc, blank;
-	u_int			 xx, sx = screen_size_x(s);
+	struct grid_cell	 blank;
+	u_int			 xx;
 	int			 tab;
 
-	if (px >= sx)
-		return (0);
-	grid_view_get_cell(gd, px, s->cy, &gc);
-	if (~gc.flags & GRID_FLAG_PADDING)
-		return (0);
-
-	/* Find the leading cell. */
-	for (xx = px; xx > 0; xx--) {
-		grid_view_get_cell(gd, xx - 1, s->cy, &gc);
-		if (~gc.flags & GRID_FLAG_PADDING) {
-			xx--;
+	while (px > 0) {
+		px--;
+		if (!screen_write_is_padding(s, px))
 			break;
-		}
 	}
+	grid_view_get_cell(gd, px, s->cy, gc);
 
 	/* If it is a tab, preserve the attributes. */
-	tab = (gc.flags & GRID_FLAG_TAB);
+	tab = (gc->flags & GRID_FLAG_TAB);
 	if (tab) {
-		memcpy(&blank, &gc, sizeof blank);
+		memcpy(&blank, gc, sizeof blank);
 		blank.flags &= ~GRID_FLAG_TAB;
 		utf8_set(&blank.data, ' ');
 	}
 
 	/* Replace it and its padding with spaces. */
-	for (;;) {
+	xx = px;
+	do {
 		if (tab)
 			grid_view_set_cell(gd, xx, s->cy, &blank);
 		else
 			screen_write_clear_cell(ctx, xx, s->cy);
-		if (++xx == sx)
-			break;
-		grid_view_get_cell(gd, xx, s->cy, &gc);
-		if (~gc.flags & GRID_FLAG_PADDING)
-			break;
-	}
+		xx++;
+	} while (screen_write_is_padding(s, xx));
+	return (px);
+}
+
+/* Clear any padding at the given column. */
+static int
+screen_write_clear_padding(struct screen_write_ctx *ctx, u_int px)
+{
+	struct grid_cell	gc;
+
+	if (!screen_write_is_padding(ctx->s, px))
+		return (0);
+	screen_write_clear_padding1(ctx, px, &gc);
 	return (1);
 }
 
@@ -2788,21 +2812,11 @@ screen_write_collect_end(struct screen_write_ctx *ctx)
 		check = 1;
 	for (i = 0; i < 2; i++) {
 		px = (i == 0 ? start : end);
-		if (px >= screen_size_x(s))
-			continue;
-		grid_view_get_cell(s->grid, px, s->cy, &gc);
-		if (~gc.flags & GRID_FLAG_PADDING)
+		if (!screen_write_is_padding(s, px))
 			continue;
 		check = 0;
-		for (bx = px; bx > 0; bx--) {
-			grid_view_get_cell(s->grid, bx - 1, s->cy, &gc);
-			if (~gc.flags & GRID_FLAG_PADDING) {
-				bx--;
-				break;
-			}
-		}
+		bx = screen_write_clear_padding1(ctx, px, &gc);
 		ex = bx + gc.data.width;
-		screen_write_clear_padding(ctx, px);
 		if (~gc.flags & GRID_FLAG_TAB) {
 			if (bx < start)
 				screen_write_insert_clears(ctx, bx, start - bx);
