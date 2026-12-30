@@ -66,6 +66,11 @@ def matches(name, value):
     if name == "XDA-ghostty":
         return kind == "ghostty 1.2.0" and {
             "kittygraphics", "margins", "sync", "usstyle", "progressbar"} <= features
+    if name == "XDA-witty":
+        return kind == "witty 0.0.13" and {
+            "ccolour", "cstyle", "extkeys", "focus", "hyperlinks",
+            "imagescroll", "kittygraphics", "margins", "osc7", "overline",
+            "pointer", "progressbar", "sync", "usstyle"} <= features
     if name == "XDA-WezTerm":
         return kind == "WezTerm 20240203-110809-5046fc22" and {
             "sixel", "overline", "sync", "usstyle"} <= features and \
@@ -86,6 +91,7 @@ reports = [
     ("XDA-kitty", b"\033P>|kitty(0.43.0)\033\\"),
     ("XDA-kitty-nosync", b"\033P>|kitty(0.43.0)\033\\"),
     ("XDA-ghostty", b"\033P>|ghostty 1.2.0\033\\"),
+    ("XDA-witty", b"\033P>|witty 0.0.13\033\\"),
     ("XDA-WezTerm", b"\033P>|WezTerm 20240203-110809-5046fc22\033\\"),
     ("sync", b"\033[?2026;2$y"),
     ("kitty-graphics", b"\033_Gi=31;OK\033\\"),

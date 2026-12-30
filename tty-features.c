@@ -742,6 +742,23 @@ tty_default_features(struct client *c, const char *name, u_int version)
 			      "sync,"
 			      "usstyle"
 		},
+		{ .name = "witty",
+		  .features = TTY_FEATURES_BASE_MODERN_XTERM ","
+			      "ccolour,"
+			      "cstyle,"
+			      "extkeys,"
+			      "focus,"
+			      "hyperlinks,"
+			      "imagescroll,"
+			      "kittygraphics,"
+			      "margins,"
+			      "osc7,"
+			      "overline,"
+			      "pointer,"
+			      "progressbar,"
+			      "sync,"
+			      "usstyle"
+		},
 		{ .name = "XTerm",
 		  /*
 		   * xterm also supports DECSLRM and DECFRA, but they can be
