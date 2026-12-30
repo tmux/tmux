@@ -1,5 +1,7 @@
 #!/bin/sh
 
+. ./regress-common.inc
+
 # A floating pane that is larger than a tiled pane on every side (so none of
 # its edges fall inside the tiled pane) must still hide that pane: output from
 # the covered pane must not be drawn over the floating pane.
@@ -33,32 +35,6 @@ cleanup()
 	rm -rf "$DIR"
 }
 trap cleanup 0 1 15
-
-wait_outer_has()
-{
-	marker=$1
-	i=0
-	while [ "$i" -lt 50 ]; do
-		$OUTER capture-pane -p -t outer:0.0 >"$CAPTURE" 2>/dev/null || true
-		grep -q "$marker" "$CAPTURE" && return 0
-		sleep 0.1
-		i=$((i + 1))
-	done
-	fail "outer client did not show $marker"
-}
-
-wait_inner_has()
-{
-	marker=$1
-	i=0
-	while [ "$i" -lt 50 ]; do
-		$INNER capture-pane -p -t "$2" 2>/dev/null |
-		    grep -q "$marker" && return 0
-		sleep 0.1
-		i=$((i + 1))
-	done
-	fail "inner pane $2 did not contain $marker"
-}
 
 # Covered pane: waits for the trigger, then scrolls a small region.
 cat >"$EMITTER" <<'PERL'
@@ -125,10 +101,13 @@ $OUTER set-option -g status off \; \
     "$TEST_TMUX" -Lcovers-inner-$$ -f/dev/null attach-session -t inner ||
     exit 1
 
-wait_outer_has FFFFFFFFFF
+wait_until capture_has_text FFFFFFFFFF "$CAPTURE" \
+    $OUTER capture-pane -p -t outer:0.0 ||
+	fail "outer client did not show FFFFFFFFFF"
 sleep 1
 : >"$TRIGGER"
-wait_inner_has COVERED "$COVERED"
+wait_for_text COVERED $INNER capture-pane -p -t "$COVERED" ||
+	fail "inner pane $COVERED did not contain COVERED"
 sleep 1
 $OUTER capture-pane -p -t outer:0.0 >"$CAPTURE"
 grep -q COVERED "$CAPTURE" && fail "covered pane drawn over floating pane"

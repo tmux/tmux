@@ -1,4 +1,4 @@
-/* $OpenBSD: cmd-list-windows.c,v 1.54 2026/11/21 12:52:38 nicm Exp $ */
+/* $OpenBSD: cmd-list-windows.c,v 1.55 2026/12/21 08:11:49 nicm Exp $ */
 
 /*
  * Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -95,7 +95,7 @@ cmd_list_windows_exec(struct cmd *self, struct cmdq_item *item)
 		wl = l[i];
 		s = wl->session;
 		ft = format_create(cmdq_get_client(item), item, FORMAT_NONE, 0);
-		format_add(ft, "line", "%u", n);
+		format_add(ft, "line", "%u", i);
 		format_defaults(ft, c, s, wl, NULL);
 
 		if (filter != NULL) {

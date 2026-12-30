@@ -257,7 +257,7 @@ emit '\033[?2026h\033[1;2H\033[0mX\033[4;3H\033[7mY'
 emit '\033[0m\033[7;1H\033[2K\033[?2026l'
 check_screen attributes-sync
 
-# EL uses the active background and can keep the foreground for the next row.
+# Some terminals use the foreground as well as the background for EL.
 emit '\033[0m\033[2J\033[H\033[32mdefault\033[39m\033[K'
 emit '\033[2;1H\033[32;44mbasic\033[39m\033[K'
 emit '\033[3;1H\033[32;48;5;111mindexed\033[39m\033[K'
@@ -269,10 +269,10 @@ wait_for_text finished cat "$DIR/erase" || exit 1
 $OUTER pipe-pane -t outer:0.0 || exit 1
 check_screen erase-backgrounds
 if [ "$1" = bce ]; then
-	el=$(printf '\033[K')
+	reset_el=$(printf '\033[39m\033[K')
 	for word in default basic indexed rgb; do
-		grep -Fq "$word$el" "$DIR/erase" ||
-		    fail "unexpected attributes before EL after $word"
+		grep -Fq "$word$reset_el" "$DIR/erase" ||
+		    fail "expected foreground reset before EL after $word"
 	done
 fi
 

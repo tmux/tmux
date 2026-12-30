@@ -1,5 +1,7 @@
 #!/bin/sh
 
+. ./regress-common.inc
+
 # Horizontal motion at the edge must not stop an active selection scroll.
 
 PATH=/bin:/usr/bin
@@ -27,15 +29,9 @@ fail()
 # Wait for a mouse update to reach the copy cursor before sampling scrolling.
 wait_cursor()
 {
-	i=0
-	while [ "$i" -lt 100 ]; do
-		got=$($TMUX display-message -p \
-		    '#{copy_cursor_x},#{copy_cursor_y},#{selection_active}')
-		[ "$got" = "$1" ] && return 0
-		sleep 0.05
-		i=$((i + 1))
-	done
-	fail "copy cursor: got '$got', expected '$1'"
+	wait_for_output "$1" $TMUX display-message -p \
+	    '#{copy_cursor_x},#{copy_cursor_y},#{selection_active}' ||
+		fail "expected copy cursor '$1'"
 }
 
 wait_scroll()

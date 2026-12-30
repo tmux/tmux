@@ -1,5 +1,7 @@
 #!/bin/sh
 
+. ./regress-common.inc
+
 # Switching windows in the same session must redraw the attached client. The
 # session object is shared, so its current winlink cannot be compared after it
 # has already been changed.
@@ -31,29 +33,11 @@ cleanup()
 }
 trap cleanup 0 1 15
 
-wait_for_client()
-{
-	i=0
-	while [ "$i" -lt 50 ]; do
-		CLIENT=$($INNER list-clients -F '#{client_name}' 2>/dev/null)
-		[ -n "$CLIENT" ] && return 0
-		sleep 0.1
-		i=$((i + 1))
-	done
-	fail "inner client did not attach"
-}
-
 wait_outer_has()
 {
-	marker=$1
-	i=0
-	while [ "$i" -lt 50 ]; do
-		$OUTER capture-pane -p -t outer:0.0 >"$CAPTURE" 2>/dev/null || true
-		grep -q "$marker" "$CAPTURE" && return 0
-		sleep 0.1
-		i=$((i + 1))
-	done
-	fail "outer client did not show $marker"
+	wait_until capture_has_text "$1" "$CAPTURE" \
+	    $OUTER capture-pane -p -t outer:0.0 ||
+		fail "outer client did not show $1"
 }
 
 $INNER new-session -d -s inner -x 40 -y 8 \
@@ -70,7 +54,8 @@ $OUTER respawn-pane -k -t outer:0.0 \
     "$TEST_TMUX -Lswitch-redraw-inner-$$ -f/dev/null attach-session -t inner:0" ||
     exit 1
 
-wait_for_client
+wait_for_clients 1 $INNER || fail "inner client did not attach"
+CLIENT=$($INNER list-clients -F '#{client_name}') || exit 1
 wait_outer_has A-WINDOW
 
 $INNER switch-client -c "$CLIENT" -t inner:1.0 || exit 1

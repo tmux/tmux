@@ -1,4 +1,4 @@
-/* $OpenBSD: options-table.c,v 1.265 2026/12/11 15:21:45 nicm Exp $ */
+/* $OpenBSD: options-table.c,v 1.268 2026/12/30 10:08:48 nicm Exp $ */
 
 /*
  * Copyright (c) 2011 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -1326,8 +1326,9 @@ const struct options_table_entry options_table[] = {
 	{ .name = "prompt-completion-format",
 	  .type = OPTIONS_TABLE_STRING,
 	  .scope = OPTIONS_TABLE_SESSION,
-	  .default_str = "#[dim]#{q/e:completion_prefix}"
-			 "#[default,bold,underscore]#{q/e:completion_suffix}",
+	  .default_str = "#[dim]#{?is_selected,#[reverse],}"
+			 "#{q/e:completion_prefix}#[default,bold,underscore]"
+			 "#{?is_selected,#[reverse],}#{q/e:completion_suffix}",
 	  .text = "Format of each inline command prompt completion."
 	},
 
@@ -1724,7 +1725,7 @@ const struct options_table_entry options_table[] = {
 
 	{ .name = "monitor-activity",
 	  .type = OPTIONS_TABLE_FLAG,
-	  .scope = OPTIONS_TABLE_WINDOW,
+	  .scope = OPTIONS_TABLE_WINDOW|OPTIONS_TABLE_PANE,
 	  .default_num = 0,
 	  .text = "Whether an alert is triggered by activity."
 	},
@@ -1795,7 +1796,7 @@ const struct options_table_entry options_table[] = {
 					"#{?#{pane_floating_flag},t,f}"
 				"]#[norange]"
 				"#[range=control|8]["
-					"#{?#{window_zoomed_flag},u,z}"
+					"#{?#{pane_zoomed_flag},u,z}"
 				"]#[norange]"
 				"#[range=control|9][x]#[norange]"
 			",}",

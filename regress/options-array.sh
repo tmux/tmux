@@ -1,5 +1,7 @@
 #!/bin/sh
 
+. ./regress-common.inc
+
 # Tests of array options in the options engine (options_array_* in options.c
 # and the array handling in cmd-set-option.c / cmd-show-options.c).
 #
@@ -34,21 +36,6 @@ check_value()
 		echo "But got:  '$out'"
 		exit 1
 	fi
-}
-
-check_wait_value()
-{
-	i=0
-	while [ "$i" -lt 30 ]; do
-		out=$($TMUX show $1 2>&1)
-		[ "$out" = "$2" ] && return 0
-		i=$((i + 1))
-		sleep 0.2
-	done
-	echo "show $1 failed."
-	echo "Expected: '$2'"
-	echo "But got:  '$out'"
-	exit 1
 }
 
 # check_array $args $expected
@@ -227,8 +214,8 @@ echo "$shown" | grep -q '^window-renamed\[second\]' || {
 	exit 1
 }
 check_ok rename-window -t main:0 array-hooks
-check_wait_value "-gqv @hook_first" "1"
-check_wait_value "-gqv @hook_second" "1"
+wait_for_output 1 $TMUX show -gqv @hook_first || exit 1
+wait_for_output 1 $TMUX show -gqv @hook_second || exit 1
 check_ok set-hook -gu window-renamed[first]
 shown=$($TMUX show-hooks -g window-renamed) || {
 	echo "show-hooks -g window-renamed after unset failed"

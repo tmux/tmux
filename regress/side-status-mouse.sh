@@ -1,5 +1,7 @@
 #!/bin/sh
 
+. ./regress-common.inc
+
 # Status coordinates and session/window targets on either side, with the
 # horizontal status off, above or below the window.
 
@@ -25,15 +27,8 @@ click()
 	$TMUX set -g @mouse none || exit 1
 	seq=$(printf '\033[<0;%s;%sM\033[<0;%s;%sm' "$1" "$2" "$1" "$2")
 	$TMUX2 send-keys -t outer:0.0 -l "$seq" || exit 1
-	i=0
-	while [ "$i" -lt 50 ]; do
-		got=$($TMUX show -gv @mouse)
-		[ "$got" = "$expected" ] && break
-		sleep 0.1
-		i=$((i + 1))
-	done
-	[ "$got" = "$expected" ] || {
-		echo "$side/$status at $1,$2: '$got', expected '$expected'" >&2
+	wait_for_output "$expected" $TMUX show -gv @mouse || {
+		echo "$side/$status at $1,$2: expected '$expected'" >&2
 		exit 1
 	}
 	sleep 0.5

@@ -1,5 +1,7 @@
 #!/bin/sh
 
+. ./regress-common.inc
+
 # Check a redraw callback which has no accompanying client redraw flags. A
 # wrapped row crossing a panned viewport cannot use the direct tty path.
 
@@ -32,42 +34,11 @@ cleanup()
 }
 trap cleanup 0 1 15
 
-wait_for_client()
-{
-	i=0
-	while [ "$i" -lt 50 ]; do
-		CLIENT=$($INNER list-clients -F '#{client_name}' 2>/dev/null)
-		[ -n "$CLIENT" ] && return 0
-		sleep 0.1
-		i=$((i + 1))
-	done
-	fail "inner client did not attach"
-}
-
 wait_outer_has()
 {
-	marker=$1
-	i=0
-	while [ "$i" -lt 50 ]; do
-		$OUTER capture-pane -p -t outer:0.0 >"$CAPTURE" 2>/dev/null || true
-		grep -q "$marker" "$CAPTURE" && return 0
-		sleep 0.1
-		i=$((i + 1))
-	done
-	fail "outer client did not show $marker"
-}
-
-wait_inner_has()
-{
-	marker=$1
-	i=0
-	while [ "$i" -lt 50 ]; do
-		$INNER capture-pane -p -t inner:0.0 2>/dev/null |
-		    grep -q "$marker" && return 0
-		sleep 0.1
-		i=$((i + 1))
-	done
-	fail "inner pane did not contain $marker"
+	wait_until capture_has_text "$1" "$CAPTURE" \
+	    $OUTER capture-pane -p -t outer:0.0 ||
+		fail "outer client did not show $1"
 }
 
 cat >"$EMITTER" <<'PERL'
@@ -101,12 +72,14 @@ $OUTER respawn-pane -k -t outer:0.0 \
     "$TEST_TMUX -Ldamage-only-inner-$$ -f/dev/null attach-session -t inner" ||
     exit 1
 
-wait_for_client
+wait_for_clients 1 $INNER || fail "inner client did not attach"
+CLIENT=$($INNER list-clients -F '#{client_name}') || exit 1
 $INNER refresh-client -t "$CLIENT" -R 20 || exit 1
 wait_outer_has oooooooooo
 
 : >"$TRIGGER"
-wait_inner_has DAMAGE-ONLY
+wait_for_text DAMAGE-ONLY $INNER capture-pane -p -t inner:0.0 ||
+	fail "inner pane did not contain DAMAGE-ONLY"
 wait_outer_has DAMAGE-ONLY
 
 exit 0

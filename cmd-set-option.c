@@ -1,4 +1,4 @@
-/* $OpenBSD: cmd-set-option.c,v 1.150 2026/12/09 08:24:54 nicm Exp $ */
+/* $OpenBSD: cmd-set-option.c,v 1.151 2026/12/28 08:59:34 nicm Exp $ */
 
 /*
  * Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -269,6 +269,11 @@ cmd_set_option_exec(struct cmd *self, struct cmdq_item *item)
 
 	/* If set-hook -R, fire the hook straight away. */
 	if (cmd_get_entry(self) == &cmd_set_hook_entry && args_has(args, 'R')) {
+		if (!hooks_valid_event_name(argument)) {
+			cmdq_error(item, "invalid hook: %s", argument);
+			free(argument);
+			return (CMD_RETURN_ERROR);
+		}
 		hooks_run(item, argument);
 		free(argument);
 		return (CMD_RETURN_NORMAL);

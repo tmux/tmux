@@ -1,5 +1,7 @@
 #!/bin/sh
 
+. ./regress-common.inc
+
 # A client attached with ignore-size that is too small for the status line or
 # the side status line must have them turned off rather than kill the server.
 # Each inner client runs in an outer pane of its size.
@@ -42,10 +44,10 @@ attach()
 	$TMUX2 new-session -d -s small -x "${2%x*}" -y "${2#*x}" 'sleep 100' ||
 	    exit 1
 	$TMUX2 respawn-pane -k -t big:0.0 "$TMUX attach -t inner" || exit 1
-	sleep 0.5
+	wait_for_clients 1 $TMUX || fail "large client did not attach"
 	$TMUX2 respawn-pane -k -t small:0.0 \
 	    "$TMUX attach -f ignore-size -t inner" || exit 1
-	sleep 1
+	wait_for_clients 2 $TMUX || fail "small client did not attach"
 }
 
 $TMUX new-session -d -s inner -x 80 -y 24 'sleep 100' || exit 1

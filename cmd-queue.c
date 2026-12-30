@@ -1,4 +1,4 @@
-/* $OpenBSD: cmd-queue.c,v 1.130 2026/12/09 12:05:03 nicm Exp $ */
+/* $OpenBSD: cmd-queue.c,v 1.132 2026/12/30 09:31:35 nicm Exp $ */
 
 /*
  * Copyright (c) 2013 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -38,6 +38,7 @@ enum cmdq_guard_state {
 	CMDQ_GUARD_NONE,
 	CMDQ_GUARD_PENDING,
 	CMDQ_GUARD_OPEN,
+	CMDQ_GUARD_ERROR,
 };
 
 /*
@@ -415,7 +416,7 @@ cmdq_insert_hook(__unused struct session *s, struct cmdq_item *item,
 		event_payload_set_target(ep, current);
 	event_payload_set_pointer(ep, "_cmdq_item", item, NULL, NULL);
 
-	arguments = args_print(args);
+	arguments = args_print(args, 0);
 	event_payload_set_string(ep, "arguments", "%s", arguments);
 	free(arguments);
 
@@ -473,7 +474,9 @@ cmdq_continue(struct cmdq_item *item)
 {
 	struct cmdq_seq	*root = item->seq->root;
 
-	if (item->guard != CMDQ_GUARD_NONE)
+	if (item->guard == CMDQ_GUARD_ERROR)
+		cmdq_close_guard(item, "error");
+	else if (item->guard != CMDQ_GUARD_NONE)
 		cmdq_close_guard(item, "end");
 	if (item->queue->waiting == item)
 		item->queue->waiting = NULL;
@@ -642,7 +645,7 @@ cmdq_add_message(struct cmdq_item *item)
 	struct passwd		*pw;
 	char                    *user = NULL;
 
-	tmp = cmd_print(item->cmd);
+	tmp = cmd_print(item->cmd, 0);
 	if (c != NULL) {
 		uid = proc_get_peer_uid(c->peer);
 		if (uid != (uid_t)-1 && uid != getuid()) {
@@ -687,7 +690,7 @@ cmdq_fire_command(struct cmdq_item *item)
 	if (cfg_finished)
 		cmdq_add_message(item);
 	if (log_get_level() > 1) {
-		tmp = cmd_print(cmd);
+		tmp = cmd_print(cmd, 0);
 		log_debug("%s %s: (%p) %s", __func__, name, item->seq, tmp);
 		free(tmp);
 	}
@@ -999,6 +1002,8 @@ cmdq_error(struct cmdq_item *item, const char *fmt, ...)
 	log_debug("%s: %s", __func__, msg);
 
 	cmdq_open_guard(item);
+	if (item->guard == CMDQ_GUARD_OPEN)
+		item->guard = CMDQ_GUARD_ERROR;
 	if (c == NULL) {
 		cmd_get_source(cmd, &file, &line);
 		if (!cfg_finished) {

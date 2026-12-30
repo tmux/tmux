@@ -195,11 +195,13 @@ check_raw_no_matches()
 	name=$1
 	shift
 
-	capture_raw "$name" >"$TMP"
+	capture_raw "$name" >"$TMP" || exit 1
 	for unexpected in "$@"; do
 		if grep -Eq "$unexpected" "$TMP"; then
 			printf "%s\n" "$unexpected" >"$EXP"
 			fail "$name raw unexpected"
+		elif [ "$?" -ne 1 ]; then
+			exit 1
 		fi
 	done
 }

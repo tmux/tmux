@@ -35,28 +35,6 @@ cleanup()
 }
 trap cleanup 0 1 15
 
-wait_for_file()
-{
-	i=0
-	while [ "$i" -lt 50 ] && [ ! -e "$1" ]; do
-		sleep 0.1
-		i=$((i + 1))
-	done
-	[ -e "$1" ] || fail "$2"
-}
-
-wait_for_client()
-{
-	i=0
-	while [ "$i" -lt 50 ]; do
-		$INNER list-clients -F '#{client_termfeatures}' 2>/dev/null |
-		    grep -q 'sync' && return 0
-		sleep 0.1
-		i=$((i + 1))
-	done
-	fail "sync-capable client did not attach"
-}
-
 wait_for_stable_bytes()
 {
 	previous=-1
@@ -119,9 +97,10 @@ $OUTER new-session -d -s outer -x 80 -y 24 \
     exit 1
 $OUTER set-option -g status off || exit 1
 $OUTER set-option -g window-size manual || exit 1
-wait_for_client
+wait_for_text sync $INNER list-clients -F '#{client_termfeatures}' ||
+	fail "sync-capable client did not attach"
 
-wait_for_file "$DIR/painted" "application did not paint"
+wait_until test -e "$DIR/painted" || fail "application did not paint"
 sleep 1
 $OUTER pipe-pane -O -t outer:0.0 "cat >'$CLIENT_BYTES'" || exit 1
 : >"$CONTROL"

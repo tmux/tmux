@@ -196,7 +196,7 @@ active_changed(struct client *c, struct session *s, struct winlink *wl,
 		window_update_focus(wl->window);
 	}
 	winlink_clear_flags(wl);
-	window_update_activity(wl->window);
+	window_update_activity(wl->window, NULL);
 	tty_update_window_offset(wl->window);
 
 	if (c != NULL && c->session == s)
@@ -362,23 +362,30 @@ active_previous_window(struct client *c, struct session *s, int alert)
 	return (-1);
 }
 
-/* Return the last effective winlink for a client and session. */
+/* Return the most recent matching winlink from the client's window history. */
 struct winlink *
-active_get_last_winlink(struct client *c, struct session *s)
+active_get_last_winlink(struct client *c, struct session *s,
+    int (*match)(struct winlink *, void *), void *data)
 {
-	struct active_window	*aw;
-	struct winlink		*wl;
-	u_int			 window;
+	struct active_window		*aw;
+	struct active_window_entry	*awe, *awe1;
+	struct winlink			*wl;
 
 	aw = active_get(c, s);
-	if (aw == NULL)
-		return (TAILQ_FIRST(&s->lastw));
-	while (!TAILQ_EMPTY(&aw->lastw)) {
-		window = TAILQ_FIRST(&aw->lastw)->window;
-		wl = winlink_find_by_window_id(&s->windows, window);
-		if (wl != NULL)
+	if (aw == NULL) {
+		TAILQ_FOREACH(wl, &s->lastw, sentry) {
+			if (match == NULL || match(wl, data))
+				return (wl);
+		}
+		return (NULL);
+	}
+	TAILQ_FOREACH_SAFE(awe, &aw->lastw, entry, awe1) {
+		wl = winlink_find_by_window_id(&s->windows, awe->window);
+		if (wl == NULL) {
+			TAILQ_REMOVE(&aw->lastw, awe, entry);
+			free(awe);
+		} else if (match == NULL || match(wl, data))
 			return (wl);
-		active_stack_remove(&aw->lastw, window);
 	}
 	return (NULL);
 }
@@ -389,7 +396,7 @@ active_last_window(struct client *c, struct session *s)
 {
 	struct winlink	*wl;
 
-	wl = active_get_last_winlink(c, s);
+	wl = active_get_last_winlink(c, s, NULL, NULL);
 	return (active_select_window(c, s, wl));
 }
 

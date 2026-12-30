@@ -192,7 +192,8 @@ for name, report in reports:
                 for part in chunks[:-1]:
                     os.write(fd, part)
                     time.sleep(.01)
-                    if delivery != "bytewise":
+                    # The expired case may already have fallen back to keys.
+                    if delivery == "split":
                         actual = state()
                         assert actual == baseline, (context, "premature effect", actual)
                         assert run("capture-pane", "-p") == "", (context, "partial leak")

@@ -1,4 +1,4 @@
-/* $OpenBSD: window-client.c,v 1.57 2026/12/08 12:46:09 nicm Exp $ */
+/* $OpenBSD: window-client.c,v 1.60 2026/12/28 09:05:34 nicm Exp $ */
 
 /*
  * Copyright (c) 2017 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -146,7 +146,6 @@ static const char *window_client_info_lines[] = {
 	"#{escape-time} ms",
 };
 
-
 static const struct menu_item window_client_menu_items[] = {
 	{ "Detach", 'd', NULL },
 	{ "Detach Tagged", 'D', NULL },
@@ -283,7 +282,7 @@ window_client_draw_info(__unused void *modedata, void *itemdata,
 
 	w = active_get_effective_window(c, c->session);
 	ft = format_create_defaults(NULL, c, NULL, NULL, NULL);
-	if (c->tty.term->flags & TERM_INVALIDMS)
+	if (c->tty.term != NULL && (c->tty.term->flags & TERM_INVALIDMS))
 		format_add(ft, "clipboard_invalid", "1");
 	else
 		format_add(ft, "clipboard_invalid", "0");
@@ -337,7 +336,7 @@ window_client_draw(void *modedata, void *itemdata,
 	}
 
 	lines = status_line_size(c);
-	if (lines >= sy)
+	if (lines + 2 > sy)
 		lines = 0;
 	if (status_at_line(c) == 0)
 		at = lines;

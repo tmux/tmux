@@ -39,30 +39,13 @@ capture()
 
 wait_capture()
 {
-	marker=$1
-	i=0
-	while [ "$i" -lt 50 ]; do
-		captured=$(capture)
-		printf '%s\n' "$captured" | grep -Fq "$marker" && return 0
-		sleep 0.1
-		i=$((i + 1))
-	done
-	fail "timed out waiting for '$marker'"
+	wait_for_text "$1" capture || fail "timed out waiting for '$1'"
 }
 
 wait_count()
 {
-	marker=$1
-	want=$2
-	i=0
-	while [ "$i" -lt 50 ]; do
-		captured=$(capture)
-		count=$(printf '%s\n' "$captured" | grep -Fc "$marker")
-		[ "$count" -eq "$want" ] && return 0
-		sleep 0.1
-		i=$((i + 1))
-	done
-	fail "found $count '$marker' rows, expected $want"
+	wait_until capture_has_count "$1" "$2" "$DIR/capture" capture ||
+		fail "timed out waiting for $2 lines of '$1'"
 }
 
 wait_first()
@@ -83,31 +66,14 @@ wait_first()
 
 wait_format()
 {
-	target=$1
-	format=$2
-	want=$3
-	i=0
-	while [ "$i" -lt 50 ]; do
-		got=$($INNER display-message -p -t "$target" "$format" \
-		    2>/dev/null)
-		[ "$got" = "$want" ] && return 0
-		sleep 0.1
-		i=$((i + 1))
-	done
-	fail "$target format $format is '$got', expected '$want'"
+	wait_for_output "$3" $INNER display-message -p -t "$1" "$2" ||
+		fail "expected $2 for $1 to be '$3'"
 }
 
 wait_client_session()
 {
-	want=$1
-	i=0
-	while [ "$i" -lt 50 ]; do
-		got=$($INNER list-clients -F '#{client_session}' 2>/dev/null)
-		[ "$got" = "$want" ] && return 0
-		sleep 0.1
-		i=$((i + 1))
-	done
-	fail "client session is '$got', expected '$want'"
+	wait_for_output "$1" $INNER list-clients -F '#{client_session}' ||
+		fail "expected client session '$1'"
 }
 
 # Three alphabetically ordered sessions. alpha:main has two panes so -Z can be
@@ -145,7 +111,7 @@ $INNER switch-mode -s -t alpha:main.0 -F 'SESSION #{session_name}' || exit 1
 wait_count 'SESSION ' 3
 $INNER send-keys -t alpha:main.0 -l brv || exit 1
 wait_count 'SESSION ' 1
-printf '%s\n' "$captured" | grep -Fq 'SESSION bravo' ||
+grep -Fq 'SESSION bravo' "$DIR/capture" ||
 	fail "fuzzy session filter did not select bravo"
 $INNER send-keys -t alpha:main.0 Enter || exit 1
 wait_client_session bravo

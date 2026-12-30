@@ -1,5 +1,7 @@
 #!/bin/sh
 
+. ./regress-common.inc
+
 # Check that mouse selection in an active menu uses the correct coordinates
 # when the status line is at the top.
 
@@ -34,7 +36,6 @@ click()
 	seq=$(printf '\033[<0;%s;%sM\033[<0;%s;%sm' \
 	    "$col" "$row" "$col" "$row")
 	$TMUX2 send-keys -t "$OUTER" -l "$seq" 2>/dev/null
-	sleep 1
 }
 
 cleanup
@@ -45,22 +46,22 @@ $TMUX set -g status-position top || exit 1
 $TMUX set -g @menu-choice '' || exit 1
 
 $TMUX2 new-session -d -x 80 -y 24 "$TMUX attach -t inner" || exit 1
-sleep 1
+wait_for_clients 1 $TMUX || fail "inner client did not attach"
 OUTER=$($TMUX2 list-panes -F '#{pane_id}' | head -1)
 [ -n "$OUTER" ] || fail "No outer pane."
 
 $TMUX display-menu -M -x 5 -y 7 \
     "First item" f "set -g @menu-choice first" \
     "Second item" s "set -g @menu-choice second" || exit 1
-sleep 1
+wait_for_text "First item" $TMUX2 capture-pane -p || fail "menu did not open"
 
 # -y is the bottom of the menu, so with four menu lines this puts the menu at
 # window y=3. The first item is then at window y=4. With one status line at the
 # top, this is terminal row 6 in SGR's 1-based coordinates.
 click 8 6
 
-choice=$($TMUX show -gv @menu-choice 2>/dev/null)
-[ "$choice" = "first" ] || fail "got '$choice', expected 'first'"
+wait_for_output first $TMUX show -gv @menu-choice ||
+	fail "click did not choose the first item"
 
 cleanup
 exit 0

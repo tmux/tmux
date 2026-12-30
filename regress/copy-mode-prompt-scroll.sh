@@ -1,5 +1,7 @@
 #!/bin/sh
 
+. ./regress-common.inc
+
 PATH=/bin:/usr/bin
 TERM=screen
 LC_ALL=C.UTF-8
@@ -33,11 +35,7 @@ $TMUX new -d -x80 -y24 "sh -c 'i=1; while [ \$i -le 60 ]; do printf \"\033]133;A
 $TMUX set -g window-size manual || exit 1
 
 # Wait for all the output to arrive before entering copy mode.
-for i in 1 2 3 4 5 6 7 8 9 10; do
-	$TMUX capture-pane -p | grep -qx ' cmd60' && break
-	sleep 1
-done
-$TMUX capture-pane -p | grep -qx ' cmd60' || exit 1
+wait_for_text ' cmd60' $TMUX capture-pane -p || exit 1
 
 for keys in vi emacs; do
 	$TMUX set -g mode-keys "$keys" || exit 1

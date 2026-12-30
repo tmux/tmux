@@ -1,5 +1,7 @@
 #!/bin/sh
 
+. ./regress-common.inc
+
 # A pane prompt redrawn after the pane scrolls stays beside the side status
 # line. With side-status left the pane is not full width, so scrolling is
 # redrawn as damage, which draws the prompt again over the pane.
@@ -34,14 +36,9 @@ fail()
 
 wait_outer_has()
 {
-	i=0
-	while [ "$i" -lt 50 ]; do
-		$TMUX2 capture-pane -p -t outer:0.0 >"$CAPTURE" 2>/dev/null
-		grep -q "$1" "$CAPTURE" && return 0
-		sleep 0.1
-		i=$((i + 1))
-	done
-	fail "outer client did not show $1"
+	wait_until capture_has_text "$1" "$CAPTURE" \
+	    $TMUX2 capture-pane -p -t outer:0.0 ||
+		fail "outer client did not show $1"
 }
 
 # The pane waits for the trigger, then prints enough lines to scroll.

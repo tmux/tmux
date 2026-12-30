@@ -1,5 +1,7 @@
 #!/bin/sh
 
+. ./regress-common.inc
+
 # A Ctrl-drag starting on the side status line must not create a floating
 # pane, and must still dispatch SideStatus bindings. Ctrl-clicking a window on the
 # side status line swaps windows, so panes are compared across the session.
@@ -63,7 +65,7 @@ BASE=$(echo "$BASE" | sort)
 $TMUX2 new-session -d -s outer -x 60 -y 20 'sleep 100' || exit 1
 $TMUX2 set -g status off || exit 1
 $TMUX2 respawn-pane -k -t outer:0.0 "$TMUX attach -t inner" || exit 1
-sleep 1
+wait_for_clients 1 $TMUX || fail "inner client did not attach"
 
 # Blank rows and the window list on the left.
 check_drag 3 10 30 12

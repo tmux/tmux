@@ -1,5 +1,7 @@
 #!/bin/sh
 
+. ./regress-common.inc
+
 # Resizing a floating pane must refresh session status formats which depend on
 # its geometry, not only the pane scene and borders.
 
@@ -30,29 +32,16 @@ cleanup()
 }
 trap cleanup 0 1 15
 
-wait_for_client()
+outer_status()
 {
-	i=0
-	while [ "$i" -lt 50 ]; do
-		CLIENT=$($INNER list-clients -F '#{client_name}' 2>/dev/null)
-		[ -n "$CLIENT" ] && return 0
-		sleep 0.1
-		i=$((i + 1))
-	done
-	fail "inner client did not attach"
+	$OUTER capture-pane -p -t outer:0.0 >"$CAPTURE" || return 1
+	tail -1 "$CAPTURE"
 }
 
 wait_outer_has_status()
 {
-	marker=$1
-	i=0
-	while [ "$i" -lt 50 ]; do
-		$OUTER capture-pane -p -t outer:0.0 >"$CAPTURE" 2>/dev/null || true
-		tail -1 "$CAPTURE" | grep -q "$marker" && return 0
-		sleep 0.1
-		i=$((i + 1))
-	done
-	fail "outer client status did not show $marker"
+	wait_for_text "$1" outer_status ||
+		fail "outer client status did not show $1"
 }
 
 mouse()
@@ -80,7 +69,7 @@ $OUTER respawn-pane -k -t outer:0.0 \
     "$TEST_TMUX -Lfloating-status-inner-$$ -f/dev/null attach-session -t inner" ||
     exit 1
 
-wait_for_client
+wait_for_clients 1 $INNER || fail "inner client did not attach"
 OLD_WIDTH=$($INNER display-message -p -t "$FLOAT" '#{pane_width}')
 wait_outer_has_status "WIDTH=$OLD_WIDTH"
 

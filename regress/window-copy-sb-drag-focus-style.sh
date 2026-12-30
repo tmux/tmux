@@ -1,5 +1,7 @@
 #!/bin/sh
 
+. ./regress-common.inc
+
 # Dragging an inactive pane's scrollbar slider changes which pane is
 # active (window_copy_scroll(), window-copy.c). Every other place in the
 # codebase that changes the active pane pairs it with
@@ -56,14 +58,8 @@ get_mark_color()
 
 wait_mark_color()
 {
-	want=$1
-	i=0
-	while [ "$i" -lt 50 ]; do
-		[ "$(get_mark_color)" = "$want" ] && return 0
-		sleep 0.1
-		i=$((i + 1))
-	done
-	fail "MARK1's pane never showed the expected background (wanted '$want', got '$(get_mark_color)')"
+	wait_for_output "$1" get_mark_color ||
+		fail "expected MARK1 background '$1', got '$(get_mark_color)'"
 }
 
 mouse()

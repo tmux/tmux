@@ -1,4 +1,4 @@
-/* $OpenBSD: screen.c,v 1.116 2026/12/11 20:42:52 nicm Exp $ */
+/* $OpenBSD: screen.c,v 1.118 2026/12/30 09:56:01 nicm Exp $ */
 
 /*
  * Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -51,7 +51,8 @@ struct screen_title_entry {
 TAILQ_HEAD(screen_titles, screen_title_entry);
 
 static void	screen_resize_y(struct screen *, u_int, int, u_int *);
-static void	screen_reflow(struct screen *, u_int, u_int *, u_int *, int);
+static void	screen_reflow(struct screen *, u_int, u_int *, u_int *, int,
+		    int);
 
 /* Free titles stack. */
 static void
@@ -349,7 +350,6 @@ screen_set_progress_bar(struct screen *s, enum progress_bar_state pbs, int p)
 		s->progress_bar.progress = p;
 }
 
-
 /* Resize screen with options. */
 void
 screen_resize_cursor(struct screen *s, u_int sx, u_int sy, int reflow,
@@ -381,7 +381,7 @@ screen_resize_cursor(struct screen *s, u_int sx, u_int sy, int reflow,
 		screen_resize_y(s, sy, eat_empty, &cy);
 
 	if (reflow)
-		screen_reflow(s, sx, &cx, &cy, cursor);
+		screen_reflow(s, sx, &cx, &cy, eat_empty, cursor);
 
 	if (cy >= s->grid->hsize) {
 		s->cx = cx;
@@ -458,9 +458,9 @@ screen_resize_y(struct screen *s, u_int sy, int eat_empty, u_int *cy)
 		 */
 		available = s->cy;
 		if (gd->flags & GRID_HISTORY) {
-			grid_compact_lines(gd, gd->hsize, needed);
 			gd->hscrolled += needed;
 			gd->hsize += needed;
+			grid_compact_history(gd, needed);
 		} else if (needed > 0 && available > 0) {
 			if (available > needed)
 				available = needed;
@@ -686,7 +686,8 @@ screen_select_cell(struct screen *s, struct grid_cell *dst,
 
 /* Reflow wrapped lines. */
 static void
-screen_reflow(struct screen *s, u_int new_x, u_int *cx, u_int *cy, int cursor)
+screen_reflow(struct screen *s, u_int new_x, u_int *cx, u_int *cy,
+    int eat_empty, int cursor)
 {
 	u_int	wx, wy;
 
@@ -696,7 +697,7 @@ screen_reflow(struct screen *s, u_int new_x, u_int *cx, u_int *cy, int cursor)
 		    wy);
 	}
 
-	grid_reflow(s->grid, new_x);
+	grid_reflow(s->grid, new_x, eat_empty ? *cy : UINT_MAX);
 
 	if (cursor) {
 		grid_unwrap_position(s->grid, cx, cy, wx, wy);

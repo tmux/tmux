@@ -1,5 +1,7 @@
 #!/bin/sh
 
+. ./regress-common.inc
+
 # Keep the cursor column across short lines without padding copied text.
 PATH=/bin:/usr/bin
 TERM=screen
@@ -43,14 +45,9 @@ enter_with_default()
 
 wait_cursor()
 {
-	i=0
-	while [ "$i" -lt 50 ]; do
-		actual=$($TMUX display-message -p '#{cursor_x},#{cursor_y}')
-		[ "$actual" = "$1" ] && return 0
-		sleep 0.1
-		i=$((i + 1))
-	done
-	fail "pane cursor did not reach $1"
+	wait_for_output "$1" $TMUX display-message -p \
+	    '#{cursor_x},#{cursor_y}' ||
+		fail "pane cursor did not reach $1"
 }
 
 mode=emacs

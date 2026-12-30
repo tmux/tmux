@@ -1,5 +1,7 @@
 #!/bin/sh
 
+. ./regress-common.inc
+
 # Clearing an area of a pane that is only partly visible in a client smaller
 # than the window must account for status lines at the top. The area is
 # clamped in window coordinates but drawn in terminal coordinates, which are
@@ -35,18 +37,6 @@ cleanup()
 	rm -rf "$DIR"
 }
 trap cleanup 0 1 15
-
-wait_for_client()
-{
-	i=0
-	while [ "$i" -lt 50 ]; do
-		count=$($INNER list-clients 2>/dev/null | wc -l)
-		[ "$count" -eq 1 ] && return 0
-		sleep 0.1
-		i=$((i + 1))
-	done
-	fail "inner client did not attach"
-}
 
 wait_for_marker()
 {
@@ -99,7 +89,7 @@ $OUTER set -g status off || exit 1
 $OUTER set -g window-size manual || exit 1
 $OUTER set -g default-terminal screen || exit 1
 $OUTER respawn-pane -k -t outer "$INNER attach-session -t inner" || exit 1
-wait_for_client
+wait_for_clients 1 $INNER || fail "inner client did not attach"
 NAME=$($OUTER display-message -p -t outer '#{pane_tty}') || exit 1
 
 for phase in 1 2; do

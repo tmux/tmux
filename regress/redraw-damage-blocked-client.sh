@@ -1,5 +1,7 @@
 #!/bin/sh
 
+. ./regress-common.inc
+
 # One terminal stops reading while another consumes floating-pane damage.
 # The slow client must catch up after the window's shared damage is cleared.
 
@@ -29,16 +31,8 @@ fail()
 }
 wait_marker()
 {
-	terminal=$1
-	marker=$2
-	i=0
-	while [ "$i" -lt 100 ]; do
-		$terminal capture-pane -p >"$DIR/capture" || exit 1
-		grep -q "$marker" "$DIR/capture" && return 0
-		sleep 0.1
-		i=$((i + 1))
-	done
-	fail "client did not receive $marker"
+	wait_for_text "$2" $1 capture-pane -p ||
+		fail "client did not receive $2"
 }
 mouse()
 {

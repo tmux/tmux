@@ -1,4 +1,4 @@
-/* $OpenBSD: server-fn.c,v 1.158 2026/12/15 14:44:09 nicm Exp $ */
+/* $OpenBSD: server-fn.c,v 1.161 2026/12/28 10:26:17 nicm Exp $ */
 
 /*
  * Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -223,11 +223,9 @@ server_kill_pane(struct window_pane *wp)
 		server_kill_window(w, 1);
 		recalculate_sizes();
 	} else {
-		window_push_zoom(w, 0, wp->flags & PANE_ALWAYSONTOP);
 		server_client_remove_pane(wp);
 		layout_close_pane(wp);
 		window_remove_pane(w, wp);
-		window_pop_zoom(w);
 		server_redraw_window(w);
 	}
 }
@@ -235,11 +233,13 @@ server_kill_pane(struct window_pane *wp)
 void
 server_kill_window(struct window *w, int renumber)
 {
-	struct session	*s, *s1;
+	struct session	*s;
 	struct winlink	*wl;
 
 	window_add_ref(w, __func__);
-	RB_FOREACH_SAFE(s, sessions, &sessions, s1) {
+
+restart:
+	RB_FOREACH(s, sessions, &sessions) {
 		if (!session_has(s, w))
 			continue;
 
@@ -247,7 +247,7 @@ server_kill_window(struct window *w, int renumber)
 		while ((wl = winlink_find_by_window(&s->windows, w)) != NULL) {
 			if (session_detach(s, wl)) {
 				server_destroy_session_group(s);
-				break;
+				goto restart;
 			}
 			server_redraw_session_group(s);
 		}
@@ -419,23 +419,21 @@ server_destroy_pane(struct window_pane *wp, int notify)
 		wp->base.mode &= ~MODE_CURSOR;
 
 		wp->flags |= PANE_REDRAW;
+		window_pane_wait_finish(wp);
 		return;
 	}
 
 	if (notify)
 		server_fire_pane_exit("pane-exited", wp);
 
-	window_push_zoom(w, 0, wp->flags & PANE_ALWAYSONTOP);
 	server_client_remove_pane(wp);
 	layout_close_pane(wp);
 	window_remove_pane(w, wp);
 
 	if (TAILQ_EMPTY(&w->panes))
 		server_kill_window(w, 1);
-	else {
-		window_pop_zoom(w);
+	else
 		server_redraw_window(w);
-	}
 }
 
 static void

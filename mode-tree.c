@@ -1,4 +1,4 @@
-/* $OpenBSD: mode-tree.c,v 1.107 2026/12/08 12:46:09 nicm Exp $ */
+/* $OpenBSD: mode-tree.c,v 1.109 2026/12/28 10:26:17 nicm Exp $ */
 
 /*
  * Copyright (c) 2017 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -621,7 +621,7 @@ mode_tree_zoom(struct mode_tree_data *mtd, struct args *args)
 	struct window_pane	*wp = mtd->wp;
 
 	if (args_has(args, 'Z')) {
-		mtd->zoomed = (wp->window->flags & WINDOW_ZOOMED);
+		mtd->zoomed = (wp->flags & PANE_ZOOMED);
 		if (!mtd->zoomed && window_zoom(wp) == 0)
 			server_redraw_window(wp->window);
 	} else
@@ -637,7 +637,9 @@ mode_tree_set_height(struct mode_tree_data *mtd)
 	if (mtd->heightcb != NULL) {
 		height = mtd->heightcb(mtd, screen_size_y(s));
 		if (height < screen_size_y(s))
-		    mtd->height = screen_size_y(s) - height;
+			mtd->height = screen_size_y(s) - height;
+		else
+			mtd->height = screen_size_y(s);
 	} else {
 		if (mtd->preview == MODE_TREE_PREVIEW_NORMAL) {
 			mtd->height = (screen_size_y(s) / 3) * 2;
@@ -654,7 +656,7 @@ mode_tree_set_height(struct mode_tree_data *mtd)
 		} else
 			mtd->height = screen_size_y(s);
 	}
-	if (screen_size_y(s) - mtd->height < 2)
+	if (mtd->height < 2 || screen_size_y(s) - mtd->height < 2)
 		mtd->height = screen_size_y(s);
 }
 
@@ -719,8 +721,8 @@ mode_tree_free(struct mode_tree_data *mtd)
 {
 	struct window_pane	*wp = mtd->wp;
 
-	if (mtd->zoomed == 0)
-		server_unzoom_window(wp->window);
+	if (mtd->zoomed == 0 && window_unzoom_pane(wp, 1) == 0)
+		server_redraw_window(wp->window);
 
 	mtd->dead = 1;
 	mode_tree_remove_ref(mtd);

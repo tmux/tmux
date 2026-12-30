@@ -1,4 +1,4 @@
-/* $OpenBSD: cmd-select-layout.c,v 1.47 2026/12/14 17:10:56 nicm Exp $ */
+/* $OpenBSD: cmd-select-layout.c,v 1.48 2026/12/28 10:26:17 nicm Exp $ */
 
 /*
  * Copyright (c) 2009 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -83,7 +83,8 @@ cmd_select_layout_exec(struct cmd *self, struct cmdq_item *item)
 	struct layout_parse_ctx	*pctx = NULL;
 	const char		*layoutname;
 	char			*cause = NULL;
-	int			 next, previous, spread, layout = -1, flags = 0;
+	int			 next, previous, spread, layout = -1;
+	int			 unzoomed = 0, flags = 0;
 
 	next = (cmd_get_entry(self) == &cmd_next_layout_entry);
 	if (args_has(args, 'n'))
@@ -122,9 +123,12 @@ cmd_select_layout_exec(struct cmd *self, struct cmdq_item *item)
 		}
 	}
 
-	server_unzoom_window(w);
 	free(w->old_layout);
-	w->old_layout = layout_dump(w, w->layout_root, flags);
+	w->old_layout = layout_dump_window(w, flags);
+	if (next || previous || spread || layout != -1)
+		unzoomed = (window_unzoom(w, 0) == 0);
+	else if (pctx == NULL)
+		server_unzoom_window(w);
 	if (next)
 		layout_set_next(w);
 	else if (previous)
@@ -138,6 +142,10 @@ cmd_select_layout_exec(struct cmd *self, struct cmdq_item *item)
 	else
 		return (CMD_RETURN_NORMAL);
 
+	if (unzoomed) {
+		window_update_panes(w, NULL);
+		window_notify_zoom(w, 1);
+	}
 	recalculate_sizes();
 	server_redraw_window(w);
 	events_fire_window("window-layout-changed", w);

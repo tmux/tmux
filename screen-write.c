@@ -1,4 +1,4 @@
-/* $OpenBSD: screen-write.c,v 1.331 2026/12/11 15:21:45 nicm Exp $ */
+/* $OpenBSD: screen-write.c,v 1.334 2026/12/28 10:26:17 nicm Exp $ */
 
 /*
  * Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -163,7 +163,7 @@ screen_write_set_client_cb(struct tty_ctx *ttyctx, struct client *c)
 
 	if (active_get_effective_window(c, c->session) != wp->window)
 		return (0);
-	if (wp->layout_cell == NULL)
+	if (!window_pane_is_visible(wp))
 		return (0);
 
 	if (wp->flags & (PANE_REDRAW|PANE_DROP))
@@ -1463,7 +1463,7 @@ screen_write_flush_pending(struct window_pane *wp)
 
 	if (wp->screen != &wp->base)
 		screen_write_clear_pending(wp);
- 	else if (s->write_start != s->write_end || s->scroll_lines != 0) {
+	else if (s->write_start != s->write_end || s->scroll_lines != 0) {
 		screen_write_start_pane(&ctx, wp, s);
 		ctx.flags |= SCREEN_WRITE_PENDING;
 		screen_write_stop(&ctx);
@@ -1868,6 +1868,7 @@ screen_write_clearendofline(struct screen_write_ctx *ctx, u_int bg)
 	if (s->cx > sx - 1)
 		return;
 	if (s->cx >= gl->cellsize && COLOUR_DEFAULT(bg)) {
+                gl->flags &= ~GRID_LINE_WRAPPED;
 #ifdef ENABLE_IMAGES
 		if (!image_grid_area_has_images(s->grid, s->cx,
 		    s->grid->hsize + s->cy, sx - s->cx, 1))
@@ -3510,12 +3511,17 @@ screen_write_alternateon(struct screen_write_ctx *ctx, struct grid_cell *gc,
 			wp->flags |= PANE_SYNCSEEN;
 		else
 			wp->flags &= ~PANE_SYNCSEEN;
-		pending = !TAILQ_EMPTY(&wp->resize_queue);
-		window_pane_clear_resizes(wp, NULL);
+		pending = 0;
+		if (!TAILQ_EMPTY(&wp->resize_queue) &&
+		    window_pane_is_visible(wp)) {
+			pending = 1;
+			window_pane_clear_resizes(wp, NULL);
+		}
 		if (event_initialized(&wp->resize_timer))
 			evtimer_del(&wp->resize_timer);
 		layout_fix_panes(wp->window, NULL);
-		if (pending || !TAILQ_EMPTY(&wp->resize_queue)) {
+		if (window_pane_is_visible(wp) &&
+		    (pending || !TAILQ_EMPTY(&wp->resize_queue))) {
 			window_pane_send_resize(wp, wp->sx, wp->sy);
 			window_pane_clear_resizes(wp, NULL);
 		}

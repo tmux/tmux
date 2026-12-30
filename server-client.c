@@ -1,4 +1,4 @@
-/* $OpenBSD: server-client.c,v 1.555 2026/12/15 11:13:33 nicm Exp $ */
+/* $OpenBSD: server-client.c,v 1.562 2026/12/28 10:26:17 nicm Exp $ */
 
 /*
  * Copyright (c) 2009 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -212,6 +212,11 @@ server_client_create(int fd)
 	c->tty.fg = c->tty.bg = -1;
 	c->references = 1;
 	c->peer = proc_add_peer(server_proc, fd, server_client_dispatch, c);
+	if (proc_send(c->peer, MSG_HELLO, -1, NULL, 0) != 0) {
+		proc_remove_peer(c->peer);
+		free(c);
+		return (NULL);
+	}
 
 	if (gettimeofday(&c->creation_time, NULL) != 0)
 		fatal("gettimeofday failed");
@@ -862,7 +867,7 @@ server_client_pane_border_side(struct window_pane *wp,
 
 	if (!window_pane_is_visible(fwp))
 		return (NULL);
-	if (window_pane_is_floating(fwp) &&
+	if (window_pane_is_floating_and_unzoomed(fwp) &&
 	    window_pane_get_pane_lines(fwp) == PANE_LINES_NONE)
 		return (NULL);
 	if (window_pane_scrollbar_reserve(fwp)) {
@@ -886,18 +891,21 @@ server_client_pane_border_side(struct window_pane *wp,
 		if (px == bdr_right)
 			return ("Right");
 		/* Also check left border. */
-		if ((window_pane_is_floating(wp) || separate) && px == bdr_left)
+		if ((window_pane_is_floating_and_unzoomed(wp) || separate) &&
+		    px == bdr_left) {
 			return ("Left");
+		}
 	}
 
 	/* Include the scrollbar in floating pane borders. */
-	if (window_pane_is_floating(fwp))
+	if (window_pane_is_floating_and_unzoomed(fwp))
 		right_limit = bdr_right;
 	else
 		right_limit = fwp->xoff + fwp->sx;
 	if (px >= bdr_left && px <= right_limit) {
 		/* Cells beside floating bottom corners also resize. */
-		if (py == bdr_bottom && window_pane_is_floating(fwp)) {
+		if (py == bdr_bottom &&
+		    window_pane_is_floating_and_unzoomed(fwp)) {
 			if (px == bdr_left + 1)
 				return ("Left");
 			if (px == bdr_right - 1)
@@ -921,12 +929,16 @@ server_client_check_mouse_in_pane(struct window_pane *wp, int px, int py,
 	struct style_range	*sr;
 	int			 pane_status, sb_w, sb_pad, separate;
 	int			 pane_status_line, sl_top, sl_bottom;
-	int			 bdr_left;
+	int			 bdr_left, has_border;
 	int			 sb_start, sb_end, sb_overlay;
 
 	pane_status = window_pane_get_pane_status(wp);
 	sb_overlay = window_pane_scrollbar_overlay(wp);
 	separate = window_border_type_is_separate(w);
+	has_border = separate;
+	if (window_pane_is_floating_and_unzoomed(wp) &&
+	    window_pane_get_pane_lines(wp) != PANE_LINES_NONE)
+		has_border = 1;
 
 	if (window_pane_scrollbar_visible(wp)) {
 		sb_w = wp->scrollbar_style.width;
@@ -1002,8 +1014,7 @@ server_client_check_mouse_in_pane(struct window_pane *wp, int px, int py,
 				return (KEYC_MOUSE_LOCATION_SCROLLBAR_SLIDER);
 			} else /* py > sl_bottom */
 				return (KEYC_MOUSE_LOCATION_SCROLLBAR_DOWN);
-		} else if ((separate || (window_pane_is_floating(wp) &&
-		    window_pane_get_pane_lines(wp) != PANE_LINES_NONE)) &&
+		} else if (has_border &&
 		    (px == bdr_left ||
 		    py == wp->yoff - 1 ||
 		    py == wp->yoff + (int)wp->sy)) {
@@ -1014,7 +1025,7 @@ server_client_check_mouse_in_pane(struct window_pane *wp, int px, int py,
 				*side = "Top";
 			else
 				*side = "Bottom";
-			if (!window_pane_is_floating(wp) &&
+			if (!window_pane_is_floating_and_unzoomed(wp) &&
 			    server_client_outer_border(w, *side, px, py))
 				*side = NULL;
 			goto border;
@@ -1038,7 +1049,7 @@ server_client_check_mouse_in_pane(struct window_pane *wp, int px, int py,
 		}
 		if (*side != NULL) {
 			/* Tiled borders on the edge cannot be dragged. */
-			if (!window_pane_is_floating(bwp) &&
+			if (!window_pane_is_floating_and_unzoomed(bwp) &&
 			    server_client_outer_border(w, *side, px, py))
 				*side = NULL;
 			goto border;
@@ -1709,6 +1720,12 @@ server_client_paste(struct window_pane *wp, struct key_event *event)
 	char	*cp, *end, ch;
 	size_t	 i;
 
+	/* Leave bracketed paste markers intact. */
+	if (KEYC_IS_PASTE(event->key)) {
+		window_pane_paste(wp, event->key, event->buf, event->len);
+		return;
+	}
+
 	cp = end = xreallocarray(NULL, event->len + 1, 4);
 	for (i = 0; i < event->len; i++) {
 		ch = event->buf[i];
@@ -1857,8 +1874,17 @@ server_client_key_callback(struct cmdq_item *item, void *data)
 		fatal("gettimeofday failed");
 	session_update_activity(s, &c->activity_time);
 
-	/* Write paste keys. */
+	/*
+	 * Write paste keys without looking at key bindings. A paste cancels the
+	 * prefix and key repeat, as a key with no binding does.
+	 */
 	if (key & KEYC_PASTE) {
+		if (!server_client_is_default_key_table(c, c->keytable) ||
+		    (c->flags & CLIENT_REPEAT)) {
+			server_client_set_key_table(c, NULL);
+			c->flags &= ~CLIENT_REPEAT;
+			server_status_client(c);
+		}
 		wp = wl->window->active;
 		if (wp != NULL && (~c->flags & CLIENT_READONLY))
 			server_client_paste(wp, event);
@@ -2148,19 +2174,22 @@ server_client_handle_key0(struct client *c, struct key_event *event,
 	struct session		*s = c->session;
 	struct mouse_event	*m = &event->m;
 	struct cmdq_item	*item;
+	struct winlink		*wl;
 	struct window		*w;
 	struct window_pane	*wp;
 	key_code		 key = (event->key & ~KEYC_MASK_FLAGS);
 	enum key_event_delivery	 d = event->delivered;
+	int			 paste = !!(event->key & KEYC_PASTE);
 
 	/* A consumed key only needs to be freed by the callback. */
 	if (check && d == KEY_EVENT_CONSUMED)
 		return (0);
 
-	/* Check the client is good to accept input. */
+	/* Check the client can accept input. */
 	if (s == NULL || (c->flags & CLIENT_UNATTACHEDFLAGS))
 		return (0);
 
+	/* Accept theme reports even from read-only clients. */
 	if (key == KEYC_REPORT_LIGHT_THEME) {
 		server_client_report_theme(c, THEME_LIGHT);
 		return (0);
@@ -2170,105 +2199,110 @@ server_client_handle_key0(struct client *c, struct key_event *event,
 		return (0);
 	}
 
-	/*
-	 * Dead panes waiting for a key, modal cancel keys, panes capturing all
-	 * keys and the command prompt are special cases. The queue might be
-	 * blocked so they need to be processed immediately rather than queued.
-	 */
-	if (~c->flags & CLIENT_READONLY) {
-		if (c->message_string != NULL &&
-		    (key != KEYC_MOUSE ||
-		    !server_client_is_mouse_move(&event->m))) {
-			if (c->message_ignore_keys)
-				return (0);
-			status_message_clear(c);
-		}
+	/* Read-only clients may still use key bindings. */
+	if (c->flags & CLIENT_READONLY)
+		goto write;
 
-		w = active_get_effective_window(c, s);
-		wp = w->active;
-		if (server_client_handle_dead_key(wp, key))
+	/* Mouse motion alone should not dismiss a status message. */
+	if (c->message_string != NULL &&
+	    (key != KEYC_MOUSE || !server_client_is_mouse_move(m))) {
+		if (c->message_ignore_keys)
 			return (0);
-		if ((~event->key & KEYC_PASTE) &&
-		    wp != NULL &&
-		    wp == wp->window->modal &&
-		    (wp->flags & PANE_CLOSEONCANCEL) &&
-		    (key == '\033' || key == ('c'|KEYC_CTRL))) {
-			server_kill_pane(wp);
-			return (0);
-		}
-		if (wp != NULL &&
-		    (wp->flags & PANE_CAPTUREALLKEYS) &&
-		    (~wp->flags & PANE_EXITED) &&
-		    TAILQ_EMPTY(&wp->modes) &&
-		    ((event->key & KEYC_PASTE) ||
-		    !KEYC_IS_MOUSE(key) ||
-		    wp->wait_item != NULL)) {
-			if (event->key & KEYC_PASTE) {
-				server_client_paste(wp, event);
-				return (0);
-			}
-			key = event->key;
-			if (KEYC_IS_MOUSE(key)) {
-				key = server_client_check_mouse(c, event);
-				if (key == KEYC_UNKNOWN ||
-				    (u_int)m->wp != wp->id)
-					return (0);
-				m->valid = 1;
-				m->key = key;
-			}
-			window_pane_key(wp, c, s,
-			    active_get_effective_winlink(c, s), key, m);
-			return (0);
-		}
+		status_message_clear(c);
+	}
 
-		if (server_client_handle_menu_key(c, event))
-			return (0);
-		if (d == KEY_EVENT_NOT_OFFERED && c->prompt != NULL) {
-			switch (status_prompt_key(c, event->key, &event->m)) {
-			case PROMPT_KEY_HANDLED:
-			case PROMPT_KEY_CLOSE:
-				return (0);
-			case PROMPT_KEY_NOT_HANDLED:
-			case PROMPT_KEY_MOVE:
-				break;
-			}
-		}
+	/* Close a dead pane waiting for a key. */
+	wl = active_get_effective_winlink(c, s);
+	wp = wl->window->active;
+	if (server_client_handle_dead_key(wp, key))
+		return (0);
 
-		w = active_get_effective_window(c, s);
-		wp = w->active;
-		if (wp == NULL || !window_pane_has_prompt(wp)) {
-			TAILQ_FOREACH(wp, &w->panes, entry) {
-				if (window_pane_has_prompt(wp) &&
-				    window_pane_is_visible(wp))
-					break;
-			}
+	/* Pasted keys must not close a modal pane. */
+	if (!paste &&
+	    wp != NULL &&
+	    wp == wp->window->modal &&
+	    (wp->flags & PANE_CLOSEONCANCEL) &&
+	    (key == '\033' || key == ('c'|KEYC_CTRL))) {
+		server_kill_pane(wp);
+		return (0);
+	}
+
+	/* Send captured keys directly since the queue may be waiting. */
+	if (wp != NULL &&
+	    (wp->flags & PANE_CAPTUREALLKEYS) &&
+	    (~wp->flags & PANE_EXITED) &&
+	    TAILQ_EMPTY(&wp->modes) &&
+	    (paste || !KEYC_IS_MOUSE(key) || wp->wait_item != NULL)) {
+		if (paste) {
+			server_client_paste(wp, event);
+			return (0);
 		}
-		if (d == KEY_EVENT_NOT_OFFERED &&
-		    wp != NULL &&
-		    window_pane_has_prompt(wp) &&
-		    window_pane_is_visible(wp)) {
-			switch (window_pane_prompt_key(wp, c, event->key,
-			    &event->m)) {
-			case PROMPT_KEY_HANDLED:
-			case PROMPT_KEY_CLOSE:
-			case PROMPT_KEY_MOVE:
+		key = event->key;
+		if (KEYC_IS_MOUSE(key)) {
+			key = server_client_check_mouse(c, event);
+			if (key == KEYC_UNKNOWN || (u_int)m->wp != wp->id)
 				return (0);
-			case PROMPT_KEY_NOT_HANDLED:
-				if (KEYC_IS_MOUSE(key))
-					return (0);
-				break;
-			}
+			m->valid = 1;
+			m->key = key;
+		}
+		window_pane_key(wp, c, s, wl, key, m);
+		return (0);
+	}
+
+	/* An open menu takes precedence over prompts. */
+	if (server_client_handle_menu_key(c, event))
+		return (0);
+
+	/* Offer each key to the status prompt only once. */
+	if (d == KEY_EVENT_NOT_OFFERED && c->prompt != NULL) {
+		switch (status_prompt_key(c, event->key, m)) {
+		case PROMPT_KEY_HANDLED:
+		case PROMPT_KEY_CLOSE:
+			return (0);
+		case PROMPT_KEY_NOT_HANDLED:
+		case PROMPT_KEY_MOVE:
+			break;
 		}
 	}
+
+	/* Prefer the active pane's prompt over other visible prompts. */
+	w = active_get_effective_window(c, s);
+	wp = w->active;
+	if (wp == NULL || !window_pane_has_prompt(wp)) {
+		TAILQ_FOREACH(wp, &w->panes, entry) {
+			if (window_pane_has_prompt(wp) &&
+			    window_pane_is_visible(wp))
+				break;
+		}
+	}
+
+	/* Offer the key to the pane prompt and consume any mouse event. */
+	if (d == KEY_EVENT_NOT_OFFERED &&
+	    wp != NULL &&
+	    window_pane_has_prompt(wp) &&
+	    window_pane_is_visible(wp)) {
+		switch (window_pane_prompt_key(wp, c, event->key, m)) {
+		case PROMPT_KEY_HANDLED:
+		case PROMPT_KEY_CLOSE:
+		case PROMPT_KEY_MOVE:
+			return (0);
+		case PROMPT_KEY_NOT_HANDLED:
+			if (KEYC_IS_MOUSE(key))
+				return (0);
+			break;
+		}
+	}
+
+write:
+	/* A key already on the queue keeps its place. */
 	if (check)
 		return (1);
 
-	/*
-	 * Queue after earlier commands. Mark injected keys too, so waiting
-	 * prompts can consume them.
-	 */
+	/* Mark all keys so waiting prompts can consume them. */
 	item = cmdq_get_callback(server_client_key_callback, event);
 	cmdq_add_flags(item, CMDQ_KEY);
+
+	/* Insert injected keys after the command that sent them. */
 	if (after != NULL) {
 		event->client = c;
 		c->references++;
@@ -2336,9 +2370,13 @@ server_client_loop(void)
 	RB_FOREACH(w, windows, &windows)
 		server_client_check_window_resize(w);
 
-	/* Notify modes that pane styles may have changed. */
+	/* Resize newly visible panes and notify modes of style changes. */
 	RB_FOREACH(w, windows, &windows) {
 		TAILQ_FOREACH(wp, &w->panes, entry) {
+			if ((wp->flags & PANE_RESIZEDEFERRED) &&
+			    window_pane_is_visible(wp)) {
+				layout_fix_panes(w, NULL);
+			}
 			if (wp->flags & PANE_STYLECHANGED) {
 				wme = TAILQ_FIRST(&wp->modes);
 				if (wme != NULL &&
@@ -2427,7 +2465,7 @@ server_client_check_pane_resize(struct window_pane *wp)
 	struct window_pane_resize	*r, *first, *last;
 	struct timeval			 tv = { .tv_usec = 250000 };
 
-	if (TAILQ_EMPTY(&wp->resize_queue))
+	if (TAILQ_EMPTY(&wp->resize_queue) || !window_pane_is_visible(wp))
 		return;
 
 	if (!event_initialized(&wp->resize_timer))
@@ -3196,6 +3234,10 @@ server_client_dispatch(struct imsg *imsg, void *arg)
 	datalen = imsg->hdr.len - IMSG_HEADER_SIZE;
 
 	switch (imsg->hdr.type) {
+	case MSG_HELLO:
+		if (datalen != 0)
+			goto bad;
+		break;
 	case MSG_IDENTIFY_CLIENTPID:
 	case MSG_IDENTIFY_CWD:
 	case MSG_IDENTIFY_ENVIRON:
@@ -3718,8 +3760,8 @@ server_client_print(struct client *c, int parse, struct evbuffer *evb)
 	void				*data = EVBUFFER_DATA(evb);
 	size_t				 size = EVBUFFER_LENGTH(evb);
 	struct window_pane		*wp;
-	struct window_mode_entry	*wme;
 	char				*sanitized, *msg, *line, empty = '\0';
+	int				 r;
 
 	if (!parse) {
 		utf8_stravisx(&msg, data, size,
@@ -3729,8 +3771,10 @@ server_client_print(struct client *c, int parse, struct evbuffer *evb)
 			msg = &empty;
 		else {
 			msg = EVBUFFER_DATA(evb);
-			if (msg[size - 1] != '\0')
+			if (msg[size - 1] != '\0') {
 				evbuffer_add(evb, "", 1);
+				msg = EVBUFFER_DATA(evb);
+			}
 		}
 	}
 	log_debug("%s: %s", __func__, msg);
@@ -3754,12 +3798,11 @@ server_client_print(struct client *c, int parse, struct evbuffer *evb)
 		}
 		goto out;
 	}
-
 	wp = active_get_effective_window(c, c->session)->active;
-	wme = TAILQ_FIRST(&wp->modes);
-	if (wme == NULL || wme->mode != &window_view_mode)
-		window_pane_set_mode(wp, NULL, &window_view_mode, NULL, NULL,
-		    NULL);
+
+	r = window_pane_set_mode(wp, NULL, &window_view_mode, NULL, NULL, NULL);
+	if (r == -1)
+		goto out;
 	if (parse) {
 		do {
 			line = evbuffer_readln(evb, NULL, EVBUFFER_EOL_LF);

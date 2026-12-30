@@ -41,17 +41,8 @@ trap cleanup EXIT
 
 wait_for()
 {
-	option=$1
-	expected=$2
-	i=0
-
-	while [ $i -lt 30 ]; do
-		value=$($TMUX show -gqv "$option" 2>/dev/null || true)
-		[ "$value" = "$expected" ] && return 0
-		i=$((i + 1))
-		sleep 0.5
-	done
-	fail "expected $option to be '$expected' but got '$value'"
+	wait_for_output "$2" $TMUX show -gqv "$1" ||
+		fail "expected $1 to be '$2'"
 }
 
 assert_unchanged()
@@ -71,18 +62,8 @@ assert_unchanged()
 
 wait_for_fmt()
 {
-	target=$1
-	fmt=$2
-	expected=$3
-	i=0
-
-	while [ $i -lt 30 ]; do
-		value=$($TMUX display -pt "$target" "$fmt" 2>/dev/null || true)
-		[ "$value" = "$expected" ] && return 0
-		i=$((i + 1))
-		sleep 0.5
-	done
-	fail "expected $fmt for $target to be '$expected' but got '$value'"
+	wait_for_output "$3" $TMUX display-message -p -t "$1" "$2" ||
+		fail "expected $2 for $1 to be '$3'"
 }
 
 assert_fmt_unchanged()
@@ -295,6 +276,32 @@ $TMUX set -wug monitor-activity ||
 	fail "unset global monitor-activity failed"
 $TMUX selectw -t mon:newact || fail "select-window newact failed"
 $TMUX selectw -t mon:w0 || fail "select-window w0 failed"
+
+# Turn off monitor-activity for pane 0 in a monitored window.
+$TMUX neww -d -t mon: -n panew cat || fail "new-window panew failed"
+$TMUX splitw -d -t mon:panew cat || fail "split-window panew failed"
+$TMUX set -wt mon:panew monitor-activity on ||
+	fail "set monitor-activity panew failed"
+$TMUX set -pt mon:panew.0 monitor-activity off ||
+	fail "set monitor-activity panew.0 failed"
+
+# Turn it on for pane 1 in an unmonitored window.
+$TMUX neww -d -t mon: -n panew2 cat || fail "new-window panew2 failed"
+$TMUX splitw -d -t mon:panew2 cat || fail "split-window panew2 failed"
+$TMUX set -pt mon:panew2.1 monitor-activity on ||
+	fail "set monitor-activity panew2.1 failed"
+
+# Only pane 1 should trigger an activity alert in either window. Wait for
+# the bell hook to know that tmux has checked alerts for pane 0's output.
+for target in mon:panew mon:panew2; do
+	$TMUX set -g @log '' || fail "reset @log failed"
+	bell "$target.0"
+	wait_for @log "|alert-bell:$target"
+	wait_for_fmt "$target" '#{window_activity_flag}' 0
+	activity "$target.1"
+	wait_for @log "|alert-bell:$target|alert-activity:$target"
+	wait_for_fmt "$target" '#{window_activity_flag}' 1
+done
 
 # monitor-silence: a quiet window fires alert-silence after the interval
 # and sets the silence flag, shown as ~ in window_flags. The hook fires

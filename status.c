@@ -1,4 +1,4 @@
-/* $OpenBSD: status.c,v 1.277 2026/12/09 18:27:45 nicm Exp $ */
+/* $OpenBSD: status.c,v 1.278 2026/12/22 08:55:21 nicm Exp $ */
 
 /*
  * Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -726,7 +726,6 @@ status_message_redraw(struct client *c)
 	screen_free(&old_screen);
 	return (1);
 }
-
 
 struct status_prompt_data {
 	struct client		*c;

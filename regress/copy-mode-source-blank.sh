@@ -1,5 +1,7 @@
 #!/bin/sh
 
+. ./regress-common.inc
+
 # Trimming a blank source must leave a visible line for cursor reflow.
 
 PATH=/bin:/usr/bin
@@ -49,12 +51,8 @@ done
 # Real content still trims trailing empty lines, clamping the cursor to beta.
 $TMUX respawn-pane -k -t test:0.0 \
 	"printf 'alpha\r\nbeta\r\n\r\n\r\n'; exec sleep 100" || exit 1
-i=0
-while [ "$($TMUX display-message -p -t test:0.0 '#{cursor_y}')" != 4 ]; do
-	i=$((i + 1))
-	[ "$i" -lt 10 ] || fail "source output did not arrive"
-	sleep 1
-done
+wait_for_output 4 $TMUX display-message -p -t test:0.0 '#{cursor_y}' ||
+	fail "source output did not arrive"
 $TMUX copy-mode -s test:0.0 -t test:1.0 || exit 1
 [ "$($TMUX display-message -p -t test:1.0 \
     '#{pane_in_mode} #{copy_cursor_y} #{copy_cursor_line}')" = '1 1 beta' ] ||

@@ -1,4 +1,4 @@
-/* $OpenBSD: format.c,v 1.446 2026/12/14 17:11:48 nicm Exp $ */
+/* $OpenBSD: format.c,v 1.448 2026/12/28 10:26:17 nicm Exp $ */
 
 /*
  * Copyright (c) 2011 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -866,22 +866,16 @@ format_cb_window_layout(struct format_tree *ft)
 {
 	struct client		*c = ft->client;
 	struct window		*w = ft->w;
-	struct layout_cell	*lcroot;
 	int			 flags = 0;
 
 	if (w == NULL)
 		return (NULL);
 
-	if (w->saved_layout_root != NULL)
-		lcroot = w->saved_layout_root;
-	else
-		lcroot = w->layout_root;
-
 	if (c != NULL &&
 	    (c->flags & CLIENT_CONTROL) &&
 	    (~c->flags & CLIENT_CONTROL_NEWLAYOUTS))
 		flags |= LAYOUT_CUSTOM_OLD_FORMAT;
-	return (layout_dump(w, lcroot, flags));
+	return (layout_dump_window(w, flags));
 }
 
 /* Callback for window_visible_layout. */
@@ -899,7 +893,7 @@ format_cb_window_visible_layout(struct format_tree *ft)
 	    (c->flags & CLIENT_CONTROL) &&
 	    (~c->flags & CLIENT_CONTROL_NEWLAYOUTS))
 		flags |= LAYOUT_CUSTOM_OLD_FORMAT;
-	return (layout_dump(w, w->layout_root, flags));
+	return (layout_dump_visible(w, flags));
 }
 
 /* Callback for pane_start_command. */
@@ -1113,9 +1107,7 @@ format_cb_pane_floating_flag(struct format_tree *ft)
 	struct layout_cell	*lc;
 
 	if (wp != NULL) {
-		lc = wp->saved_layout_cell;
-		if (lc == NULL)
-			lc = wp->layout_cell;
+		lc = wp->layout_cell;
 		if (lc != NULL && (lc->flags & LAYOUT_CELL_FLOATING))
 			return (xstrdup("1"));
 		return (xstrdup("0"));
@@ -1491,6 +1483,24 @@ format_cb_alternate_on(struct format_tree *ft)
 			return (xstrdup("1"));
 		return (xstrdup("0"));
 	}
+	return (NULL);
+}
+
+/* Callback for alternate_saved_height. */
+static void *
+format_cb_alternate_saved_height(struct format_tree *ft)
+{
+	if (ft->wp != NULL && ft->wp->base.saved_grid != NULL)
+		return (format_printf("%u", ft->wp->base.saved_grid->sy));
+	return (NULL);
+}
+
+/* Callback for alternate_saved_width. */
+static void *
+format_cb_alternate_saved_width(struct format_tree *ft)
+{
+	if (ft->wp != NULL && ft->wp->base.saved_grid != NULL)
+		return (format_printf("%u", ft->wp->base.saved_grid->sx));
 	return (NULL);
 }
 
@@ -2003,6 +2013,15 @@ format_cb_history_limit(struct format_tree *ft)
 {
 	if (ft->wp != NULL)
 		return (format_printf("%u", ft->wp->base.grid->hlimit));
+	return (NULL);
+}
+
+/* Callback for history_scrolled. */
+static void *
+format_cb_history_scrolled(struct format_tree *ft)
+{
+	if (ft->wp != NULL)
+		return (format_printf("%u", ft->wp->base.grid->hscrolled));
 	return (NULL);
 }
 
@@ -3564,7 +3583,7 @@ static void *
 format_cb_window_zoomed_flag(struct format_tree *ft)
 {
 	if (ft->w != NULL) {
-		if (ft->w->flags & WINDOW_ZOOMED)
+		if (window_zoomed_pane(ft->w) != NULL)
 			return (xstrdup("1"));
 		return (xstrdup("0"));
 	}
@@ -3731,6 +3750,12 @@ static const struct format_table_entry format_table[] = {
 	{ "alternate_on", FORMAT_TABLE_STRING,
 	  format_cb_alternate_on
 	},
+	{ "alternate_saved_height", FORMAT_TABLE_STRING,
+	  format_cb_alternate_saved_height
+	},
+	{ "alternate_saved_width", FORMAT_TABLE_STRING,
+	  format_cb_alternate_saved_width
+	},
 	{ "alternate_saved_x", FORMAT_TABLE_STRING,
 	  format_cb_alternate_saved_x
 	},
@@ -3889,6 +3914,9 @@ static const struct format_table_entry format_table[] = {
 	},
 	{ "history_limit", FORMAT_TABLE_STRING,
 	  format_cb_history_limit
+	},
+	{ "history_scrolled", FORMAT_TABLE_STRING,
+	  format_cb_history_scrolled
 	},
 	{ "history_size", FORMAT_TABLE_STRING,
 	  format_cb_history_size

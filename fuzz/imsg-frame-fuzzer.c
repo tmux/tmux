@@ -134,7 +134,7 @@ LLVMFuzzerTestOneInput(const u_char *data, size_t size)
 			peerid = (uint32_t)plen << 8 | type; /* fuzzable id */
 			if ((op & 0x07) == 0) {
 				imsg_compose(&writer, type, peerid, -1, -1,
-				    size - i == 0 ? "" : data + i, plen);
+				    data + i, plen);
 			} else {
 				msg = imsg_create(&writer, type, peerid, -1,
 				    plen);

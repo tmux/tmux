@@ -210,6 +210,16 @@ try:
         viewer.allow("copy-mode -t alpha:0")
         viewer.deny("send-keys -X -c " + owner.name + " -t alpha:0 cursor-down")
         viewer.allow("send-keys -X -t alpha:0 cursor-down")
+        viewer.allow("send-keys -X -t alpha:0 cancel")
+
+        # A read-only client may exit a mode started with -k but cannot set it.
+        viewer.deny("copy-mode -k -t " + pane)
+        check(run("display-message", "-p", "-t", pane,
+            "#{pane_in_mode}") == "0", "read-only client entered copy-mode -k")
+        owner.allow("copy-mode -k -t " + pane)
+        viewer.allow("send-keys -X -t " + pane + " cancel")
+        panes = run("list-panes", "-t", "alpha:1", "-F", "#{pane_id}")
+        check(pane not in panes.splitlines(), "copy-mode -k did not kill pane")
 
         # The server owner may still make their own client writable again.
         # Writable commands must continue to import the environment and run

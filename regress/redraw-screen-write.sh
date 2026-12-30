@@ -1,5 +1,7 @@
 #!/bin/sh
 
+. ./regress-common.inc
+
 # Check that full and region screen-write fallbacks update an attached client,
 # not only tmux's internal pane grid.
 
@@ -34,54 +36,29 @@ trap cleanup 0 1 15
 
 wait_outer_has()
 {
-	marker=$1
-	i=0
-	while [ "$i" -lt 50 ]; do
-		$OUTER capture-pane -p -t outer:0.0 >"$CAPTURE" 2>/dev/null || true
-		grep -q "$marker" "$CAPTURE" && return 0
-		sleep 0.1
-		i=$((i + 1))
-	done
-	fail "outer client did not show $marker"
+	wait_until capture_has_text "$1" "$CAPTURE" \
+	    $OUTER capture-pane -p -t outer:0.0 ||
+		fail "outer client did not show $1"
 }
 
 wait_outer_lacks()
 {
-	marker=$1
-	i=0
-	while [ "$i" -lt 50 ]; do
-		$OUTER capture-pane -p -t outer:0.0 >"$CAPTURE" 2>/dev/null || true
-		grep -q "$marker" "$CAPTURE" || return 0
-		sleep 0.1
-		i=$((i + 1))
-	done
-	fail "outer client still showed $marker"
+	wait_until capture_has_count "$1" 0 "$CAPTURE" \
+	    $OUTER capture-pane -p -t outer:0.0 ||
+		fail "outer client still showed $1"
 }
 
 wait_inner_has()
 {
-	marker=$1
-	i=0
-	while [ "$i" -lt 50 ]; do
-		$INNER capture-pane -p -t inner:0.0 2>/dev/null |
-		    grep -q "$marker" && return 0
-		sleep 0.1
-		i=$((i + 1))
-	done
-	fail "inner pane did not contain $marker"
+	wait_for_text "$1" $INNER capture-pane -p -t inner:0.0 ||
+		fail "inner pane did not contain $1"
 }
 
 wait_inner_lacks()
 {
-	marker=$1
-	i=0
-	while [ "$i" -lt 50 ]; do
-		$INNER capture-pane -p -t inner:0.0 >"$CAPTURE" 2>/dev/null || true
-		grep -q "$marker" "$CAPTURE" || return 0
-		sleep 0.1
-		i=$((i + 1))
-	done
-	fail "inner pane still contained $marker"
+	wait_until capture_has_count "$1" 0 "$CAPTURE" \
+	    $INNER capture-pane -p -t inner:0.0 ||
+		fail "inner pane still contained $1"
 }
 
 setup()

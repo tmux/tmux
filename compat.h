@@ -22,6 +22,7 @@
 #include <sys/uio.h>
 
 #include <fnmatch.h>
+#include <glob.h>
 #include <limits.h>
 #include <stdio.h>
 #include <termios.h>
@@ -464,6 +465,8 @@ int		 utf8proc_wctomb(char *, int);
 /* tmux.c */
 #define main __weak main
 #define fnmatch(pattern, string, flags) (FNM_NOMATCH)
+#define glob(pattern, flags, errfunc, pglob) (GLOB_NOMATCH)
+#define globfree(pglob) ((void)0)
 #define regcomp(preg, pattern, cflags) (0)
 #define regexec(preg, string, nmatch, pmatch, eflags) (REG_NOMATCH)
 #define regfree(preg) ((void)0)

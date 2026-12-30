@@ -197,4 +197,22 @@ wait_for "$OUT1" 'C1_BREAK 3 1'
 send2 'display-message -p "C2_BREAK #{window_name}"'
 wait_for "$OUT2" 'C2_BREAK w1'
 
+# {best} must use the local current window and search past nonmatching history.
+send1 'new-window -t :4 -n w1'
+send1 'display-message -p -t ":{best}w1" "C1_BEST_CURRENT #{window_index}"'
+send1 'select-window -t :2'
+send1 'select-window -t :0'
+send1 'display-message -p -t "aw:{best}{exact}w1" "C1_BEST_LAST #{window_index}"'
+wait_for "$OUT1" 'C1_BEST_CURRENT 4'
+wait_for "$OUT1" 'C1_BEST_LAST 4'
+send2 'display-message -p -t ":{best}w1" "C2_BEST_CURRENT #{window_index}"'
+wait_for "$OUT2" 'C2_BEST_CURRENT 1'
+
+# A tiled join into a zoomed pane must select its window only for client 1.
+send1 'resize-pane -Z -t :2'
+send1 'join-pane -s :4 -t :2'
+send1 'display-message -p "C1_TILE #{window_index} #{window_panes} #{window_zoomed_flag}"'
+wait_for "$OUT1" 'C1_TILE 2 2 0'
+check_server 'aw:' '#{window_index}' '1'
+
 exit 0

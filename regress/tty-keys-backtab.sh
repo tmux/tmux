@@ -1,5 +1,7 @@
 #!/bin/sh
 
+. ./regress-common.inc
+
 # Extended Shift+Tab must remain BackTab when the pane does not request
 # modifyOtherKeys=2, including when the input carries implied Meta.
 
@@ -36,14 +38,14 @@ $OUTER new-session -d -s outer -x80 -y24 "$INNER attach -t inner" ||
     exit 1
 $OUTER set-option -g assume-paste-time 0 || exit 1
 
-i=0
-while [ -z "$($INNER list-clients -F '#{client_name}')" ]; do
-	[ "$i" -lt 100 ] || fail 'inner client did not attach'
-	sleep 0.05
-	i=$((i + 1))
-done
+wait_for_clients 1 $INNER || fail 'inner client did not attach'
 
 expected_output=
+
+capture()
+{
+	$INNER capture-pane -p | tr -d '\n'
+}
 
 assert_key()
 {
@@ -51,14 +53,8 @@ assert_key()
 	expected_output=$expected_output$2
 	bytes=$(printf '%s' "$3" | od -An -v -tx1)
 	$OUTER send-keys -H $bytes || exit 1
-	i=0
-	while [ "$i" -lt 100 ]; do
-		actual=$($INNER capture-pane -p | tr -d '\n')
-		[ "$actual" = "$expected_output" ] && return 0
-		sleep 0.05
-		i=$((i + 1))
-	done
-	fail "$name: got '$actual', expected '$expected_output'"
+	wait_for_output "$expected_output" capture ||
+		fail "$name: expected '$expected_output'"
 }
 
 pane_state='#{pane_key_mode}:#{pane_current_command}'
@@ -69,13 +65,8 @@ for mode in 0 1 2; do
 		    exit 1
 		key_mode="Ext $mode"
 		[ "$mode" -eq 0 ] && key_mode=VT10x
-		i=0
-		while [ "$($INNER display-message -p "$pane_state")" != \
-		    "$key_mode:cat" ]; do
-			[ "$i" -lt 100 ] || fail "pane did not enter mode $mode"
-			sleep 0.05
-			i=$((i + 1))
-		done
+		wait_for_output "$key_mode:cat" $INNER display-message -p \
+		    "$pane_state" || fail "pane did not enter mode $mode"
 		$INNER set-option -s extended-keys-format "$format" || exit 1
 		expected_output=
 		# Every modifier combination containing Shift.

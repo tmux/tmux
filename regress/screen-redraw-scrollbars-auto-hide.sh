@@ -1,5 +1,7 @@
 #!/bin/sh
 
+. ./regress-common.inc
+
 # Auto-hide scrollbars appear on activity or pointer hover, then disappear
 # after pane-scrollbars-timeout. Compare captures of the same copy-mode view so
 # only the overlay scrollbar changes.
@@ -36,17 +38,6 @@ capture()
 	$OUTER capture-pane -pe -t outer:0.0 >"$1" || exit 1
 }
 
-wait_for_client()
-{
-	i=0
-	while [ "$i" -lt 50 ]; do
-		$INNER list-clients 2>/dev/null | grep -q . && return 0
-		sleep 0.1
-		i=$((i + 1))
-	done
-	fail "inner client did not attach"
-}
-
 $INNER new-session -d -s inner -x40 -y12 \
 	"sh -c 'seq 50; exec sleep 100'" || exit 1
 $INNER set-option -g status off || exit 1
@@ -60,7 +51,7 @@ $INNER set-window-option pane-scrollbars-style \
 $OUTER new-session -d -s outer -x40 -y12 "$INNER attach -t inner" || exit 1
 $OUTER set-option -g status off || exit 1
 $OUTER set-option -g window-size manual || exit 1
-wait_for_client
+wait_for_clients 1 $INNER || fail "inner client did not attach"
 
 # Enter copy mode and choose a stable view. The initial show timer is allowed
 # to expire before taking the hidden reference capture.

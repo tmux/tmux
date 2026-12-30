@@ -195,8 +195,8 @@ systemd_new_scope_message(sd_bus *bus, int oom_policy, sd_bus_message **mp,
 		return (r);
 	}
 
-	/* PIDs to add to the scope: length - 1 array of uint32_t. */
-	r = sd_bus_message_append(*mp, "(sv)", "PIDs", "au", 1, pid);
+	/* PID 0 means the caller, even across PID namespaces. */
+	r = sd_bus_message_append(*mp, "(sv)", "PIDs", "au", 1, 0);
 	if (r < 0) {
 		xasprintf(cause, "failed to append to properties: %s",
 		    strerror(-r));
