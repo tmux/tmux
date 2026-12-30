@@ -1,4 +1,4 @@
-/* $OpenBSD: grid.c,v 1.184 2026/12/30 09:56:01 nicm Exp $ */
+/* $OpenBSD: grid.c,v 1.185 2026/12/30 16:45:18 nicm Exp $ */
 
 /*
  * Copyright (c) 2008 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -680,32 +680,28 @@ grid_clear_history(struct grid *gd)
 void
 grid_scroll_history_region(struct grid *gd, u_int upper, u_int lower, u_int bg)
 {
-	struct grid_line	*gl_history, *gl_upper;
+	struct grid_line	*gl, saved;
 	u_int			 yy;
 
-	/* Create a space for a new line. */
 	yy = gd->hsize + gd->sy;
 	gd->linedata = xreallocarray(gd->linedata, yy + 1,
 	    sizeof *gd->linedata);
 
-	/* Move the entire screen down to free a space for this line. */
-	gl_history = &gd->linedata[gd->hsize];
-	memmove(gl_history + 1, gl_history, gd->sy * sizeof *gl_history);
+	gl = &gd->linedata[gd->hsize];
+	if (upper > gd->hsize) {
+		memcpy(&saved, &gd->linedata[upper], sizeof saved);
+		memmove(gl + 1, gl, (upper - gd->hsize) * sizeof *gl);
+		memcpy(gl, &saved, sizeof *gl);
+	}
+	grid_line_set_time(gl);
 
-	/* Adjust the region and find its start and end. */
-	upper++;
-	gl_upper = &gd->linedata[upper];
 	lower++;
-
-	/* Move the line into the history. */
-	memcpy(gl_history, gl_upper, sizeof *gl_history);
-	grid_line_set_time(gl_history);
-
-	/* Then move the region up and clear the bottom line. */
-	memmove(gl_upper, gl_upper + 1, (lower - upper) * sizeof *gl_upper);
+	if (lower < yy) {
+		gl = &gd->linedata[lower];
+		memmove(gl + 1, gl, (yy - lower) * sizeof *gl);
+	}
 	grid_empty_line(gd, lower, bg);
 
-	/* Move the history offset down over the line. */
 	gd->hscrolled++;
 	gd->hsize++;
 	gd->scroll_added++;
