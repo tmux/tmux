@@ -1,4 +1,4 @@
-/* $OpenBSD: screen-write.c,v 1.334 2026/12/28 10:26:17 nicm Exp $ */
+/* $OpenBSD: screen-write.c,v 1.335 2026/12/30 16:41:02 nicm Exp $ */
 
 /*
  * Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -117,8 +117,9 @@ screen_write_set_cursor(struct screen_write_ctx *ctx, int cx, int cy)
 		s->cy = cy;
 	}
 
-	if (wp == NULL)
+	if (wp == NULL || (ctx->flags & SCREEN_WRITE_CHECKED_OFFSET))
 		return;
+	ctx->flags |= SCREEN_WRITE_CHECKED_OFFSET;
 	w = wp->window;
 
 	if (!event_initialized(&w->offset_timer))
