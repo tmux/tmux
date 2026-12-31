@@ -2408,11 +2408,13 @@ window_pane_copy_paste(struct window_pane *wp, key_code key, char *buf,
 	}
 }
 
-static void
+/* Report success if any synchronized pane accepted the key. */
+static int
 window_pane_copy_key(struct window_pane *wp, key_code key,
     struct key_event *event)
 {
 	struct window_pane	*loop;
+	int			 result = -1;
 
 	TAILQ_FOREACH(loop, &wp->window->panes, entry) {
 		if (loop != wp &&
@@ -2421,9 +2423,11 @@ window_pane_copy_key(struct window_pane *wp, key_code key,
 		    (~loop->flags & PANE_INPUTOFF) &&
 		    window_pane_is_visible(loop) &&
 		    options_get_number(loop->options, "synchronize-panes")) {
-			input_key_pane(loop, key, event);
+			if (input_key_pane(loop, key, event) == 0)
+				result = 0;
 		}
 	}
+	return (result);
 }
 
 void
@@ -2481,7 +2485,9 @@ window_pane_key(struct window_pane *wp, struct client *c, struct session *s,
 	result = input_key_pane(wp, key, event);
 	if (!KEYC_IS_MOUSE(key) &&
 	    options_get_number(wp->options, "synchronize-panes")) {
-		window_pane_copy_key(wp, key, event);
+		/* Do not retry a delivered key as literal text. */
+		if (window_pane_copy_key(wp, key, event) == 0)
+			result = 0;
 	}
 	return (result);
 }

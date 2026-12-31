@@ -160,4 +160,8 @@ wait_for_output peer $INNER display-message -pt "$right" '#{pane_title}' ||
 $OUTER send-keys -H $(printf '%s' "$keys" | od -An -v -t x1) || exit 1
 wait_for_output "$keys" cat "$DIR/peer" || exit 1
 
+# Do not retry a synchronized key as literal text after delivery.
+$INNER send-keys C-BSpace C-Escape x || exit 1
+wait_for_output "${keys}${keys}x" cat "$DIR/peer" || exit 1
+
 exit 0
