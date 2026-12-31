@@ -529,7 +529,6 @@ input_key_vt10x(struct bufferevent *bev, key_code key)
 		    onlykey > ' ' &&
 		    onlykey < '?' &&
 		    (onlykey < '0' || onlykey > '9')) {
-			/* The terminal supplied the shifted punctuation. */
 			key = onlykey;
 		} else if (p != NULL)
 			key = standard_map[1][p - standard_map[0]];
