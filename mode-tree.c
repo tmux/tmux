@@ -628,6 +628,17 @@ mode_tree_zoom(struct mode_tree_data *mtd, struct args *args)
 		mtd->zoomed = -1;
 }
 
+/* Zoom for a layout edit and restore the original zoom when the mode exits. */
+void
+mode_tree_zoom_pane(struct mode_tree_data *mtd)
+{
+	struct window_pane	*wp = mtd->wp;
+
+	if (mtd->zoomed == -1)
+		mtd->zoomed = (wp->flags & PANE_ZOOMED);
+	window_zoom(wp);
+}
+
 static void
 mode_tree_set_height(struct mode_tree_data *mtd)
 {
