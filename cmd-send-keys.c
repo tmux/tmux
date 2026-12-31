@@ -228,7 +228,7 @@ cmd_send_keys_exec(struct cmd *self, struct cmdq_item *item)
 			cmdq_error(item, "no mouse target");
 			return (CMD_RETURN_ERROR);
 		}
-		window_pane_key(wp, tc, s, wl, m->key, m);
+		window_pane_key(wp, tc, s, wl, m->key, event);
 		return (CMD_RETURN_NORMAL);
 	}
 

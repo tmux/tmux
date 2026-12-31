@@ -395,8 +395,14 @@ input_key_build(void)
 
 /* Translate a key code into an output key sequence for a pane. */
 int
-input_key_pane(struct window_pane *wp, key_code key, struct mouse_event *m)
+input_key_pane(struct window_pane *wp, key_code key, struct key_event *event)
 {
+	struct mouse_event	*m = NULL;
+	int			 result;
+
+	if (event != NULL)
+		m = &event->m;
+
 	log_debug("writing key 0x%llx (%s) to %%%u", key,
 	    key_string_lookup_key(key, 1), wp->id);
 
@@ -405,7 +411,8 @@ input_key_pane(struct window_pane *wp, key_code key, struct mouse_event *m)
 			input_key_mouse(wp, m);
 		return (0);
 	}
-	return (input_key(wp->screen, wp->event, key));
+	result = input_key(wp->screen, wp->event, key, event);
+	return (result);
 }
 
 static void
@@ -575,7 +582,8 @@ input_key_mode1(struct bufferevent *bev, key_code key)
 
 /* Translate a key code into an output key sequence. */
 int
-input_key(struct screen *s, struct bufferevent *bev, key_code key)
+input_key(struct screen *s, struct bufferevent *bev, key_code key,
+    __unused struct key_event *event)
 {
 	struct input_key_entry	*ike = NULL;
 	key_code		 newkey;

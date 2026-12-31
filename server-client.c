@@ -2098,7 +2098,7 @@ forward_key:
 	if (server_client_handle_dead_key(wp, key))
 		goto out;
 	if (wp != NULL)
-		window_pane_key(wp, c, s, wl, key, m);
+		window_pane_key(wp, c, s, wl, key, event);
 	goto out;
 
 out:
@@ -2234,7 +2234,7 @@ server_client_handle_key0(struct client *c, struct key_event *event,
 			m->valid = 1;
 			m->key = key;
 		}
-		window_pane_key(wp, c, s, s->curw, key, m);
+		window_pane_key(wp, c, s, s->curw, key, event);
 		return (0);
 	}
 
