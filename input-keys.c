@@ -527,43 +527,46 @@ input_key_vt10x(struct bufferevent *bev, key_code key,
 	/* Defer the Meta prefix until the key can be encoded. */
 	meta = (key & KEYC_META) != 0;
 
-	/*
-	 * There's no way to report modifiers for unicode keys in standard mode
-	 * so lose the modifiers.
-	 */
-	if (KEYC_IS_UNICODE(key)) {
-		/* Prefix Meta keys with Escape. */
+	/* Kitty supplies the shifted character separately from the base. */
+	onlykey = key & KEYC_MASK_KEY;
+	shifted = 0;
+	if ((key & KEYC_CTRL) &&
+	    (key & KEYC_SHIFT) &&
+	    event != NULL &&
+	    event->kitty.valid) {
+		shifted = event->kitty.shifted;
+		if (shifted < 0x20 || shifted == 0x7f)
+			shifted = 0;
+	}
+
+	/* Unicode characters can only retain the Meta prefix. */
+	if (shifted > 0x7f || (shifted == 0 && KEYC_IS_UNICODE(key))) {
+		if (shifted == 0)
+			utf8_to_data(key, &ud);
+		else if (utf8_fromwc(shifted, &ud) != UTF8_DONE)
+			return (-1);
 		if (meta)
 			input_key_write(__func__, bev, "\033", 1);
-		utf8_to_data(key, &ud);
 		input_key_write(__func__, bev, ud.data, ud.size);
 		return (0);
+	}
+
+	if (shifted != 0) {
+		onlykey = shifted;
+
+		/* Send punctuation without a control code unchanged. */
+		if ((shifted > ' ' && shifted < '?') ||
+		    (shifted >= '{' && shifted <= '}')) {
+			key = shifted;
+		}
 	}
 
 	/*
 	 * Prevent TAB, CR and LF from being swallowed by the C0 remapping
 	 * logic.
 	 */
-	onlykey = key & KEYC_MASK_KEY;
 	if (onlykey == '\r' || onlykey == '\n' || onlykey == '\t')
 		key &= ~KEYC_CTRL;
-
-	/* Kitty supplies the shifted character separately from the base. */
-	if ((key & KEYC_CTRL) &&
-	    (key & KEYC_SHIFT) &&
-	    event != NULL &&
-	    event->kitty.valid) {
-		shifted = event->kitty.shifted;
-		if (shifted >= 0x20 && shifted <= 0x7e) {
-			onlykey = shifted;
-
-			/* Send punctuation without a control code unchanged. */
-			if ((shifted > ' ' && shifted < '?') ||
-			    (shifted >= '{' && shifted <= '}')) {
-				key = shifted;
-			}
-		}
-	}
 
 	/*
 	 * Convert keys with Ctrl modifier into corresponding C0 control codes,
@@ -699,9 +702,7 @@ input_key(struct screen *s, struct bufferevent *bev, key_code key,
 
 	/* Modified keypad keys have no application keypad sequence. */
 	newkey = key & KEYC_MASK_KEY;
-	if (event != NULL &&
-	    event->kitty.valid &&
-	    (key & KEYC_MASK_MODIFIERS) &&
+	if ((key & KEYC_MASK_MODIFIERS) &&
 	    newkey >= KEYC_KP_SLASH &&
 	    newkey <= KEYC_KP_PERIOD) {
 		if (newkey == KEYC_KP_ENTER)

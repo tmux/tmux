@@ -44,7 +44,12 @@ check_key()
 	    "stty raw -echo; printf '${3}\033]2;ready$key_number\007'; dd bs=1 count=$count 2>/dev/null | od -An -v -t x1 >'$OUT'; sleep 60" || exit 1
 	wait_for_output "ready$key_number" $INNER display-message -p \
 	    '#{pane_title}' || exit 1
-	$OUTER send-keys -H $(printf "$wire" | od -An -v -t x1) 78 || exit 1
+	if [ "$4" = named ]; then
+		$INNER send-keys "$wire" x || exit 1
+	else
+		$OUTER send-keys -H $(printf "$wire" | od -An -v -t x1) 78 ||
+		    exit 1
+	fi
 	wait_until test -s "$OUT" || exit 1
 	actual=$(tr -d ' \n' <"$OUT")
 	if [ "$actual" != "$expected" ]; then
@@ -89,6 +94,11 @@ check_key '\033[44:60;6u' 3c
 check_key '\033[91:123;6u' 7b
 check_key '\033[50:64;6u' 00
 
+# Use the shifted character even when it is not ASCII.
+check_key '\033[51:163;6u' c2a3
+check_key '\033[246:214;6u' c396
+check_key '\033[246:214;8u' 1bc396
+
 # Modified keypad keys use their ordinary equivalents.
 check_key '\033[57414;2u' 0d
 check_key '\033[57414;5u' 0d
@@ -97,8 +107,13 @@ check_key '\033[57413;5u' 2b
 check_key '\033[57411;5u' 2a
 check_key '\033[57414u' 1b4f4d '\033='
 
+check_key S-KPEnter 0d '' named
+check_key C-KP+ 2b '' named
+
 # Use the shifted character with modifyOtherKeys, preserving the modifiers.
 $INNER set-option -s extended-keys-format csi-u || exit 1
+check_key S-KPEnter 1b5b31333b3275 '\033[>4;2m' named
+check_key C-KP+ 1b5b34333b3575 '\033[>4;2m' named
 check_key '\033[57414;2u' 1b5b31333b3275 '\033[>4;2m'
 check_key '\033[57414;5u' 1b5b31333b3575 '\033[>4;2m'
 check_key '\033[57400;3u' 1b5b34393b3375 '\033[>4;2m'
