@@ -230,7 +230,7 @@ assert_key 'Down' '^[[B'
 assert_key 'Right' '^[[C'
 assert_key 'Left' '^[[D'
 
-# assert_key 'KPEnter'
+assert_key 'KPEnter' '^M' -- 'M-KPEnter' '^[^M'
 assert_key 'KP*' '*' -- 'M-KP*' '^[*'
 assert_key 'KP+' '+' -- 'M-KP+' '^[+'
 assert_key 'KP-' '-' -- 'M-KP-' '^[-'
