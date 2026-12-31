@@ -480,6 +480,8 @@ input_key_extended(struct bufferevent *bev, key_code key,
 	    event->kitty.shifted != 0) {
 		key = event->kitty.shifted;
 	} else if ((key & KEYC_SHIFT) &&
+	    event != NULL &&
+	    event->kitty.valid &&
 	    (key & KEYC_MASK_KEY) >= 'a' &&
 	    (key & KEYC_MASK_KEY) <= 'z') {
 		key = (key & KEYC_MASK_KEY) - 'a' + 'A';
@@ -589,33 +591,37 @@ input_key_vt10x(struct bufferevent *bev, key_code key,
 	return (0);
 }
 
-/* Pick keys that are reported as vt10x keys in modifyOtherKeys=1 mode. */
-static int
-input_key_mode1(key_code key)
+/* Return the legacy key for modifyOtherKeys mode 1, or KEYC_NONE. */
+static key_code
+input_key_mode1(key_code key, struct key_event *event)
 {
-	key_code	 onlykey;
+	key_code	onlykey = key & KEYC_MASK_KEY;
 
-	log_debug("%s: key in %llx", __func__, key);
+	/* A regular or shifted key with Meta. */
+	if ((key & (KEYC_CTRL|KEYC_META)) == KEYC_META)
+		return (key);
+	if (~key & KEYC_CTRL)
+		return (KEYC_NONE);
 
-	/* A regular or shifted key + Meta. */
-	if ((key & (KEYC_CTRL | KEYC_META)) == KEYC_META)
-		return (1);
-
-	/*
-	 * As per
-	 * https://invisible-island.net/xterm/modified-keys-us-pc105.html.
-	 */
-	onlykey = key & KEYC_MASK_KEY;
-	if ((key & KEYC_CTRL) &&
-	    (onlykey == ' ' ||
-	     onlykey == '/' ||
-	     onlykey == '@' ||
-	     onlykey == '^' ||
-	     (onlykey >= '2' && onlykey <= '8') ||
-	     (onlykey >= '@' && onlykey <= '~'))) {
-		return (1);
+	/* Xterm chooses the encoding using the shifted character. */
+	if ((key & KEYC_SHIFT) &&
+	    event != NULL &&
+	    event->kitty.valid &&
+	    event->kitty.shifted != 0) {
+		onlykey = event->kitty.shifted;
+		if (onlykey == '_' || onlykey >= 0x80)
+			return (KEYC_NONE);
+		key = onlykey|(key & KEYC_MASK_MODIFIERS);
 	}
-	return (0);
+
+	/* See https://invisible-island.net/xterm/modified-keys-us-pc105.html. */
+	if (onlykey == ' ' ||
+	    onlykey == '/' ||
+	    (onlykey >= '2' && onlykey <= '8') ||
+	    (onlykey >= '@' && onlykey <= '~')) {
+		return (key);
+	}
+	return (KEYC_NONE);
 }
 
 /* Convert extended keypad keys to their ordinary equivalents. */
@@ -691,8 +697,28 @@ input_key(struct screen *s, struct bufferevent *bev, key_code key,
 	if (key & (KEYC_SUPER|KEYC_HYPER))
 		return (0);
 
-	/* Preserve keypad Enter for application keypad mode. */
-	if ((key & KEYC_MASK_KEY) != KEYC_KP_ENTER)
+	/* Modified keypad keys have no application keypad sequence. */
+	newkey = key & KEYC_MASK_KEY;
+	if (event != NULL &&
+	    event->kitty.valid &&
+	    (key & KEYC_MASK_MODIFIERS) &&
+	    newkey >= KEYC_KP_SLASH &&
+	    newkey <= KEYC_KP_PERIOD) {
+		if (newkey == KEYC_KP_ENTER)
+			newkey = C0_CR;
+		else {
+			ike = input_key_get(newkey);
+			if (ike == NULL)
+				return (-1);
+			newkey = ike->data[0];
+			ike = NULL;
+		}
+		key = newkey|(key & KEYC_MASK_MODIFIERS);
+
+		/* Ctrl-* has no legacy control code. */
+		if (newkey == '*' && (s->mode & EXTENDED_KEY_MODES) == 0)
+			key &= ~KEYC_CTRL;
+	} else if (newkey != KEYC_KP_ENTER)
 		key = input_key_keypad_to_standard(key);
 
 	/* Is this backspace? */
@@ -790,11 +816,12 @@ input_key(struct screen *s, struct bufferevent *bev, key_code key,
 		return (result);
 	}
 
-	/* Mode 1 preserves keys with a standard representation. */
-	if ((s->mode & MODE_KEYS_EXTENDED) &&
-	    input_key_mode1(key) &&
-	    input_key_vt10x(bev, key, event) == 0) {
-		return (0);
+	if (s->mode & MODE_KEYS_EXTENDED) {
+		newkey = input_key_mode1(key, event);
+		if (newkey != KEYC_NONE &&
+		    input_key_vt10x(bev, newkey, NULL) == 0) {
+			return (0);
+		}
 	}
 	result = input_key_extended(bev, key, event);
 	return (result);

@@ -82,7 +82,6 @@ check_key '\033[57419u' 1b4f41 '\033[?1h'
 
 # Ctrl-Shift-/ is Ctrl-? when the terminal supplies the shifted key.
 check_key '\033[47:63;6u' 7f
-check_key '\033[47:63;6u' 7f '\033[>4;1m'
 
 # Keep shifted punctuation without a control code.
 check_key '\033[51:35;6u' 23
@@ -90,14 +89,30 @@ check_key '\033[44:60;6u' 3c
 check_key '\033[91:123;6u' 7b
 check_key '\033[50:64;6u' 00
 
+# Modified keypad keys use their ordinary equivalents.
+check_key '\033[57414;2u' 0d
+check_key '\033[57414;5u' 0d
+check_key '\033[57400;3u' 1b31
+check_key '\033[57413;5u' 2b
+check_key '\033[57411;5u' 2a
+check_key '\033[57414u' 1b4f4d '\033='
+
 # Use the shifted character with modifyOtherKeys, preserving the modifiers.
 $INNER set-option -s extended-keys-format csi-u || exit 1
+check_key '\033[57414;2u' 1b5b31333b3275 '\033[>4;2m'
+check_key '\033[57414;5u' 1b5b31333b3575 '\033[>4;2m'
+check_key '\033[57400;3u' 1b5b34393b3375 '\033[>4;2m'
+check_key '\033[57413;5u' 1b5b34333b3575 '\033[>4;2m'
+check_key '\033[47:63;6u' 1b5b36333b3675 '\033[>4;1m'
+check_key '\033[45:95;6u' 1b5b39353b3675 '\033[>4;1m'
+check_key '\033[51:35;6u' 1b5b33353b3675 '\033[>4;1m'
 check_key '\033[97;6u' 1b5b36353b3675 '\033[>4;2m'
 check_key '\033[97:65;6u' 1b5b36353b3675 '\033[>4;2m'
 check_key '\033[44:60;6u' 1b5b36303b3675 '\033[>4;2m'
 check_key '\033[97:65;4u' 1b5b36353b3475 '\033[>4;2m'
 check_key '\033[44:60;4u' 1b5b36303b3475 '\033[>4;2m'
 $INNER set-option -s extended-keys-format xterm || exit 1
+check_key '\033[51:35;6u' 1b5b32373b363b33357e '\033[>4;1m'
 check_key '\033[97:65;6u' 1b5b32373b363b36357e '\033[>4;2m'
 check_key '\033[97:65;4u' 1b5b32373b343b36357e '\033[>4;2m'
 
