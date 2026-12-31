@@ -1007,6 +1007,14 @@ partial_key:
 		if (delay < 500)
 			delay = 500;
 	}
+
+	/* Allow a fragmented keyboard reply without delaying a lone Escape. */
+	if (len > 1 &&
+	    (tty->flags & TTY_WAITKKB) &&
+	    tty_keys_kitty_query(tty, buf, len, &size, 0) == 1 &&
+	    delay < 500) {
+		delay = 500;
+	}
 	if (tty->flags & (TTY_WAITFG|TTY_WAITBG|TTY_OSC52QUERY) ||
 	    tty->flags & (TTY_WINSZQUERY|TTY_WINSZPIXELS) ||
 	    (tty->flags & TTY_ALL_REQUEST_FLAGS) != TTY_ALL_REQUEST_FLAGS ||
@@ -1615,7 +1623,9 @@ tty_keys_device_attributes(struct tty *tty, const char *buf, size_t len,
 
 	tty_update_features(tty);
 	tty->flags |= TTY_ALL_REQUEST_FLAGS;
-	tty->flags &= ~(TTY_WAITBG|TTY_WAITFG|TTY_WAITKKB);
+
+	/* A keyboard query may have been sent after primary DA. */
+	tty->flags &= ~(TTY_WAITBG|TTY_WAITFG);
 
 	return (0);
 }

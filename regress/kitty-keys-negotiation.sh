@@ -48,14 +48,14 @@ def primary_da_applied():
     return "sixel" in features.split(",")
 
 
-for case in ("detect", "enable-later", "disabled", "forced"):
+for case in ("detect", "enable-later", "during-da", "disabled", "forced"):
     server = [tmux, "-Lkn%d-%s" % (os.getpid(), case), "-f/dev/null"]
     pid = fd = None
     try:
         run("new-session", "-d", "-s", "keyboard", "-x", "80", "-y", "24",
             "sleep 60")
         extended_keys = "on"
-        if case == "enable-later":
+        if case in ("enable-later", "during-da"):
             extended_keys = "off"
         run("set-option", "-s", "extended-keys", extended_keys)
         run("set-option", "-as", "terminal-features", ",*:extkeys")
@@ -71,10 +71,12 @@ for case in ("detect", "enable-later", "disabled", "forced"):
             os.execv(tmux, server + ["attach-session", "-t", "keyboard"])
         output = bytearray()
         wait_for(lambda: b"\033[c" in output)
-        if case == "enable-later":
+        if case in ("enable-later", "during-da"):
             assert b"\033[?u" not in output, (case, "unexpected probe")
-            os.write(fd, b"\033[?65;4c")
-            wait_for(primary_da_applied)
+            run("set-option", "-s", "escape-time", "5")
+            if case == "enable-later":
+                os.write(fd, b"\033[?65;4c")
+                wait_for(primary_da_applied)
             output.clear()
             run("set-option", "-s", "extended-keys", "on", ";",
                 "set-option", "-s", "extended-keys", "on")
@@ -85,6 +87,14 @@ for case in ("detect", "enable-later", "disabled", "forced"):
         # The forced feature works even when no keyboard reply is received.
         if case == "forced":
             os.write(fd, b"\033[?65;4c")
+        elif case == "during-da":
+            os.write(fd, b"\033[?65;4c")
+            wait_for(primary_da_applied)
+            os.write(fd, b"\033[?0u")
+        elif case == "enable-later":
+            os.write(fd, b"\033[?0")
+            time.sleep(.1)  # Split the reply beyond escape-time.
+            os.write(fd, b"u")
         else:
             os.write(fd, b"\033[?8u\033[?65;4c")
         wait_for(primary_da_applied)
