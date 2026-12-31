@@ -88,6 +88,11 @@ check_key 13 '\033[97:65;2;65u' '\033[97:65;2u'
 check_key 25 '\033[97:65;2;65u' '\033[97;2;65u'
 check_key 29 '\033[97:65;2;65u' '\033[97:65;2;65u'
 
+# Encoded keys retain lock modifiers without report-all.
+check_key 1 '\033[99;69u' '\033[99;69u'
+check_key 1 '\033[1;129A' '\033[1;129A'
+check_key 5 '\033[1;65A' '\033[1;65A'
+
 # Preserve the base layout, lock modifiers, and every associated code point.
 check_key 29 '\033[1092::97;5u' '\033[1092::97;5u'
 check_key 29 '\033[97;65;65u' '\033[97;65;65u'
@@ -140,5 +145,19 @@ printf '%s' "$first" | od -An -v -t x1 >"$DIR/expected-left"
 printf '%s' "$second" | od -An -v -t x1 >"$DIR/expected-right"
 diff -u "$DIR/expected-left" "$DIR/left" || exit 1
 diff -u "$DIR/expected-right" "$DIR/right" || exit 1
+
+# A legacy pane cannot prevent delivery to its synchronized Kitty peer.
+$INNER respawn-pane -k -t "$left" 'sleep 60' || exit 1
+$INNER select-pane -t "$left" || exit 1
+wait_for_output 'Kitty 5' $OUTER display-message -pt: '#{pane_key_mode}' ||
+	exit 1
+keys=$(printf '\033[127;5u\033[27;5u')
+$INNER respawn-pane -k -t "$right" \
+    "stty raw -echo; printf '\033[>1u\033]2;peer\007';
+	cat >'$DIR/peer'" || exit 1
+wait_for_output peer $INNER display-message -pt "$right" '#{pane_title}' ||
+	exit 1
+$OUTER send-keys -H $(printf '%s' "$keys" | od -An -v -t x1) || exit 1
+wait_for_output "$keys" cat "$DIR/peer" || exit 1
 
 exit 0

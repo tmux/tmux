@@ -2450,6 +2450,7 @@ window_pane_key(struct window_pane *wp, struct client *c, struct session *s,
 {
 	struct window_mode_entry	*wme;
 	struct mouse_event		*m = NULL;
+	int				 result;
 
 	if (event != NULL)
 		m = &event->m;
@@ -2476,14 +2477,13 @@ window_pane_key(struct window_pane *wp, struct client *c, struct session *s,
 	if (wp->fd == -1 || wp->flags & PANE_INPUTOFF)
 		return (0);
 
-	if (input_key_pane(wp, key, event) != 0)
-		return (-1);
-
-	if (KEYC_IS_MOUSE(key))
-		return (0);
-	if (options_get_number(wp->options, "synchronize-panes"))
+	/* Each synchronized pane may use a different keyboard protocol. */
+	result = input_key_pane(wp, key, event);
+	if (!KEYC_IS_MOUSE(key) &&
+	    options_get_number(wp->options, "synchronize-panes")) {
 		window_pane_copy_key(wp, key, event);
-	return (0);
+	}
+	return (result);
 }
 
 int

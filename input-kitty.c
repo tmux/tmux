@@ -383,7 +383,7 @@ input_key_kitty(struct screen *s, struct bufferevent *bev, key_code key,
 		number = ikk->number;
 		modifier = input_kitty_modifiers(key);
 		final = ikk->final;
-		if (kk != NULL && (flags & KITTY_KEY_REPORT_ALL))
+		if (kk != NULL)
 			modifier = kk->modifiers + 1;
 		if (KEYC_IS_MODIFIER(key))
 			modifier = ((modifier - 1)|input_kitty_modifier(key)) + 1;
@@ -400,8 +400,6 @@ input_key_kitty(struct screen *s, struct bufferevent *bev, key_code key,
 	if (kk != NULL) {
 		number = kk->number;
 		modifier = kk->modifiers + 1;
-		if (~flags & KITTY_KEY_REPORT_ALL)
-			modifier = (kk->modifiers & ~KITTY_MOD_LOCKS) + 1;
 		if (kk->modifiers & KITTY_MOD_SHIFT)
 			shifted = kk->shifted;
 		base = kk->base;
