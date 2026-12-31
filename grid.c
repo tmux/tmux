@@ -1,4 +1,4 @@
-/* $OpenBSD: grid.c,v 1.185 2026/12/30 16:45:18 nicm Exp $ */
+/* $OpenBSD: grid.c,v 1.186 2026/12/31 10:28:07 nicm Exp $ */
 
 /*
  * Copyright (c) 2008 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -871,7 +871,7 @@ grid_set_padding(struct grid *gd, u_int px, u_int py, int bg)
 }
 
 /* Check whether the cell has this character and its attributes. */
-static int
+static inline int
 grid_cell_matches(struct grid_line *gl, u_int px, struct grid_cell_entry *gce,
     struct grid_extd_entry *gee, u_char c)
 {
