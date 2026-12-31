@@ -40,6 +40,7 @@ static void	tty_start_timer_callback(int, short, void *);
 static void	tty_start_start_timer(struct tty *);
 static int	tty_block_maybe(struct tty *, int);
 static void	tty_clipboard_query_callback(int, short, void *);
+static void	tty_clipboard_cancel(struct tty *);
 static void	tty_send_size_query(struct tty *, int);
 static int	tty_try_colour(struct tty *, int, const char *);
 static void	tty_force_cursor_colour(struct tty *, int);
@@ -83,6 +84,29 @@ static void	tty_draw_pane(struct tty *, const struct tty_ctx *, u_int);
 
 #define TTY_QUERY_TIMEOUT 5
 #define TTY_REQUEST_LIMIT 30
+#define TTY_CLIPBOARD_MAX_QUERIES 10
+#define TTY_CLIPBOARD_MAX_WAITERS 10
+
+struct tty_clipboard_waiter {
+	struct tty_clipboard_query		*query;
+	tty_clipboard_cb			 cb;
+	void					*arg;
+	int					 is_client;
+	TAILQ_ENTRY(tty_clipboard_waiter)	 entry;
+};
+TAILQ_HEAD(tty_clipboard_waiters, tty_clipboard_waiter);
+
+struct tty_clipboard_query {
+	struct tty				*tty;
+	char					 clip;
+	uint64_t				 sent_at;
+	int					 sealed;
+	int					 queued;
+	u_int					 nwaiters;
+	u_int					 nclient;
+	struct tty_clipboard_waiters		 waiters;
+	TAILQ_ENTRY(tty_clipboard_query)	 entry;
+};
 
 #define TTY_KITTY_GRAPHICS_QUERY \
 	"\033_Gi=31,s=1,v=1,a=q,t=d,f=24,o=z;eJxjYGAAAAADAAE=\033\\"
@@ -111,6 +135,7 @@ tty_init(struct tty *tty, struct client *c)
 
 	memset(tty, 0, sizeof *tty);
 	tty->client = c;
+	TAILQ_INIT(&tty->clipboard_queries);
 
 	tty->cstyle = SCREEN_CURSOR_DEFAULT;
 	tty->ccolour = -1;
@@ -541,7 +566,7 @@ tty_stop_tty(struct tty *tty)
 	tty->pointer = NULL;
 
 	evtimer_del(&tty->start_timer);
-	evtimer_del(&tty->clipboard_timer);
+	tty_clipboard_cancel(tty);
 	free(tty->program_status_last);
 	tty->program_status_last = NULL;
 	tty->flags &= ~(TTY_WINSZQUERY|TTY_WINSZPIXELS|TTY_WINSZAPPLY);
@@ -2109,8 +2134,9 @@ void
 tty_set_selection(struct tty *tty, const char *clip, const char *buf,
     size_t len)
 {
-	char	*encoded;
-	size_t	 size;
+	struct tty_clipboard_query	*q;
+	char				*encoded;
+	size_t				 size;
 
 	if (~tty->flags & TTY_STARTED)
 		return;
@@ -2123,6 +2149,8 @@ tty_set_selection(struct tty *tty, const char *clip, const char *buf,
 	b64_ntop(buf, len, encoded, size);
 	tty->flags |= TTY_NOBLOCK;
 	tty_putcode_ss(tty, TTYC_MS, clip, encoded);
+	if ((q = TAILQ_FIRST(&tty->clipboard_queries)) != NULL)
+		q->sealed = 1;
 
 	free(encoded);
 }
@@ -3182,23 +3210,275 @@ tty_default_attributes(struct tty *tty, u_int bg,
 }
 
 static void
+tty_clipboard_schedule_timer(struct tty *tty)
+{
+	struct tty_clipboard_query	*q;
+	struct timeval			 tv;
+	uint64_t			 now, expiry_time, left, timeout;
+
+	q = TAILQ_FIRST(&tty->clipboard_queries);
+	if (q == NULL) {
+		tty->flags &= ~TTY_OSC52QUERY;
+		evtimer_del(&tty->clipboard_timer);
+		return;
+	}
+	if (q->sent_at == 0)
+		return;
+
+	timeout = (q->nclient != 0 ? TTY_QUERY_TIMEOUT * 1000ULL :
+	    INPUT_REQUEST_TIMEOUT);
+	expiry_time = q->sent_at + timeout;
+	now = get_timer();
+	if (expiry_time <= now) {
+		tv.tv_sec = 0;
+		tv.tv_usec = 0;
+	} else {
+		left = expiry_time - now;
+		tv.tv_sec = left / 1000;
+		tv.tv_usec = (left % 1000) * 1000;
+	}
+	evtimer_add(&tty->clipboard_timer, &tv);
+}
+
+static void
+tty_clipboard_advance(struct tty *tty)
+{
+	struct tty_clipboard_query	*q;
+	char				 clip_str[2];
+
+	q = TAILQ_FIRST(&tty->clipboard_queries);
+	if (q != NULL && q->sent_at == 0) {
+		if (!(tty->flags & TTY_STARTED) ||
+		    !tty_term_has(tty->term, TTYC_MS)) {
+			tty_clipboard_cancel(tty);
+			return;
+		}
+		q->sent_at = get_timer();
+		if (q->sent_at == 0)
+			q->sent_at = 1;
+		clip_str[0] = q->clip;
+		clip_str[1] = '\0';
+		tty->flags |= TTY_OSC52QUERY;
+		tty_putcode_ss(tty, TTYC_MS, clip_str, "?");
+	}
+	tty_clipboard_schedule_timer(tty);
+}
+
+static void
+tty_clipboard_fail_query(struct tty_clipboard_query *q)
+{
+	struct tty_clipboard_waiter	*w;
+	tty_clipboard_cb		 cb;
+	void				*arg;
+
+	while ((w = TAILQ_FIRST(&q->waiters)) != NULL) {
+		TAILQ_REMOVE(&q->waiters, w, entry);
+		cb = w->cb;
+		arg = w->arg;
+		free(w);
+		if (cb != NULL)
+			cb(arg, NULL);
+	}
+	free(q);
+}
+
+static void
+tty_clipboard_cancel(struct tty *tty)
+{
+	struct tty_clipboard_query	*q;
+
+	while ((q = TAILQ_FIRST(&tty->clipboard_queries)) != NULL) {
+		TAILQ_REMOVE(&tty->clipboard_queries, q, entry);
+		q->queued = 0;
+		tty_clipboard_fail_query(q);
+	}
+	tty_clipboard_schedule_timer(tty);
+}
+
+static struct tty_clipboard_query *
+tty_clipboard_find_coalesce(struct tty *tty, char clip,
+    const struct tty_clipboard_query *stop_query)
+{
+	struct tty_clipboard_query	*q;
+
+	TAILQ_FOREACH_REVERSE(q, &tty->clipboard_queries,
+	    tty_clipboard_queries, entry) {
+		if (q->clip == clip) {
+			if (!q->sealed && q->nwaiters > 0 &&
+			    q->nwaiters < TTY_CLIPBOARD_MAX_WAITERS)
+				return (q);
+			return (NULL);
+		}
+		if (q == stop_query)
+			break;
+	}
+	return (NULL);
+}
+
+static struct tty_clipboard_waiter *
+tty_clipboard_add_waiter(struct tty *tty, struct tty_clipboard_query *q,
+    char clip, int is_client, tty_clipboard_cb cb, void *arg)
+{
+	struct tty_clipboard_waiter	*w;
+
+	if (q == NULL) {
+		q = xcalloc(1, sizeof *q);
+		q->tty = tty;
+		q->clip = clip;
+		q->queued = 1;
+		TAILQ_INIT(&q->waiters);
+		TAILQ_INSERT_TAIL(&tty->clipboard_queries, q, entry);
+	}
+
+	w = xcalloc(1, sizeof *w);
+	w->query = q;
+	w->cb = cb;
+	w->arg = arg;
+	w->is_client = is_client;
+	TAILQ_INSERT_TAIL(&q->waiters, w, entry);
+	q->nwaiters++;
+	if (is_client)
+		q->nclient++;
+
+	if (q == TAILQ_FIRST(&tty->clipboard_queries))
+		tty_clipboard_advance(tty);
+	return (w);
+}
+
+static u_int
+tty_clipboard_query_count(struct tty *tty)
+{
+	struct tty_clipboard_query	*q;
+	u_int				 count = 0;
+
+	TAILQ_FOREACH(q, &tty->clipboard_queries, entry)
+		count++;
+	return (count);
+}
+
+struct tty_clipboard_waiter *
+tty_clipboard_request(struct tty *tty, char clip,
+    const struct tty_clipboard_waiter *last_waiter, int allow_coalesce,
+    tty_clipboard_cb cb, void *arg)
+{
+	struct tty_clipboard_query		*q = NULL;
+	const struct tty_clipboard_query	*stop_query;
+
+	if (!(tty->flags & TTY_STARTED) || !tty_term_has(tty->term, TTYC_MS))
+		return (NULL);
+
+	if (allow_coalesce) {
+		stop_query = (last_waiter != NULL ? last_waiter->query : NULL);
+		q = tty_clipboard_find_coalesce(tty, clip, stop_query);
+	}
+	if (q == NULL &&
+	    tty_clipboard_query_count(tty) >= TTY_CLIPBOARD_MAX_QUERIES)
+		return (NULL);
+
+	return (tty_clipboard_add_waiter(tty, q, clip, 0, cb, arg));
+}
+
+void
+tty_clipboard_drop_waiter(struct tty_clipboard_waiter *w)
+{
+	struct tty_clipboard_query	*q = w->query;
+	struct tty			*tty = q->tty;
+
+	TAILQ_REMOVE(&q->waiters, w, entry);
+	q->nwaiters--;
+	free(w);
+
+	if (q->queued && TAILQ_EMPTY(&q->waiters) && q->sent_at == 0) {
+		TAILQ_REMOVE(&tty->clipboard_queries, q, entry);
+		free(q);
+	}
+}
+
+void
+tty_clipboard_reply(struct tty *tty, const char *buf, size_t len, char clip)
+{
+	struct tty_clipboard_query	*q;
+	struct tty_clipboard_waiter	*w;
+	tty_clipboard_cb		 cb;
+	void				*arg;
+	struct tty_clipboard_data	 cd;
+	int				 add, auto_added = 0, is_client;
+	char				*copy;
+
+	q = TAILQ_FIRST(&tty->clipboard_queries);
+	if (q == NULL || q->sent_at == 0)
+		return;
+
+	TAILQ_REMOVE(&tty->clipboard_queries, q, entry);
+	q->queued = 0;
+
+	cd.buf = buf;
+	cd.len = len;
+	cd.clip = (clip != 0 ? clip : q->clip);
+
+	while ((w = TAILQ_FIRST(&q->waiters)) != NULL) {
+		TAILQ_REMOVE(&q->waiters, w, entry);
+		is_client = w->is_client;
+		cb = w->cb;
+		arg = w->arg;
+		free(w);
+
+		add = is_client;
+		if (cb != NULL && cb(arg, &cd))
+			add = 1;
+		if (add && len != 0 && !auto_added) {
+			copy = xmalloc(len);
+			memcpy(copy, buf, len);
+			paste_add(NULL, copy, len);
+			auto_added = 1;
+		}
+	}
+	free(q);
+
+	tty_clipboard_advance(tty);
+}
+
+static void
 tty_clipboard_query_callback(__unused int fd, __unused short events, void *data)
 {
-	struct tty	*tty = data;
+	struct tty			*tty = data;
+	struct tty_clipboard_query	*q;
+	uint64_t			 now, timeout;
 
-	tty->flags &= ~TTY_OSC52QUERY;
+	q = TAILQ_FIRST(&tty->clipboard_queries);
+	if (q == NULL || q->sent_at == 0) {
+		tty_clipboard_advance(tty);
+		return;
+	}
+
+	timeout = (q->nclient != 0 ? TTY_QUERY_TIMEOUT * 1000ULL :
+	    INPUT_REQUEST_TIMEOUT);
+	now = get_timer();
+	if (now < q->sent_at + timeout) {
+		tty_clipboard_schedule_timer(tty);
+		return;
+	}
+
+	TAILQ_REMOVE(&tty->clipboard_queries, q, entry);
+	q->queued = 0;
+	tty_clipboard_fail_query(q);
+	tty_clipboard_advance(tty);
 }
 
 void
 tty_clipboard_query(struct tty *tty)
 {
-	struct timeval	 tv = { .tv_sec = TTY_QUERY_TIMEOUT };
+	struct tty_clipboard_query	*q;
 
-	if ((tty->flags & TTY_STARTED) && (~tty->flags & TTY_OSC52QUERY)) {
-		tty_putcode_ss(tty, TTYC_MS, "", "?");
-		tty->flags |= TTY_OSC52QUERY;
-		evtimer_add(&tty->clipboard_timer, &tv);
-	}
+	if (!(tty->flags & TTY_STARTED) || !tty_term_has(tty->term, TTYC_MS))
+		return;
+
+	q = tty_clipboard_find_coalesce(tty, 0, NULL);
+	if (q == NULL &&
+	    tty_clipboard_query_count(tty) >= TTY_CLIPBOARD_MAX_QUERIES)
+		return;
+
+	tty_clipboard_add_waiter(tty, q, 0, 1, NULL, NULL);
 }
 
 void
