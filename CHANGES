@@ -1,5 +1,16 @@
 CHANGES FROM 3.8b TO 3.9
 
+* Add support for the Kitty keyboard protocol. When extended-keys is on,
+  tmux uses it with terminals which support it, detected by querying the
+  terminal or set with a new kittykeys terminal feature, and standard
+  extended keys or VT10x keys with other terminals, so terminals with
+  different capabilities may be attached at the same time. Programs inside
+  tmux may ask for either the Kitty protocol or modifyOtherKeys and get keys
+  in the form they asked for. The Kitty protocol can report the Super and
+  Hyper modifiers (key name prefixes Sp- and Hp-). Support the disambiguate,
+  alternate-key, report-all and associated-text enhancements (flags 1, 4, 8
+  and 16), retaining the client's keyboard layout and composed text.
+
 * Several panes in a window may now be zoomed at once (Michael Grant,
   issue 5668).
 

@@ -547,6 +547,7 @@ enum {
 
 	/* Terminal replies, handled in tty-keys.c and never fired. */
 	KEYC_REPORT_CLIPBOARD,
+	KEYC_REPORT_KITTY,
 	KEYC_REPORT_SYNC,
 	KEYC_REPORT_KITTY_GRAPHICS,
 	KEYC_REPORT_DA,
@@ -854,6 +855,34 @@ enum tty_code_code {
 #define MOTION_MOUSE_MODES (MODE_MOUSE_BUTTON|MODE_MOUSE_ALL)
 #define CURSOR_MODES (MODE_CURSOR|MODE_CURSOR_BLINKING|MODE_CURSOR_VERY_VISIBLE)
 #define EXTENDED_KEY_MODES (MODE_KEYS_EXTENDED|MODE_KEYS_EXTENDED_2)
+
+/* Kitty modifier bits before the wire offset is added. */
+#define KITTY_MOD_SHIFT 0x1
+#define KITTY_MOD_ALT 0x2
+#define KITTY_MOD_CTRL 0x4
+#define KITTY_MOD_SUPER 0x8
+#define KITTY_MOD_HYPER 0x10
+#define KITTY_MOD_META 0x20
+#define KITTY_MOD_CAPSLOCK 0x40
+#define KITTY_MOD_NUMLOCK 0x80
+#define KITTY_MOD_LOCKS (KITTY_MOD_CAPSLOCK|KITTY_MOD_NUMLOCK)
+#define KITTY_MOD_TEXT (KITTY_MOD_SHIFT|KITTY_MOD_LOCKS)
+
+/* Supported Kitty keyboard protocol flags. */
+#define KITTY_KEY_DISAMBIGUATE 0x1
+#define KITTY_KEY_ALTERNATE 0x4
+#define KITTY_KEY_REPORT_ALL 0x8
+#define KITTY_KEY_TEXT 0x10
+#define KITTY_KEY_SUPPORTED (KITTY_KEY_DISAMBIGUATE|KITTY_KEY_ALTERNATE| \
+	KITTY_KEY_REPORT_ALL|KITTY_KEY_TEXT)
+#define KITTY_KEY_STACK_MAX 32
+
+/* Actions in a Kitty keyboard mode request. */
+enum kitty_key_action {
+	KITTY_KEY_REPLACE = 1,
+	KITTY_KEY_ENABLE = 2,
+	KITTY_KEY_DISABLE = 3
+};
 
 /* Mouse protocol constants. */
 #define MOUSE_PARAM_MAX 0xff
@@ -1242,6 +1271,13 @@ enum screen_scroll_type {
 	SCREEN_SCROLL_IL
 };
 
+/* Keyboard modes owned by one main or alternate screen. */
+struct kitty_key_state {
+	u_int	flags;
+	u_int	nstack;
+	u_int	stack[KITTY_KEY_STACK_MAX]; /* oldest saved mode first */
+};
+
 /* Virtual screen. */
 struct screen_sel;
 struct screen_titles;
@@ -1265,6 +1301,8 @@ struct screen {
 
 	int				 mode;
 	int				 default_mode;
+	struct kitty_key_state		 kitty_keys;
+	struct kitty_key_state		 saved_kitty_keys;
 
 	u_int				 saved_cx;
 	u_int				 saved_cy;
@@ -1945,12 +1983,25 @@ enum key_event_delivery {
 	KEY_EVENT_CONSUMED
 };
 
+/* Kitty wire values retained for the lifetime of one key event. */
+struct kitty_key {
+	int	 valid;
+	u_int	 number;
+	u_int	 shifted;
+	u_int	 base;
+	u_int	 modifiers;	/* Kitty modifier bits without the offset */
+	u_int	 first_text;
+	size_t	 text_offset;	/* offset in key_event.buf */
+	size_t	 text_size;
+};
+
 /* Key event. */
 struct key_event {
 	struct client		*client;
 
 	key_code		 key;
 	struct mouse_event	 m;
+	struct kitty_key	 kitty;
 	enum key_event_delivery	 delivered;
 
 	char			*buf;
@@ -1992,6 +2043,7 @@ struct tty_term {
 #define TERM_DIRECTCUP 0x400
 #define TERM_DIRECTRGB 0x800
 #define TERM_PROGRAMSTATUS 0x1000
+#define TERM_KITTYKEYS 0x2000
 	int			 flags;
 
 	LIST_ENTRY(tty_term)	 entry;
@@ -2080,6 +2132,10 @@ struct tty {
 #define TTY_GRACE 0x100000
 #define TTY_NOBACKOFF 0x200000
 #define TTY_HAVEPROGRAMSTATUS 0x400000
+#define TTY_WAITKKB 0x800000
+#define TTY_KKBPUSHED 0x1000000
+
+/* Keep TTY_WAITKKB separate so a runtime probe does not delay Escape. */
 #define TTY_ALL_REQUEST_FLAGS \
 	(TTY_HAVEDA| \
 	 TTY_HAVEDA2| \
@@ -2088,6 +2144,7 @@ struct tty {
 	 TTY_HAVEKITTYGRAPHICS| \
 	 TTY_HAVEPROGRAMSTATUS)
 	int		 flags;
+	u_int		 kitty_keys;	/* last requested keyboard flags */
 
 	struct tty_term	*term;
 
@@ -3265,6 +3322,7 @@ void	tty_invalidate(struct tty *);
 void	tty_start_tty(struct tty *);
 void	tty_send_requests(struct tty *);
 void	tty_repeat_requests(struct tty *, int);
+void	tty_extended_keys_changed(struct tty *);
 void	tty_stop_tty(struct tty *);
 void	tty_set_title(struct tty *, const char *);
 void	tty_set_path(struct tty *, const char *);
@@ -3359,6 +3417,13 @@ void		tty_keys_free(struct tty *);
 int		tty_keys_next(struct tty *);
 int		tty_keys_colours(struct tty *, const char *, size_t, size_t *,
 		     int *, int *);
+
+/* tty-kitty.c */
+void		tty_update_kitty(struct tty *, struct screen *);
+int		tty_keys_kitty(struct tty *, const char *, size_t, size_t *,
+		     key_code *, struct kitty_key *);
+int		tty_keys_kitty_query(struct tty *, const char *, size_t,
+		     size_t *, int);
 
 /* arguments.c */
 void		 args_set(struct args *, u_char, struct args_value *, int);
@@ -3770,6 +3835,17 @@ int	 input_key(struct screen *, struct bufferevent *, key_code,
 	     struct key_event *);
 int	 input_key_get_mouse(struct screen *, struct mouse_event *, u_int,
 	     u_int, const char **, size_t *);
+
+/* input-kitty.c */
+void	 input_kitty_reset(struct screen *);
+void	 input_kitty_swap(struct screen *);
+u_int	 input_kitty_modifier(key_code);
+key_code input_kitty_key(u_int, char);
+void	 input_kitty_set(struct screen *, u_int, enum kitty_key_action);
+void	 input_kitty_push(struct screen *, u_int);
+void	 input_kitty_pop(struct screen *, u_int);
+int	 input_key_kitty(struct screen *, struct bufferevent *, key_code,
+	     struct key_event *);
 
 /* colour.c */
 int	 colour_find_rgb(u_char, u_char, u_char);

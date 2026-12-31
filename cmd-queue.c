@@ -254,6 +254,7 @@ cmdq_new_state(struct cmd_find_state *current, struct key_event *event,
 		/* Retain logical keys without borrowing terminal input data. */
 		state->event.buf = NULL;
 		state->event.len = 0;
+		memset(&state->event.kitty, 0, sizeof state->event.kitty);
 	} else
 		state->event.key = KEYC_NONE;
 	if (current != NULL && cmd_find_valid_state(current))
