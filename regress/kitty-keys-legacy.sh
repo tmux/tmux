@@ -102,7 +102,6 @@ check_key '\033[246:214;8u' 1bc396
 # Modified keypad keys use their ordinary equivalents.
 check_key '\033[57414;2u' 0d
 check_key '\033[57414;5u' 0d
-check_key '\033[57400;3u' 1b31
 check_key '\033[57413;5u' 2b
 check_key '\033[57411;5u' 2a
 check_key '\033[57414u' 1b4f4d '\033='
@@ -110,13 +109,31 @@ check_key '\033[57414u' 1b4f4d '\033='
 check_key S-KPEnter 0d '' named
 check_key C-KP+ 2b '' named
 
+# Meta keypad keys must agree across input sources and pane modes.
+while read -r format mode enter one; do
+	$INNER set-option -s extended-keys-format "$format" || exit 1
+	for key in '\033[57414;3u' '\033\033OM'; do
+		check_key "$key" "$enter" "$mode"
+	done
+	check_key M-KPEnter "$enter" "$mode" named
+	for key in '\033[57400;3u' '\033\033Oq'; do
+		check_key "$key" "$one" "$mode"
+	done
+	check_key M-KP1 "$one" "$mode" named
+done <<'EOF'
+csi-u \033[>4;0m 1b0d 1b31
+csi-u \033[>4;1m 1b0d 1b31
+csi-u \033[>4;2m 1b5b31333b3375 1b5b34393b3375
+xterm \033[>4;1m 1b0d 1b31
+xterm \033[>4;2m 1b5b32373b333b31337e 1b5b32373b333b34397e
+EOF
+
 # Use the shifted character with modifyOtherKeys, preserving the modifiers.
 $INNER set-option -s extended-keys-format csi-u || exit 1
 check_key S-KPEnter 1b5b31333b3275 '\033[>4;2m' named
 check_key C-KP+ 1b5b34333b3575 '\033[>4;2m' named
 check_key '\033[57414;2u' 1b5b31333b3275 '\033[>4;2m'
 check_key '\033[57414;5u' 1b5b31333b3575 '\033[>4;2m'
-check_key '\033[57400;3u' 1b5b34393b3375 '\033[>4;2m'
 check_key '\033[57413;5u' 1b5b34333b3575 '\033[>4;2m'
 check_key '\033[47:63;6u' 1b5b36333b3675 '\033[>4;1m'
 check_key '\033[45:95;6u' 1b5b39353b3675 '\033[>4;1m'
@@ -134,5 +151,23 @@ check_key '\033[97:65;4u' 1b5b32373b343b36357e '\033[>4;2m'
 # Neither legacy encoding can represent Super or Hyper.
 check_key '\033[97;9u\033[97;17u' '' '\033[>4;2m'
 check_key '\033[97;9u\033[97;17u' ''
+
+# Check both mode 2 encodings of Ctrl-Shift-3.
+check_shift_three()
+{
+	$INNER set-option -s extended-keys-format xterm || exit 1
+	check_key "$1" 1b5b32373b363b33357e '\033[>4;2m'
+	$INNER set-option -s extended-keys-format csi-u || exit 1
+	check_key "$1" 1b5b33353b3675 '\033[>4;2m'
+}
+check_shift_three '\033[51:35;6u'
+
+# Reattach without Kitty support to test both xterm input formats.
+$INNER set-option -as terminal-features ',*:extkeys:kittykeys@' || exit 1
+$OUTER respawn-pane -k "$INNER attach-session" || exit 1
+wait_for_output 'Ext 2' $OUTER display-message -pt: '#{pane_key_mode}' ||
+	exit 1
+check_shift_three '\033[35;6u'
+check_shift_three '\033[27;6;35~'
 
 exit 0
