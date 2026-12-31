@@ -773,8 +773,8 @@ input_fire_pane_title_changed(struct window_pane *wp, const char *title)
 }
 
 /*
- * Timer - if this expires then have been waiting for a terminator for too
- * long, so reset to ground.
+ * Timer - if this expires then there has been no new data for too long while
+ * waiting for a terminator, so reset to ground.
  */
 static void
 input_ground_timer_callback(__unused int fd, __unused short events, void *arg)
@@ -1001,6 +1001,15 @@ input_parse(struct input_ctx *ictx, const u_char *buf, size_t len)
 	const u_char			*p;
 	size_t				 off = 0, n;
 	u_char				 ch;
+
+	/*
+	 * A long string may take longer than the timeout to arrive, so start
+	 * the timer again while there is new data. Once the string is too long
+	 * and is being discarded, leave it so it cannot continue forever.
+	 */
+	if ((ictx->flags & (INPUT_GROUND_TIMER|INPUT_DISCARD)) ==
+	    INPUT_GROUND_TIMER)
+		input_start_ground_timer(ictx);
 
 	while (off < len) {
 		ch = buf[off++];
