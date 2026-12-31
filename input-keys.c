@@ -518,14 +518,20 @@ input_key_vt10x(struct bufferevent *bev, key_code key)
 	 * Convert keys with Ctrl modifier into corresponding C0 control codes,
 	 * with the exception of *some* keys, which are remapped into printable
 	 * ASCII characters.
-	 *
-	 * There is no special handling for Shift modifier, which is pretty
-	 * much redundant anyway, as no terminal will send <base key>|SHIFT,
-	 * but only <shifted key>|SHIFT.
 	 */
 	if (key & KEYC_CTRL) {
 		p = strchr(standard_map[0], onlykey);
-		if (p != NULL)
+		if (onlykey == 0x7f)
+			key = C0_BS;
+		else if (onlykey == C0_ESC)
+			key = C0_ESC;
+		else if ((key & KEYC_SHIFT) &&
+		    onlykey > ' ' &&
+		    onlykey < '?' &&
+		    (onlykey < '0' || onlykey > '9')) {
+			/* The terminal supplied the shifted punctuation. */
+			key = onlykey;
+		} else if (p != NULL)
 			key = standard_map[1][p - standard_map[0]];
 		else if (onlykey >= '3' && onlykey <= '7')
 			key = onlykey - '\030';
