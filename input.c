@@ -1,4 +1,4 @@
-/* $OpenBSD: input.c,v 1.310 2026/12/30 16:41:02 nicm Exp $ */
+/* $OpenBSD: input.c,v 1.311 2026/12/31 10:15:18 nicm Exp $ */
 
 /*
  * Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -148,7 +148,6 @@ struct input_ctx {
 };
 
 /* Helper functions. */
-struct input_transition;
 static void	input_request_timer_callback(int, short, void *);
 static void	input_start_request_timer(struct input_ctx *);
 static struct input_request *input_make_request(struct input_ctx *,
@@ -160,8 +159,6 @@ static int	input_number(char **);
 static int	input_split(struct input_ctx *);
 static size_t	input_csi_parse(struct input_ctx *, const u_char *, size_t);
 static int	input_get(struct input_ctx *, u_int, int, int);
-static void	input_set_state(struct input_ctx *,
-		    const struct input_transition *);
 static void	input_reset_cell(struct input_ctx *);
 static void	input_report_current_theme(struct input_ctx *);
 static void	input_osc_4(struct input_ctx *, const char *);
@@ -192,13 +189,13 @@ static void	input_enter_rename(struct input_ctx *);
 static void	input_exit_rename(struct input_ctx *);
 
 /* Input state handlers. */
-static int	input_print(struct input_ctx *);
-static int	input_intermediate(struct input_ctx *);
-static int	input_parameter(struct input_ctx *);
-static int	input_input(struct input_ctx *);
-static int	input_c0_dispatch(struct input_ctx *);
-static int	input_esc_dispatch(struct input_ctx *);
-static int	input_csi_dispatch(struct input_ctx *);
+static void	input_print(struct input_ctx *);
+static void	input_intermediate(struct input_ctx *);
+static void	input_parameter(struct input_ctx *);
+static inline void input_input(struct input_ctx *);
+static void	input_c0_dispatch(struct input_ctx *);
+static void	input_esc_dispatch(struct input_ctx *);
+static void	input_csi_dispatch(struct input_ctx *);
 static void	input_csi_dispatch_rm(struct input_ctx *);
 static void	input_csi_dispatch_rm_private(struct input_ctx *);
 static void	input_csi_dispatch_sm(struct input_ctx *);
@@ -208,9 +205,9 @@ static void	input_csi_dispatch_winops(struct input_ctx *);
 static void	input_csi_dispatch_sgr_256(struct input_ctx *, int, u_int *);
 static void	input_csi_dispatch_sgr_rgb(struct input_ctx *, int, u_int *);
 static void	input_csi_dispatch_sgr(struct input_ctx *);
-static int	input_dcs_dispatch(struct input_ctx *);
-static int	input_top_bit_set(struct input_ctx *);
-static int	input_end_bel(struct input_ctx *);
+static void	input_dcs_dispatch(struct input_ctx *);
+static void	input_top_bit_set(struct input_ctx *);
+static void	input_end_bel(struct input_ctx *);
 
 /* Command table comparison function. */
 static int	input_table_compare(const void *, const void *);
@@ -311,420 +308,419 @@ enum input_csi_type {
 	INPUT_CSI_XDA
 };
 
-/* Input transition. */
-struct input_transition {
-	int				first;
-	int				last;
-
-	int				(*handler)(struct input_ctx *);
-	const struct input_state       *state;
-};
-
 /* Input state. */
 struct input_state {
-	const char			*name;
-	void				(*enter)(struct input_ctx *);
-	void				(*exit)(struct input_ctx *);
-	const struct input_transition	*transitions;
+	const char		 *name;
+	void			  (*enter)(struct input_ctx *);
+	void			  (*exit)(struct input_ctx *);
+	const struct input_state *(*transition)(struct input_ctx *, u_char);
 };
 
-/* State transitions available from all states. */
-#define INPUT_STATE_ANYWHERE \
-	{ 0x18, 0x18, input_c0_dispatch, &input_state_ground }, \
-	{ 0x1a, 0x1a, input_c0_dispatch, &input_state_ground }, \
-	{ 0x1b, 0x1b, NULL,		 &input_state_esc_enter }
+/* Input states. */
+static const struct input_state input_state_ground;
+static const struct input_state input_state_esc_enter;
+static const struct input_state input_state_esc_intermediate;
+static const struct input_state input_state_csi_enter;
+static const struct input_state input_state_csi_parameter;
+static const struct input_state input_state_csi_intermediate;
+static const struct input_state input_state_csi_ignore;
+static const struct input_state input_state_dcs_enter;
+static const struct input_state input_state_dcs_parameter;
+static const struct input_state input_state_dcs_intermediate;
+static const struct input_state input_state_dcs_handler;
+static const struct input_state input_state_dcs_escape;
+static const struct input_state input_state_dcs_ignore;
+static const struct input_state input_state_osc_string;
+static const struct input_state input_state_apc_string;
+static const struct input_state input_state_rename_string;
+static const struct input_state input_state_consume_st;
 
-/* Forward declarations of state tables. */
-static const struct input_transition input_state_ground_table[];
-static const struct input_transition input_state_esc_enter_table[];
-static const struct input_transition input_state_esc_intermediate_table[];
-static const struct input_transition input_state_csi_enter_table[];
-static const struct input_transition input_state_csi_parameter_table[];
-static const struct input_transition input_state_csi_intermediate_table[];
-static const struct input_transition input_state_csi_ignore_table[];
-static const struct input_transition input_state_dcs_enter_table[];
-static const struct input_transition input_state_dcs_parameter_table[];
-static const struct input_transition input_state_dcs_intermediate_table[];
-static const struct input_transition input_state_dcs_handler_table[];
-static const struct input_transition input_state_dcs_escape_table[];
-static const struct input_transition input_state_dcs_ignore_table[];
-static const struct input_transition input_state_osc_string_table[];
-static const struct input_transition input_state_apc_string_table[];
-static const struct input_transition input_state_rename_string_table[];
-static const struct input_transition input_state_consume_st_table[];
+/* Handle CAN, SUB and ESC outside a DCS string. */
+static const struct input_state *
+input_transition_anywhere(struct input_ctx *ictx, u_char ch)
+{
+	if (ch == C0_ESC)
+		return (&input_state_esc_enter);
+	if (ch == C0_CAN || ch == C0_SUB) {
+		input_c0_dispatch(ictx);
+		return (&input_state_ground);
+	}
+	return (NULL);
+}
+
+/* Other C0 controls in the ground, escape and CSI states. */
+static const struct input_state *
+input_transition_c0(struct input_ctx *ictx, u_char ch)
+{
+	const struct input_state	*state;
+
+	state = input_transition_anywhere(ictx, ch);
+	if (state == NULL)
+		input_c0_dispatch(ictx);
+	return (state);
+}
+
+/* Handle ground state bytes other than printable ASCII. */
+static const struct input_state *
+input_transition_ground(struct input_ctx *ictx, u_char ch)
+{
+	if (ch < 0x20)
+		return (input_transition_c0(ictx, ch));
+	if (ch >= 0x80)
+		input_top_bit_set(ictx);
+	return (NULL);
+}
+
+/* Start an escape sequence. */
+static const struct input_state *
+input_transition_esc_enter(struct input_ctx *ictx, u_char ch)
+{
+	if (ch < 0x20)
+		return (input_transition_c0(ictx, ch));
+	if (ch >= 0x7f)
+		return (NULL);
+	if (ch < 0x30) {
+		input_intermediate(ictx);
+		return (&input_state_esc_intermediate);
+	}
+	switch (ch) {
+	case 'P':
+		return (&input_state_dcs_enter);
+	case 'X':
+	case '^':
+		return (&input_state_consume_st);
+	case '[':
+		return (&input_state_csi_enter);
+	case ']':
+		return (&input_state_osc_string);
+	case '_':
+		return (&input_state_apc_string);
+	case 'k':
+		return (&input_state_rename_string);
+	}
+	input_esc_dispatch(ictx);
+	return (&input_state_ground);
+}
+
+/* Collect intermediate bytes or finish an escape sequence. */
+static const struct input_state *
+input_transition_esc_intermediate(struct input_ctx *ictx, u_char ch)
+{
+	if (ch < 0x20)
+		return (input_transition_c0(ictx, ch));
+	if (ch >= 0x7f)
+		return (NULL);
+	if (ch < 0x30) {
+		input_intermediate(ictx);
+		return (NULL);
+	}
+	input_esc_dispatch(ictx);
+	return (&input_state_ground);
+}
+
+/* Start a CSI sequence. */
+static const struct input_state *
+input_transition_csi_enter(struct input_ctx *ictx, u_char ch)
+{
+	if (ch < 0x20)
+		return (input_transition_c0(ictx, ch));
+	if (ch >= 0x7f)
+		return (NULL);
+	if (ch < 0x30) {
+		input_intermediate(ictx);
+		return (&input_state_csi_intermediate);
+	}
+	if (ch < 0x3c) {
+		input_parameter(ictx);
+		return (&input_state_csi_parameter);
+	}
+	if (ch < 0x40) {
+		input_intermediate(ictx);
+		return (&input_state_csi_parameter);
+	}
+	input_csi_dispatch(ictx);
+	return (&input_state_ground);
+}
+
+/* Collect CSI parameters. */
+static const struct input_state *
+input_transition_csi_parameter(struct input_ctx *ictx, u_char ch)
+{
+	if (ch < 0x20)
+		return (input_transition_c0(ictx, ch));
+	if (ch >= 0x7f)
+		return (NULL);
+	if (ch < 0x30) {
+		input_intermediate(ictx);
+		return (&input_state_csi_intermediate);
+	}
+	if (ch < 0x3c) {
+		input_parameter(ictx);
+		return (NULL);
+	}
+	if (ch < 0x40)
+		return (&input_state_csi_ignore);
+	input_csi_dispatch(ictx);
+	return (&input_state_ground);
+}
+
+/* Collect CSI intermediate bytes. */
+static const struct input_state *
+input_transition_csi_intermediate(struct input_ctx *ictx, u_char ch)
+{
+	if (ch < 0x20)
+		return (input_transition_c0(ictx, ch));
+	if (ch >= 0x7f)
+		return (NULL);
+	if (ch < 0x30) {
+		input_intermediate(ictx);
+		return (NULL);
+	}
+	if (ch < 0x40)
+		return (&input_state_csi_ignore);
+	input_csi_dispatch(ictx);
+	return (&input_state_ground);
+}
+
+/* Ignore a malformed CSI up to its final byte. */
+static const struct input_state *
+input_transition_csi_ignore(struct input_ctx *ictx, u_char ch)
+{
+	if (ch < 0x20)
+		return (input_transition_c0(ictx, ch));
+	if (ch >= 0x40 && ch < 0x7f)
+		return (&input_state_ground);
+	return (NULL);
+}
+
+/* Start a DCS sequence. */
+static const struct input_state *
+input_transition_dcs_enter(struct input_ctx *ictx, u_char ch)
+{
+	if (ch < 0x20)
+		return (input_transition_anywhere(ictx, ch));
+	if (ch >= 0x7f)
+		return (NULL);
+	if (ch < 0x30) {
+		input_intermediate(ictx);
+		return (&input_state_dcs_intermediate);
+	}
+	if (ch == ':')
+		return (&input_state_dcs_ignore);
+	if (ch < 0x3c) {
+		input_parameter(ictx);
+		return (&input_state_dcs_parameter);
+	}
+	if (ch < 0x40) {
+		input_intermediate(ictx);
+		return (&input_state_dcs_parameter);
+	}
+	input_input(ictx);
+	return (&input_state_dcs_handler);
+}
+
+/* Collect DCS parameters. */
+static const struct input_state *
+input_transition_dcs_parameter(struct input_ctx *ictx, u_char ch)
+{
+	if (ch < 0x20)
+		return (input_transition_anywhere(ictx, ch));
+	if (ch >= 0x7f)
+		return (NULL);
+	if (ch < 0x30) {
+		input_intermediate(ictx);
+		return (&input_state_dcs_intermediate);
+	}
+	if (ch == ':')
+		return (&input_state_dcs_ignore);
+	if (ch < 0x3c) {
+		input_parameter(ictx);
+		return (NULL);
+	}
+	if (ch < 0x40)
+		return (&input_state_dcs_ignore);
+	input_input(ictx);
+	return (&input_state_dcs_handler);
+}
+
+/* Collect DCS intermediate bytes. */
+static const struct input_state *
+input_transition_dcs_intermediate(struct input_ctx *ictx, u_char ch)
+{
+	if (ch < 0x20)
+		return (input_transition_anywhere(ictx, ch));
+	if (ch >= 0x7f)
+		return (NULL);
+	if (ch < 0x30) {
+		input_intermediate(ictx);
+		return (NULL);
+	}
+	if (ch < 0x40)
+		return (&input_state_dcs_ignore);
+	input_input(ictx);
+	return (&input_state_dcs_handler);
+}
+
+/* Collect DCS data up to the next ESC. */
+static const struct input_state *
+input_transition_dcs_handler(struct input_ctx *ictx, u_char ch)
+{
+	if (ch == C0_ESC)
+		return (&input_state_dcs_escape);
+	input_input(ictx);
+	return (NULL);
+}
+
+/* Check for ST and otherwise continue the DCS string. */
+static const struct input_state *
+input_transition_dcs_escape(struct input_ctx *ictx, u_char ch)
+{
+	if (ch == '\\') {
+		input_dcs_dispatch(ictx);
+		return (&input_state_ground);
+	}
+	input_input(ictx);
+	return (&input_state_dcs_handler);
+}
+
+/* Collect a string for APC, OSC or a window name. */
+static const struct input_state *
+input_transition_string(struct input_ctx *ictx, u_char ch)
+{
+	if (ch < 0x20)
+		return (input_transition_anywhere(ictx, ch));
+	input_input(ictx);
+	return (NULL);
+}
+
+/* OSC also accepts BEL as a terminator. */
+static const struct input_state *
+input_transition_osc_string(struct input_ctx *ictx, u_char ch)
+{
+	if (ch == C0_BEL) {
+		input_end_bel(ictx);
+		return (&input_state_ground);
+	}
+	return (input_transition_string(ictx, ch));
+}
 
 /* ground state definition. */
 static const struct input_state input_state_ground = {
 	"ground",
 	input_ground, NULL,
-	input_state_ground_table
+	input_transition_ground
 };
 
 /* esc_enter state definition. */
 static const struct input_state input_state_esc_enter = {
 	"esc_enter",
 	input_clear, NULL,
-	input_state_esc_enter_table
+	input_transition_esc_enter
 };
 
 /* esc_intermediate state definition. */
 static const struct input_state input_state_esc_intermediate = {
 	"esc_intermediate",
 	NULL, NULL,
-	input_state_esc_intermediate_table
+	input_transition_esc_intermediate
 };
 
 /* csi_enter state definition. */
 static const struct input_state input_state_csi_enter = {
 	"csi_enter",
 	input_clear, NULL,
-	input_state_csi_enter_table
+	input_transition_csi_enter
 };
 
 /* csi_parameter state definition. */
 static const struct input_state input_state_csi_parameter = {
 	"csi_parameter",
 	NULL, NULL,
-	input_state_csi_parameter_table
+	input_transition_csi_parameter
 };
 
 /* csi_intermediate state definition. */
 static const struct input_state input_state_csi_intermediate = {
 	"csi_intermediate",
 	NULL, NULL,
-	input_state_csi_intermediate_table
+	input_transition_csi_intermediate
 };
 
 /* csi_ignore state definition. */
 static const struct input_state input_state_csi_ignore = {
 	"csi_ignore",
 	NULL, NULL,
-	input_state_csi_ignore_table
+	input_transition_csi_ignore
 };
 
 /* dcs_enter state definition. */
 static const struct input_state input_state_dcs_enter = {
 	"dcs_enter",
 	input_enter_dcs, NULL,
-	input_state_dcs_enter_table
+	input_transition_dcs_enter
 };
 
 /* dcs_parameter state definition. */
 static const struct input_state input_state_dcs_parameter = {
 	"dcs_parameter",
 	NULL, NULL,
-	input_state_dcs_parameter_table
+	input_transition_dcs_parameter
 };
 
 /* dcs_intermediate state definition. */
 static const struct input_state input_state_dcs_intermediate = {
 	"dcs_intermediate",
 	NULL, NULL,
-	input_state_dcs_intermediate_table
+	input_transition_dcs_intermediate
 };
 
 /* dcs_handler state definition. */
 static const struct input_state input_state_dcs_handler = {
 	"dcs_handler",
 	NULL, NULL,
-	input_state_dcs_handler_table
+	input_transition_dcs_handler
 };
 
 /* dcs_escape state definition. */
 static const struct input_state input_state_dcs_escape = {
 	"dcs_escape",
 	NULL, NULL,
-	input_state_dcs_escape_table
+	input_transition_dcs_escape
 };
 
 /* dcs_ignore state definition. */
 static const struct input_state input_state_dcs_ignore = {
 	"dcs_ignore",
 	NULL, NULL,
-	input_state_dcs_ignore_table
+	input_transition_anywhere
 };
 
 /* osc_string state definition. */
 static const struct input_state input_state_osc_string = {
 	"osc_string",
 	input_enter_osc, input_exit_osc,
-	input_state_osc_string_table
+	input_transition_osc_string
 };
 
 /* apc_string state definition. */
 static const struct input_state input_state_apc_string = {
 	"apc_string",
 	input_enter_apc, input_exit_apc,
-	input_state_apc_string_table
+	input_transition_string
 };
 
 /* rename_string state definition. */
 static const struct input_state input_state_rename_string = {
 	"rename_string",
 	input_enter_rename, input_exit_rename,
-	input_state_rename_string_table
+	input_transition_string
 };
 
 /* consume_st state definition. */
 static const struct input_state input_state_consume_st = {
 	"consume_st",
 	input_enter_rename, NULL, /* rename also waits for ST */
-	input_state_consume_st_table
-};
-
-/* ground state table. */
-static const struct input_transition input_state_ground_table[] = {
-	INPUT_STATE_ANYWHERE,
-
-	{ 0x00, 0x17, input_c0_dispatch, NULL },
-	{ 0x19, 0x19, input_c0_dispatch, NULL },
-	{ 0x1c, 0x1f, input_c0_dispatch, NULL },
-	{ 0x20, 0x7e, input_print,	 NULL },
-	{ 0x7f, 0x7f, NULL,		 NULL },
-	{ 0x80, 0xff, input_top_bit_set, NULL },
-
-	{ -1, -1, NULL, NULL }
-};
-
-/* esc_enter state table. */
-static const struct input_transition input_state_esc_enter_table[] = {
-	INPUT_STATE_ANYWHERE,
-
-	{ 0x00, 0x17, input_c0_dispatch,  NULL },
-	{ 0x19, 0x19, input_c0_dispatch,  NULL },
-	{ 0x1c, 0x1f, input_c0_dispatch,  NULL },
-	{ 0x20, 0x2f, input_intermediate, &input_state_esc_intermediate },
-	{ 0x30, 0x4f, input_esc_dispatch, &input_state_ground },
-	{ 0x50, 0x50, NULL,		  &input_state_dcs_enter },
-	{ 0x51, 0x57, input_esc_dispatch, &input_state_ground },
-	{ 0x58, 0x58, NULL,		  &input_state_consume_st },
-	{ 0x59, 0x59, input_esc_dispatch, &input_state_ground },
-	{ 0x5a, 0x5a, input_esc_dispatch, &input_state_ground },
-	{ 0x5b, 0x5b, NULL,		  &input_state_csi_enter },
-	{ 0x5c, 0x5c, input_esc_dispatch, &input_state_ground },
-	{ 0x5d, 0x5d, NULL,		  &input_state_osc_string },
-	{ 0x5e, 0x5e, NULL,		  &input_state_consume_st },
-	{ 0x5f, 0x5f, NULL,		  &input_state_apc_string },
-	{ 0x60, 0x6a, input_esc_dispatch, &input_state_ground },
-	{ 0x6b, 0x6b, NULL,		  &input_state_rename_string },
-	{ 0x6c, 0x7e, input_esc_dispatch, &input_state_ground },
-	{ 0x7f, 0xff, NULL,		  NULL },
-
-	{ -1, -1, NULL, NULL }
-};
-
-/* esc_intermediate state table. */
-static const struct input_transition input_state_esc_intermediate_table[] = {
-	INPUT_STATE_ANYWHERE,
-
-	{ 0x00, 0x17, input_c0_dispatch,  NULL },
-	{ 0x19, 0x19, input_c0_dispatch,  NULL },
-	{ 0x1c, 0x1f, input_c0_dispatch,  NULL },
-	{ 0x20, 0x2f, input_intermediate, NULL },
-	{ 0x30, 0x7e, input_esc_dispatch, &input_state_ground },
-	{ 0x7f, 0xff, NULL,		  NULL },
-
-	{ -1, -1, NULL, NULL }
-};
-
-/* csi_enter state table. */
-static const struct input_transition input_state_csi_enter_table[] = {
-	INPUT_STATE_ANYWHERE,
-
-	{ 0x00, 0x17, input_c0_dispatch,  NULL },
-	{ 0x19, 0x19, input_c0_dispatch,  NULL },
-	{ 0x1c, 0x1f, input_c0_dispatch,  NULL },
-	{ 0x20, 0x2f, input_intermediate, &input_state_csi_intermediate },
-	{ 0x30, 0x39, input_parameter,	  &input_state_csi_parameter },
-	{ 0x3a, 0x3a, input_parameter,	  &input_state_csi_parameter },
-	{ 0x3b, 0x3b, input_parameter,	  &input_state_csi_parameter },
-	{ 0x3c, 0x3f, input_intermediate, &input_state_csi_parameter },
-	{ 0x40, 0x7e, input_csi_dispatch, &input_state_ground },
-	{ 0x7f, 0xff, NULL,		  NULL },
-
-	{ -1, -1, NULL, NULL }
-};
-
-/* csi_parameter state table. */
-static const struct input_transition input_state_csi_parameter_table[] = {
-	INPUT_STATE_ANYWHERE,
-
-	{ 0x00, 0x17, input_c0_dispatch,  NULL },
-	{ 0x19, 0x19, input_c0_dispatch,  NULL },
-	{ 0x1c, 0x1f, input_c0_dispatch,  NULL },
-	{ 0x20, 0x2f, input_intermediate, &input_state_csi_intermediate },
-	{ 0x30, 0x39, input_parameter,	  NULL },
-	{ 0x3a, 0x3a, input_parameter,	  NULL },
-	{ 0x3b, 0x3b, input_parameter,	  NULL },
-	{ 0x3c, 0x3f, NULL,		  &input_state_csi_ignore },
-	{ 0x40, 0x7e, input_csi_dispatch, &input_state_ground },
-	{ 0x7f, 0xff, NULL,		  NULL },
-
-	{ -1, -1, NULL, NULL }
-};
-
-/* csi_intermediate state table. */
-static const struct input_transition input_state_csi_intermediate_table[] = {
-	INPUT_STATE_ANYWHERE,
-
-	{ 0x00, 0x17, input_c0_dispatch,  NULL },
-	{ 0x19, 0x19, input_c0_dispatch,  NULL },
-	{ 0x1c, 0x1f, input_c0_dispatch,  NULL },
-	{ 0x20, 0x2f, input_intermediate, NULL },
-	{ 0x30, 0x3f, NULL,		  &input_state_csi_ignore },
-	{ 0x40, 0x7e, input_csi_dispatch, &input_state_ground },
-	{ 0x7f, 0xff, NULL,		  NULL },
-
-	{ -1, -1, NULL, NULL }
-};
-
-/* csi_ignore state table. */
-static const struct input_transition input_state_csi_ignore_table[] = {
-	INPUT_STATE_ANYWHERE,
-
-	{ 0x00, 0x17, input_c0_dispatch, NULL },
-	{ 0x19, 0x19, input_c0_dispatch, NULL },
-	{ 0x1c, 0x1f, input_c0_dispatch, NULL },
-	{ 0x20, 0x3f, NULL,		 NULL },
-	{ 0x40, 0x7e, NULL,		 &input_state_ground },
-	{ 0x7f, 0xff, NULL,		 NULL },
-
-	{ -1, -1, NULL, NULL }
-};
-
-/* dcs_enter state table. */
-static const struct input_transition input_state_dcs_enter_table[] = {
-	INPUT_STATE_ANYWHERE,
-
-	{ 0x00, 0x17, NULL,		  NULL },
-	{ 0x19, 0x19, NULL,		  NULL },
-	{ 0x1c, 0x1f, NULL,		  NULL },
-	{ 0x20, 0x2f, input_intermediate, &input_state_dcs_intermediate },
-	{ 0x30, 0x39, input_parameter,	  &input_state_dcs_parameter },
-	{ 0x3a, 0x3a, NULL,		  &input_state_dcs_ignore },
-	{ 0x3b, 0x3b, input_parameter,	  &input_state_dcs_parameter },
-	{ 0x3c, 0x3f, input_intermediate, &input_state_dcs_parameter },
-	{ 0x40, 0x7e, input_input,	  &input_state_dcs_handler },
-	{ 0x7f, 0xff, NULL,		  NULL },
-
-	{ -1, -1, NULL, NULL }
-};
-
-/* dcs_parameter state table. */
-static const struct input_transition input_state_dcs_parameter_table[] = {
-	INPUT_STATE_ANYWHERE,
-
-	{ 0x00, 0x17, NULL,		  NULL },
-	{ 0x19, 0x19, NULL,		  NULL },
-	{ 0x1c, 0x1f, NULL,		  NULL },
-	{ 0x20, 0x2f, input_intermediate, &input_state_dcs_intermediate },
-	{ 0x30, 0x39, input_parameter,	  NULL },
-	{ 0x3a, 0x3a, NULL,		  &input_state_dcs_ignore },
-	{ 0x3b, 0x3b, input_parameter,	  NULL },
-	{ 0x3c, 0x3f, NULL,		  &input_state_dcs_ignore },
-	{ 0x40, 0x7e, input_input,	  &input_state_dcs_handler },
-	{ 0x7f, 0xff, NULL,		  NULL },
-
-	{ -1, -1, NULL, NULL }
-};
-
-/* dcs_intermediate state table. */
-static const struct input_transition input_state_dcs_intermediate_table[] = {
-	INPUT_STATE_ANYWHERE,
-
-	{ 0x00, 0x17, NULL,		  NULL },
-	{ 0x19, 0x19, NULL,		  NULL },
-	{ 0x1c, 0x1f, NULL,		  NULL },
-	{ 0x20, 0x2f, input_intermediate, NULL },
-	{ 0x30, 0x3f, NULL,		  &input_state_dcs_ignore },
-	{ 0x40, 0x7e, input_input,	  &input_state_dcs_handler },
-	{ 0x7f, 0xff, NULL,		  NULL },
-
-	{ -1, -1, NULL, NULL }
-};
-
-/* dcs_handler state table. */
-static const struct input_transition input_state_dcs_handler_table[] = {
-	/* No INPUT_STATE_ANYWHERE */
-
-	{ 0x00, 0x1a, input_input,  NULL },
-	{ 0x1b, 0x1b, NULL,	    &input_state_dcs_escape },
-	{ 0x1c, 0xff, input_input,  NULL },
-
-	{ -1, -1, NULL, NULL }
-};
-
-/* dcs_escape state table. */
-static const struct input_transition input_state_dcs_escape_table[] = {
-	/* No INPUT_STATE_ANYWHERE */
-
-	{ 0x00, 0x5b, input_input,	  &input_state_dcs_handler },
-	{ 0x5c, 0x5c, input_dcs_dispatch, &input_state_ground },
-	{ 0x5d, 0xff, input_input,	  &input_state_dcs_handler },
-
-	{ -1, -1, NULL, NULL }
-};
-
-/* dcs_ignore state table. */
-static const struct input_transition input_state_dcs_ignore_table[] = {
-	INPUT_STATE_ANYWHERE,
-
-	{ 0x00, 0x17, NULL,	    NULL },
-	{ 0x19, 0x19, NULL,	    NULL },
-	{ 0x1c, 0x1f, NULL,	    NULL },
-	{ 0x20, 0xff, NULL,	    NULL },
-
-	{ -1, -1, NULL, NULL }
-};
-
-/* osc_string state table. */
-static const struct input_transition input_state_osc_string_table[] = {
-	INPUT_STATE_ANYWHERE,
-
-	{ 0x00, 0x06, NULL,	     NULL },
-	{ 0x07, 0x07, input_end_bel, &input_state_ground },
-	{ 0x08, 0x17, NULL,	     NULL },
-	{ 0x19, 0x19, NULL,	     NULL },
-	{ 0x1c, 0x1f, NULL,	     NULL },
-	{ 0x20, 0xff, input_input,   NULL },
-
-	{ -1, -1, NULL, NULL }
-};
-
-/* apc_string state table. */
-static const struct input_transition input_state_apc_string_table[] = {
-	INPUT_STATE_ANYWHERE,
-
-	{ 0x00, 0x17, NULL,	    NULL },
-	{ 0x19, 0x19, NULL,	    NULL },
-	{ 0x1c, 0x1f, NULL,	    NULL },
-	{ 0x20, 0xff, input_input,  NULL },
-
-	{ -1, -1, NULL, NULL }
-};
-
-/* rename_string state table. */
-static const struct input_transition input_state_rename_string_table[] = {
-	INPUT_STATE_ANYWHERE,
-
-	{ 0x00, 0x17, NULL,	    NULL },
-	{ 0x19, 0x19, NULL,	    NULL },
-	{ 0x1c, 0x1f, NULL,	    NULL },
-	{ 0x20, 0xff, input_input,  NULL },
-
-	{ -1, -1, NULL, NULL }
-};
-
-/* consume_st state table. */
-static const struct input_transition input_state_consume_st_table[] = {
-	INPUT_STATE_ANYWHERE,
-
-	{ 0x00, 0x17, NULL,	    NULL },
-	{ 0x19, 0x19, NULL,	    NULL },
-	{ 0x1c, 0x1f, NULL,	    NULL },
-	{ 0x20, 0xff, NULL,	    NULL },
-
-	{ -1, -1, NULL, NULL }
+	input_transition_anywhere
 };
 
 /* Maximum of bytes allowed to read in a single input. */
@@ -939,25 +935,24 @@ input_pending(struct input_ctx *ictx, size_t *len)
 
 /* Change input state. */
 static void
-input_set_state(struct input_ctx *ictx, const struct input_transition *itr)
+input_set_state(struct input_ctx *ictx, const struct input_state *state)
 {
 	if (ictx->state->exit != NULL)
 		ictx->state->exit(ictx);
-	ictx->state = itr->state;
+	ictx->state = state;
 	if (ictx->state->enter != NULL)
 		ictx->state->enter(ictx);
 }
 
 /* Try collecting multiple printable ASCII characters. */
 static size_t
-input_try_multiple(struct input_ctx *ictx, const struct input_transition *itr,
-    const u_char *buf, size_t len)
+input_try_multiple(struct input_ctx *ictx, const u_char *buf, size_t len)
 {
 	struct grid_cell	*gc = &ictx->cell.cell;
 	size_t			 n;
 	int			 set;
 
-	if (itr->handler != input_print || ictx->utf8started)
+	if (ictx->utf8started)
 		return (0);
 	set = ictx->cell.set == 0 ? ictx->cell.g0set : ictx->cell.g1set;
 	if (set == 1)
@@ -994,54 +989,30 @@ input_add_pending(struct input_ctx *ictx)
 static void
 input_parse(struct input_ctx *ictx, const u_char *buf, size_t len)
 {
-	struct screen_write_ctx		*sctx = &ictx->ctx;
-	const struct input_state	*state = NULL;
-	const struct input_transition	*itr = NULL;
+	const struct input_state	*next;
+	const u_char			*p;
 	size_t				 off = 0, n;
+	u_char				 ch;
 
-	/* Parse the input. */
 	while (off < len) {
-		ictx->ch = buf[off++];
+		ch = buf[off++];
+		ictx->ch = ch;
 
-		/* Find the transition. */
-		if (ictx->state != state ||
-		    itr == NULL ||
-		    ictx->ch < itr->first ||
-		    ictx->ch > itr->last) {
-			itr = ictx->state->transitions;
-			while (itr->first != -1 && itr->last != -1) {
-				if (ictx->ch >= itr->first &&
-				    ictx->ch <= itr->last)
-					break;
-				itr++;
-			}
-			if (itr->first == -1 || itr->last == -1) {
-				/* No transition? Eh? */
-				fatalx("no transition from state");
-			}
-		}
-		state = ictx->state;
-
-		n = input_try_multiple(ictx, itr, buf + off - 1, len - off + 1);
-		if (n != 0) {
-			off += n - 1;
-			continue;
-		}
-
-		/*
-		 * Any state except print stops the current collection. This is
-		 * an optimization to avoid checking if the attributes have
-		 * changed for every character. It will stop unnecessarily for
-		 * sequences that don't make a terminal change, but they should
-		 * be the minority.
-		 */
-		if (itr->handler != input_print &&
-		    state == &input_state_ground) {
-			screen_write_collect_end(sctx);
-
+		if (ictx->state == &input_state_ground) {
+			p = buf + off;
 			n = len - off;
-			if (ictx->ch == '\033' && n > 1 && buf[off] == '[') {
-				n = input_csi_parse(ictx, buf + off + 1, n - 1);
+
+			if (ch >= 0x20 && ch < 0x7f) {
+				n = input_try_multiple(ictx, p - 1, n + 1);
+				if (n == 0)
+					input_print(ictx);
+				else
+					off += n - 1;
+				continue;
+			}
+			screen_write_collect_end(&ictx->ctx);
+			if (ch == C0_ESC && n > 1 && *p == '[') {
+				n = input_csi_parse(ictx, p + 1, n - 1);
 				if (n != 0) {
 					off += n + 1;
 					continue;
@@ -1049,18 +1020,9 @@ input_parse(struct input_ctx *ictx, const u_char *buf, size_t len)
 			}
 		}
 
-		/*
-		 * Execute the handler, if any. Don't switch state if it
-		 * returns non-zero.
-		 */
-		if (itr->handler != NULL && itr->handler(ictx) != 0)
-			continue;
-
-		/* And switch state, if necessary. */
-		if (itr->state != NULL)
-			input_set_state(ictx, itr);
-
-		/* If not in ground state, save input. */
+		next = ictx->state->transition(ictx, ch);
+		if (next != NULL)
+			input_set_state(ictx, next);
 		if (ictx->state != &input_state_ground)
 			input_add_pending(ictx);
 	}
@@ -1317,7 +1279,7 @@ input_ground(struct input_ctx *ictx)
 }
 
 /* Output this character to the screen. */
-static int
+static void
 input_print(struct input_ctx *ictx)
 {
 	struct screen_write_ctx	*sctx = &ictx->ctx;
@@ -1337,12 +1299,10 @@ input_print(struct input_ctx *ictx)
 	ictx->flags |= INPUT_LAST;
 
 	ictx->cell.cell.attr &= ~GRID_ATTR_CHARSET;
-
-	return (0);
 }
 
 /* Collect intermediate string. */
-static int
+static void
 input_intermediate(struct input_ctx *ictx)
 {
 	if (ictx->interm_len == (sizeof ictx->interm_buf) - 1)
@@ -1351,12 +1311,10 @@ input_intermediate(struct input_ctx *ictx)
 		ictx->interm_buf[ictx->interm_len++] = ictx->ch;
 		ictx->interm_buf[ictx->interm_len] = '\0';
 	}
-
-	return (0);
 }
 
 /* Collect parameter string. */
-static int
+static void
 input_parameter(struct input_ctx *ictx)
 {
 	if (ictx->param_len == (sizeof ictx->param_buf) - 1)
@@ -1365,12 +1323,10 @@ input_parameter(struct input_ctx *ictx)
 		ictx->param_buf[ictx->param_len++] = ictx->ch;
 		ictx->param_buf[ictx->param_len] = '\0';
 	}
-
-	return (0);
 }
 
 /* Collect input string. */
-static int
+static inline void
 input_input(struct input_ctx *ictx)
 {
 	size_t available;
@@ -1380,19 +1336,17 @@ input_input(struct input_ctx *ictx)
 		available *= 2;
 		if (available > input_buffer_size) {
 			ictx->flags |= INPUT_DISCARD;
-			return (0);
+			return;
 		}
 		ictx->input_buf = xrealloc(ictx->input_buf, available);
 		ictx->input_space = available;
 	}
 	ictx->input_buf[ictx->input_len++] = ictx->ch;
 	ictx->input_buf[ictx->input_len] = '\0';
-
-	return (0);
 }
 
 /* Execute C0 control sequence. */
-static int
+static void
 input_c0_dispatch(struct input_ctx *ictx)
 {
 	struct screen_write_ctx	*sctx = &ictx->ctx;
@@ -1408,18 +1362,18 @@ input_c0_dispatch(struct input_ctx *ictx)
 	log_debug("%s: '%c'", __func__, ictx->ch);
 
 	switch (ictx->ch) {
-	case '\000':	/* NUL */
+	case C0_NUL:
 		break;
-	case '\007':	/* BEL */
+	case C0_BEL:
 		if (wp != NULL) {
 			events_fire_pane("pane-bell", wp);
 			alerts_queue(wp->window, WINDOW_BELL);
 		}
 		break;
-	case '\010':	/* BS */
+	case C0_BS:
 		screen_write_backspace(sctx);
 		break;
-	case '\011':	/* HT */
+	case C0_HT:
 		/* Don't tab beyond the end of the line. */
 		cx = s->cx;
 		if (cx >= screen_size_x(s) - 1)
@@ -1450,20 +1404,20 @@ input_c0_dispatch(struct input_ctx *ictx)
 			screen_write_collect_add(sctx, &gc);
 		}
 		break;
-	case '\012':	/* LF */
-	case '\013':	/* VT */
-	case '\014':	/* FF */
+	case C0_LF:
+	case C0_VT:
+	case C0_FF:
 		screen_write_linefeed(sctx, 0, ictx->cell.cell.bg);
 		if (s->mode & MODE_CRLF)
 			screen_write_carriagereturn(sctx);
 		break;
-	case '\015':	/* CR */
+	case C0_CR:
 		screen_write_carriagereturn(sctx);
 		break;
-	case '\016':	/* SO */
+	case C0_SO:
 		ictx->cell.set = 1;
 		break;
-	case '\017':	/* SI */
+	case C0_SI:
 		ictx->cell.set = 0;
 		break;
 	default:
@@ -1472,11 +1426,10 @@ input_c0_dispatch(struct input_ctx *ictx)
 	}
 
 	ictx->flags &= ~INPUT_LAST;
-	return (0);
 }
 
 /* Execute escape sequence. */
-static int
+static void
 input_esc_dispatch(struct input_ctx *ictx)
 {
 	struct screen_write_ctx		*sctx = &ictx->ctx;
@@ -1484,14 +1437,14 @@ input_esc_dispatch(struct input_ctx *ictx)
 	const struct input_table_entry	*entry;
 
 	if (ictx->flags & INPUT_DISCARD)
-		return (0);
+		return;
 	log_debug("%s: '%c', %s", __func__, ictx->ch, ictx->interm_buf);
 
 	entry = bsearch(ictx, input_esc_table, nitems(input_esc_table),
 	    sizeof input_esc_table[0], input_table_compare);
 	if (entry == NULL) {
 		log_debug("%s: unknown '%c'", __func__, ictx->ch);
-		return (0);
+		return;
 	}
 
 	switch (entry->type) {
@@ -1553,7 +1506,6 @@ input_esc_dispatch(struct input_ctx *ictx)
 	}
 
 	ictx->flags &= ~INPUT_LAST;
-	return (0);
 }
 
 /* Execute a CSI with parsed parameters. */
@@ -1989,23 +1941,23 @@ input_csi_execute(struct input_ctx *ictx, enum input_csi_type type)
 }
 
 /* Dispatch a CSI collected by the state machine. */
-static int
+static void
 input_csi_dispatch(struct input_ctx *ictx)
 {
 	const u_char		*interm = ictx->interm_buf;
 	enum input_csi_type	 type = INPUT_CSI_UNKNOWN;
 
 	if (ictx->flags & INPUT_DISCARD)
-		return (0);
+		return;
 
 	log_debug("%s: '%c' \"%s\" \"%s\"", __func__, ictx->ch,
 	    ictx->interm_buf, ictx->param_buf);
 	if (input_split(ictx) != 0)
-		return (0);
+		return;
 
 	if (ictx->interm_len == 0) {
 		input_csi_execute(ictx, ictx->ch);
-		return (0);
+		return;
 	}
 
 	switch (ictx->ch) {
@@ -2053,7 +2005,6 @@ input_csi_dispatch(struct input_ctx *ictx)
 		log_debug("%s: unknown '%c'", __func__, ictx->ch);
 	else
 		input_csi_execute(ictx, type);
-	return (0);
 }
 
 /* Parse a complete CSI with only numeric or missing parameters. */
@@ -2728,14 +2679,12 @@ input_csi_dispatch_sgr(struct input_ctx *ictx)
 }
 
 /* End of input with BEL. */
-static int
+static void
 input_end_bel(struct input_ctx *ictx)
 {
 	log_debug("%s", __func__);
 
 	ictx->input_end = INPUT_END_BEL;
-
-	return (0);
 }
 
 /* DCS string started. */
@@ -2750,7 +2699,7 @@ input_enter_dcs(struct input_ctx *ictx)
 }
 
 /* Handle DECRQSS query. */
-static int
+static void
 input_handle_decrqss(struct input_ctx *ictx)
 {
 	struct window_pane	*wp = ictx->wp;
@@ -2807,16 +2756,15 @@ input_handle_decrqss(struct input_ctx *ictx)
 	    ps, s->cstyle, s->mode);
 
 	input_reply(ictx, "\033P1$r q%d q\033\\", ps);
-	return (0);
+	return;
 
 not_recognized:
 	/* Unrecognized DECRQSS: send DCS 0 $ r Pt ST. */
 	input_reply(ictx, "\033P0$r\033\\");
-	return (0);
 }
 
 /* DCS terminator (ST) received. */
-static int
+static void
 input_dcs_dispatch(struct input_ctx *ictx)
 {
 	struct window_pane	*wp = ictx->wp;
@@ -2835,14 +2783,16 @@ input_dcs_dispatch(struct input_ctx *ictx)
 
 	if (ictx->flags & INPUT_DISCARD) {
 		log_debug("%s: %zu bytes (discard)", __func__, len);
-		return (0);
+		return;
 	}
 
 	/* DCS sequences with intermediate byte '$' (includes DECRQSS). */
 	if (ictx->interm_len == 1 && ictx->interm_buf[0] == '$') {
 		/* DECRQSS is DCS $ q Pt ST. */
-		if (len >= 1 && buf[0] == 'q')
-			return (input_handle_decrqss(ictx));
+		if (len >= 1 && buf[0] == 'q') {
+			input_handle_decrqss(ictx);
+			return;
+		}
 
 		/*
 		 * Not DECRQSS. DCS '$' is currently only used by DECRQSS, but
@@ -2853,15 +2803,13 @@ input_dcs_dispatch(struct input_ctx *ictx)
 
 	allow_passthrough = options_get_number(oo, "allow-passthrough");
 	if (!allow_passthrough)
-		return (0);
+		return;
 	log_debug("%s: \"%s\"", __func__, buf);
 
 	if (len >= prefixlen && strncmp(buf, prefix, prefixlen) == 0) {
 		screen_write_rawstring(sctx, buf + prefixlen, len - prefixlen,
 		    allow_passthrough == 2);
 	}
-
-	return (0);
 }
 
 /* OSC string started. */
@@ -3185,7 +3133,7 @@ input_exit_rename(struct input_ctx *ictx)
 }
 
 /* Open UTF-8 character. */
-static int
+static void
 input_top_bit_set(struct input_ctx *ictx)
 {
 	struct screen_write_ctx	*sctx = &ictx->ctx;
@@ -3197,15 +3145,15 @@ input_top_bit_set(struct input_ctx *ictx)
 		ictx->utf8started = 1;
 		if (utf8_open(ud, ictx->ch) != UTF8_MORE)
 			input_stop_utf8(ictx);
-		return (0);
+		return;
 	}
 
 	switch (utf8_append(ud, ictx->ch)) {
 	case UTF8_MORE:
-		return (0);
+		return;
 	case UTF8_ERROR:
 		input_stop_utf8(ictx);
-		return (0);
+		return;
 	case UTF8_DONE:
 		break;
 	}
@@ -3219,8 +3167,6 @@ input_top_bit_set(struct input_ctx *ictx)
 
 	utf8_copy(&ictx->last, &ictx->cell.cell.data);
 	ictx->flags |= INPUT_LAST;
-
-	return (0);
 }
 
 /* Return string form of OSC terminator. */
