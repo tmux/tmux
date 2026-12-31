@@ -1,4 +1,4 @@
-/* $OpenBSD: cmd-display-menu.c,v 1.62 2026/12/30 14:43:44 nicm Exp $ */
+/* $OpenBSD: cmd-display-menu.c,v 1.63 2026/12/31 09:59:11 nicm Exp $ */
 
 /*
  * Copyright (c) 2019 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -39,15 +39,15 @@ const struct cmd_entry cmd_display_menu_entry = {
 	.description = "Display an interactive menu.",
 	.alias = "menu",
 
-	.args = { "b:c:C:H:s:S:MOt:T:x:y:", 1, -1, cmd_display_menu_args_parse },
-	.usage = "[-MO] [-b border-lines] [-c target-client] "
+	.args = { "b:c:C:H:MOs:S:t:T:Wx:y:", 1, -1, cmd_display_menu_args_parse },
+	.usage = "[-MOW] [-b border-lines] [-c target-client] "
 		 "[-C starting-choice] [-H selected-style] [-s style] "
 		 "[-S border-style] " CMD_TARGET_PANE_USAGE " [-T title] "
 		 "[-x position] [-y position] name [key] [command] ...",
 
 	.target = { 't', CMD_FIND_PANE, 0 },
 
-	.flags = CMD_AFTERHOOK|CMD_CLIENT_CFLAG,
+	.flags = CMD_AFTERHOOK|CMD_CLIENT_CFLAG|CMD_DEFERGUARD,
 	.exec = cmd_display_menu_exec
 };
 
@@ -327,6 +327,31 @@ cmd_display_menu_get_menu_pos(struct client *tc, struct cmdq_item *item,
 	return (1);
 }
 
+static void
+cmd_display_menu_callback(struct menu *menu, u_int choice,
+    __unused key_code key, void *data)
+{
+	struct cmdq_item	*item = data;
+	struct client		*c = cmdq_get_client(item);
+	struct cmdq_state	*state;
+	const char		*command;
+	char			*error;
+
+	if (choice == UINT_MAX || (c != NULL && (c->flags & CLIENT_DEAD)))
+		goto out;
+	command = menu->items[choice].command;
+
+	state = cmdq_copy_state(cmdq_get_state(item), cmdq_get_target(item));
+	if (cmd_parse_and_insert(command, NULL, item, state, &error) == NULL) {
+		cmdq_error(item, "%s", error);
+		free(error);
+	}
+	cmdq_free_state(state);
+
+out:
+	cmdq_continue(item);
+}
+
 static enum cmd_retval
 cmd_display_menu_exec(struct cmd *self, struct cmdq_item *item)
 {
@@ -343,6 +368,7 @@ cmd_display_menu_exec(struct cmd *self, struct cmdq_item *item)
 	enum box_lines		 lines = BOX_LINES_DEFAULT;
 	char			*title, *cause = NULL;
 	int			 flags = 0, starting_choice = 0;
+	int			 wait = args_has(args, 'W');
 	u_int			 px, py, sx, sy, i, count = args_count(args);
 	struct options		*o = target->w->options;
 	struct options_entry	*oe;
@@ -413,8 +439,11 @@ cmd_display_menu_exec(struct cmd *self, struct cmdq_item *item)
 	if (!event->m.valid && !args_has(args, 'M'))
 		flags |= MENU_NOMOUSE;
 	if (menu_display(menu, flags, starting_choice, item, px, py, tc, lines,
-	    style, selected_style, border_style, target, NULL, NULL) != 0)
+	    style, selected_style, border_style, target,
+	    wait ? cmd_display_menu_callback : NULL, wait ? item : NULL) != 0)
 		goto out;
+	if (wait)
+		return (CMD_RETURN_WAIT_DEFER);
 	return (CMD_RETURN_NORMAL);
 
 out:
