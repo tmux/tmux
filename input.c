@@ -1,4 +1,4 @@
-/* $OpenBSD: input.c,v 1.311 2026/12/31 10:15:18 nicm Exp $ */
+/* $OpenBSD: input.c,v 1.312 2026/12/31 13:24:25 nicm Exp $ */
 
 /*
  * Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -360,14 +360,12 @@ input_transition_c0(struct input_ctx *ictx, u_char ch)
 	return (state);
 }
 
-/* Handle ground state bytes other than printable ASCII. */
+/* Handle ground state control characters. */
 static const struct input_state *
 input_transition_ground(struct input_ctx *ictx, u_char ch)
 {
 	if (ch < 0x20)
 		return (input_transition_c0(ictx, ch));
-	if (ch >= 0x80)
-		input_top_bit_set(ictx);
 	return (NULL);
 }
 
@@ -1011,6 +1009,14 @@ input_parse(struct input_ctx *ictx, const u_char *buf, size_t len)
 				continue;
 			}
 			screen_write_collect_end(&ictx->ctx);
+			if (ch >= 0x80) {
+				input_top_bit_set(ictx);
+				while (off < len && buf[off] >= 0x80) {
+					ictx->ch = buf[off++];
+					input_top_bit_set(ictx);
+				}
+				continue;
+			}
 			if (ch == C0_ESC && n > 1 && *p == '[') {
 				n = input_csi_parse(ictx, p + 1, n - 1);
 				if (n != 0) {

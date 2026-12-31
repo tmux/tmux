@@ -1,4 +1,4 @@
-/* $OpenBSD: grid.c,v 1.186 2026/12/31 10:28:07 nicm Exp $ */
+/* $OpenBSD: grid.c,v 1.187 2026/12/31 13:24:25 nicm Exp $ */
 
 /*
  * Copyright (c) 2008 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -166,7 +166,7 @@ grid_pack_extended_cell(struct grid_extd_entry *gee, const struct grid_cell *gc,
 }
 
 /* Set cell as extended with encoded data. */
-static struct grid_extd_entry *
+static inline struct grid_extd_entry *
 grid_store_extended_cell(struct grid_line *gl, struct grid_cell_entry *gce,
     const struct grid_cell *gc, utf8_char uc)
 {
