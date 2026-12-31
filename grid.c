@@ -1,4 +1,4 @@
-/* $OpenBSD: grid.c,v 1.187 2026/12/31 13:24:25 nicm Exp $ */
+/* $OpenBSD: grid.c,v 1.188 2026/12/31 13:48:29 nicm Exp $ */
 
 /*
  * Copyright (c) 2008 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -371,6 +371,17 @@ grid_adjust_lines(struct grid *gd, u_int lines)
 	gd->linedata = xreallocarray(gd->linedata, lines, sizeof *gd->linedata);
 }
 
+/* Check if the end of the line is empty. */
+int
+grid_line_empty_end(const struct grid_line *gl, u_int px, int bg)
+{
+	if ((~gl->flags & GRID_LINE_EMPTY_END) ||
+	    px < gl->cellused ||
+	    px >= gl->cellsize)
+		return (0);
+	return (gl->extddata[gl->celldata[px].offset].bg == bg);
+}
+
 /* Clear cells, keeping their extended slots when possible. */
 static void
 grid_clear_cells(struct grid_line *gl, u_int px, u_int nx, u_int bg, int keep)
@@ -378,6 +389,10 @@ grid_clear_cells(struct grid_line *gl, u_int px, u_int nx, u_int bg, int keep)
 	struct grid_cell_entry	 blank, *gce = &gl->celldata[px];
 	struct grid_extd_entry	 gee;
 	u_int			 at, xx;
+
+	if (keep && grid_line_empty_end(gl, px, bg))
+		return;
+	gl->flags &= ~GRID_LINE_EMPTY_END;
 
 	/* Do not keep extended slot unless one was already in use. */
 	if (gl->extdsize == 0)
@@ -410,6 +425,8 @@ grid_clear_cells(struct grid_line *gl, u_int px, u_int nx, u_int bg, int keep)
 	if (!keep) {
 		at = grid_reserve_extended_cells(gl, nx);
 		gl->flags |= GRID_LINE_EXTENDED;
+		if (px == 0 && nx == gl->cellsize)
+			gl->flags |= GRID_LINE_EMPTY_END;
 		for (xx = 0; xx < nx; xx++) {
 			gce->offset = at;
 			gce->flags = GRID_FLAG_CLEARED|GRID_FLAG_EXTENDED;
@@ -2148,7 +2165,7 @@ grid_in_set(struct grid *gd, u_int px, u_int py, const char *set)
 const char *
 grid_line_flags_string(int flags)
 {
-	static char	s[128];
+	static char	s[256];
 
 	*s = '\0';
 	if (flags & GRID_LINE_WRAPPED)
@@ -2157,6 +2174,8 @@ grid_line_flags_string(int flags)
 		strlcat(s, "EXTENDED,", sizeof s);
 	if (flags & GRID_LINE_NEEDS_COMPACT)
 		strlcat(s, "NEEDS_COMPACT,", sizeof s);
+	if (flags & GRID_LINE_EMPTY_END)
+		strlcat(s, "EMPTY_END,", sizeof s);
 	if (flags & GRID_LINE_DEAD)
 		strlcat(s, "DEAD,", sizeof s);
 	if (flags & GRID_LINE_START_PROMPT)

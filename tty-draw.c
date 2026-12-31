@@ -1,4 +1,4 @@
-/* $OpenBSD: tty-draw.c,v 1.29 2026/12/14 14:42:22 nicm Exp $ */
+/* $OpenBSD: tty-draw.c,v 1.30 2026/12/31 13:48:29 nicm Exp $ */
 
 /*
  * Copyright (c) 2026 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -86,6 +86,8 @@ tty_draw_line_collect_empty(const struct grid_line *gl, u_int px, u_int end,
 		return (0);
 
 	flags = (gc->flags & GRID_FLAG_NOPALETTE);
+	if (flags == 0 && grid_line_empty_end(gl, px, gc->bg))
+		return (end - px);
 	for (i = px; i < end; i++) {
 		gce = &gl->celldata[i];
 		if (gce->flags & GRID_FLAG_EXTENDED) {

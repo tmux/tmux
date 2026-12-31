@@ -1,4 +1,4 @@
-/* $OpenBSD: tmux.h,v 1.1554 2026/12/30 16:41:02 nicm Exp $ */
+/* $OpenBSD: tmux.h,v 1.1555 2026/12/31 13:48:29 nicm Exp $ */
 
 /*
  * Copyright (c) 2007 Nicholas Marriott <nicholas.marriott@gmail.com>
@@ -905,6 +905,7 @@ struct colour_palette {
 #define GRID_LINE_HYPERLINK 0x100
 #define GRID_LINE_END_OUTPUT_STATUS 0x200
 #define GRID_LINE_NEEDS_COMPACT 0x400
+#define GRID_LINE_EMPTY_END 0x800
 
 /* All OSC 133 flags. */
 #define GRID_LINE_OSC133_FLAGS	  \
@@ -3715,6 +3716,7 @@ const char *grid_line_flags_string(int);
 const char *grid_cell_flags_string(int);
 const char *grid_cell_attr_string(int);
 time_t	 grid_line_time(const struct grid_line *);
+int	 grid_line_empty_end(const struct grid_line *, u_int, int);
 void	 grid_compact_history(struct grid *, u_int);
 int	 grid_needs_compact(void);
 void	 grid_compact(void);
