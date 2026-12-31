@@ -2167,6 +2167,7 @@ struct tty {
 			    struct mouse_event *);
 
 	struct event	 key_timer;
+	int		 key_delay;
 	struct tty_key	*key_tree;
 
 	struct window	*scroll_window;

@@ -66,14 +66,15 @@ for case in ("detect", "enable-later", "during-da", "disabled", "forced"):
         pid, fd = os.forkpty()
         if pid == 0:
             os.environ["TERM"] = "xterm-256color"
+            # Avoid a pending size query extending the Escape timer.
             fcntl.ioctl(0, termios.TIOCSWINSZ,
-                struct.pack("HHHH", 24, 80, 0, 0))
+                struct.pack("HHHH", 24, 80, 640, 384))
             os.execv(tmux, server + ["attach-session", "-t", "keyboard"])
         output = bytearray()
         wait_for(lambda: b"\033[c" in output)
         if case in ("enable-later", "during-da"):
             assert b"\033[?u" not in output, (case, "unexpected probe")
-            run("set-option", "-s", "escape-time", "5")
+            run("set-option", "-s", "escape-time", "60")
             if case == "enable-later":
                 os.write(fd, b"\033[?65;4c")
                 wait_for(primary_da_applied)
@@ -92,7 +93,9 @@ for case in ("detect", "enable-later", "during-da", "disabled", "forced"):
             wait_for(primary_da_applied)
             os.write(fd, b"\033[?0u")
         elif case == "enable-later":
-            os.write(fd, b"\033[?0")
+            os.write(fd, b"\033")
+            time.sleep(.015)  # Start the ordinary Escape timer.
+            os.write(fd, b"[?0")
             time.sleep(.1)  # Split the reply beyond escape-time.
             os.write(fd, b"u")
         else:
