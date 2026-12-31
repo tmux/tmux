@@ -279,10 +279,8 @@ struct window_copy_cmd_state {
  *
  * In either case, the full content of the copy-mode grid is pointed at by the
  * "backing" field, and is copied into "screen" as needed (that is, when
- * scrolling occurs). When copy-mode is backed by a pane, backing points
- * directly at that pane's screen structure (&wp->base); when backed by a list
- * of output-lines from a command, it points at a newly-allocated screen
- * structure (which is deallocated when the mode ends).
+ * scrolling occurs). Copy mode owns a snapshot of the pane, possibly with
+ * additional history. View mode builds a screen from command output.
  */
 struct window_copy_mode_data {
 	struct screen	 screen;
@@ -295,6 +293,10 @@ struct window_copy_mode_data {
 	u_int		 sync_collected;
 	u_int		 sync_generation;
 	u_int		 sync_resize_generation;
+
+	u_int		 history_start;	/* first inserted row */
+	u_int		 history_rows;	/* number of inserted rows */
+	u_int		 history_trimmed; /* complete lines removed */
 
 	int		 viewmode;	/* view mode entered */
 
@@ -498,11 +500,8 @@ window_copy_sync_snapshot(struct window_copy_mode_data *data, struct grid *src)
 /*
  * Reconcile the backing screen with the live pane grid in place, copying only
  * the history that scrolled in or was collected since the last snapshot rather
- * than cloning the whole scrollback. The result is identical to a fresh
- * window_copy_clone_screen, so the caller repositions and redraws the same way
- * for both paths. Returns 1 on success, or 0 if the caller must fall back to a
- * full clone (different source pane, geometry or generation change, or counter
- * deltas that do not add up).
+ * than cloning the whole scrollback. Keep inserted lines while the original
+ * history is intact. Return 0 if the caller must take a fresh snapshot.
  */
 static int
 window_copy_sync_backing(struct window_mode_entry *wme)
@@ -515,7 +514,8 @@ window_copy_sync_backing(struct window_mode_entry *wme)
 	struct grid			*dg = dst->grid;
 	u_int				 sy = sg->sy;
 	u_int				 old_hsize = dg->hsize;
-	u_int				 new_hsize = sg->hsize;
+	u_int				 extra = data->history_rows;
+	u_int				 new_hsize = sg->hsize + extra;
 	u_int				 added, collected, kept;
 
 	/*
@@ -535,6 +535,10 @@ window_copy_sync_backing(struct window_mode_entry *wme)
 	added = sg->scroll_added - data->sync_added;
 	collected = sg->scroll_collected - data->sync_collected;
 
+	if (extra != 0 && (collected != 0 || extra > old_hsize ||
+	    new_hsize < extra || new_hsize > INT_MAX - sy))
+		return (0);
+
 	/*
 	 * Reject anything that does not balance: counter wrap, a history-limit
 	 * change that collected past the snapshot, or arithmetic that does not
@@ -547,7 +551,8 @@ window_copy_sync_backing(struct window_mode_entry *wme)
 
 	/* Clearing the top row can unwrap the last history row. */
 	kept = old_hsize - collected;
-	if (kept != 0 && (~sg->linedata[kept - 1].flags & GRID_LINE_WRAPPED))
+	if (kept > extra &&
+	    (~sg->linedata[kept - extra - 1].flags & GRID_LINE_WRAPPED))
 		dg->linedata[old_hsize - 1].flags &= ~GRID_LINE_WRAPPED;
 
 	if (added == 0 && collected == 0)
@@ -579,8 +584,9 @@ window_copy_sync_backing(struct window_mode_entry *wme)
 
 		/* Copy the newly scrolled history, then refresh the view. */
 		if (added > 0)
-			grid_duplicate_lines(dg, kept, sg, kept, added);
-		grid_duplicate_lines(dg, new_hsize, sg, new_hsize, sy);
+			grid_duplicate_lines(dg, kept, sg, kept - extra,
+			    added);
+		grid_duplicate_lines(dg, new_hsize, sg, sg->hsize, sy);
 	}
 
 	dg->hscrolled = sg->hscrolled;
@@ -1168,6 +1174,29 @@ window_copy_search_match_cb(struct format_tree *ft)
 	return (window_copy_match_at_cursor(data));
 }
 
+/* Map a row after removing n rows at the given position. */
+static u_int
+window_copy_after_trim(u_int y, u_int at, u_int n)
+{
+	if (y < at)
+		return (y);
+	if (y - at < n)
+		return (at);
+	return (y - n);
+}
+
+static void
+window_copy_trim_marks(struct window_copy_mode_data *data, u_int at, u_int n)
+{
+	if (data->my >= at && data->my - at < n) {
+		data->showmark = 0;
+		data->mx = 0;
+	}
+	data->my = window_copy_after_trim(data->my, at, n);
+	data->recentre_line = window_copy_after_trim(data->recentre_line,
+	    at, n);
+}
+
 static void
 window_copy_formats(struct window_mode_entry *wme, struct format_tree *ft)
 {
@@ -1191,8 +1220,14 @@ window_copy_formats(struct window_mode_entry *wme, struct format_tree *ft)
 	}
 	format_add(ft, "copy_position", "%u", position);
 	format_add(ft, "copy_position_limit", "%u", limit);
+	format_add(ft, "copy_history_rows", "%u", data->history_rows);
+	format_add(ft, "copy_history_start", "%u", data->history_start);
+	format_add(ft, "copy_history_trimmed", "%u", data->history_trimmed);
 	format_add(ft, "copy_line_numbers", "%d",
 	    window_copy_line_numbers_active(wme));
+	format_add(ft, "copy_pane_top", "%u",
+	    window_copy_after_trim(hsize - data->oy, data->history_start,
+	    data->history_rows));
 	format_add(ft, "refresh_active", "%d", data->refresh_active);
 	format_add(ft, "rectangle_toggle", "%d", data->rectflag);
 
@@ -1285,6 +1320,7 @@ window_copy_resize(struct window_mode_entry *wme, u_int sx, u_int sy)
 	struct screen			*s = &data->screen;
 	struct grid			*gd = data->backing->grid;
 	u_int				 cx, cy, wx, wy, mwx, mwy;
+	u_int				 x, start, end;
 	int				 reflow;
 
 	if (screen_size_x(s) == sx && screen_size_y(s) == sy)
@@ -1302,11 +1338,23 @@ window_copy_resize(struct window_mode_entry *wme, u_int sx, u_int sy)
 			data->my = gd->hsize + gd->sy - 1;
 		grid_wrap_position(gd, cx, cy, &wx, &wy);
 		grid_wrap_position(gd, data->mx, data->my, &mwx, &mwy);
+		if (data->history_rows != 0) {
+			start = data->history_start;
+			end = start + data->history_rows;
+			grid_wrap_position(gd, 0, start, &x, &start);
+			grid_wrap_position(gd, 0, end, &x, &end);
+		}
 	}
 	screen_resize_cursor(data->backing, sx, sy, 1, 0, 0);
 	if (reflow) {
 		grid_unwrap_position(gd, &cx, &cy, wx, wy);
 		grid_unwrap_position(gd, &data->mx, &data->my, mwx, mwy);
+		if (data->history_rows != 0) {
+			grid_unwrap_position(gd, &x, &start, 0, start);
+			grid_unwrap_position(gd, &x, &end, 0, end);
+			data->history_start = start;
+			data->history_rows = end - start;
+		}
 	}
 
 	data->cx = cx;
@@ -2015,6 +2063,163 @@ window_copy_cmd_history_top(struct window_copy_cmd_state *cs)
 	window_copy_update_selection(wme, 1, 0);
 	if (data->oy != old_oy)
 		window_pane_scrollbar_show(wme->wp, 1);
+	return (WINDOW_COPY_CMD_REDRAW);
+}
+
+/* Make room at one end by removing whole, off-screen lines at the other. */
+static int
+window_copy_trim_history(struct window_copy_mode_data *data, u_int keep,
+    int append)
+{
+	struct grid	*gd = data->backing->grid;
+	u_int		 lo = data->history_start;
+	u_int		 hi = lo + data->history_rows;
+	u_int		 top = gd->hsize - data->oy;
+	u_int		 at, n, lines = 0;
+
+	while (hi - lo > keep) {
+		if (append) {
+			lo++;
+			while (lo < hi &&
+			    (gd->linedata[lo - 1].flags & GRID_LINE_WRAPPED))
+				lo++;
+		} else {
+			hi--;
+			while (hi > lo &&
+			    (gd->linedata[hi - 1].flags & GRID_LINE_WRAPPED))
+				hi--;
+		}
+		lines++;
+	}
+	at = append ? data->history_start : hi;
+	n = data->history_rows - (hi - lo);
+	if (at < top + gd->sy && at + n > top)
+		return (0);
+
+	grid_free_lines(gd, at, n);
+	gd->hsize -= n;
+	if (gd->hscrolled > gd->hsize)
+		gd->hscrolled = gd->hsize;
+	memmove(&gd->linedata[at], &gd->linedata[at + n],
+	    (gd->hsize + gd->sy - at) * sizeof *gd->linedata);
+	memset(&gd->linedata[gd->hsize + gd->sy], 0, n * sizeof *gd->linedata);
+
+	if (top < at)
+		data->oy -= n;
+	window_copy_trim_marks(data, at, n);
+	data->history_rows -= n;
+	data->history_trimmed += lines;
+	return (1);
+}
+
+/* Wrap a paste buffer at the pane width and insert it as complete rows. */
+static int
+window_copy_insert_history(struct window_copy_mode_data *data, u_int at,
+    struct paste_buffer *pb, int append, int slide)
+{
+	struct grid		*gd = data->backing->grid;
+	struct screen		 s;
+	struct screen_write_ctx	 ctx;
+	const char		*buf;
+	size_t			 len;
+	u_int			 limit = gd->hlimit, n, top;
+
+	buf = paste_buffer_data(pb, &len);
+	if (len == 0 || len > 1024 * 1024 || memchr(buf, '\0', len) != NULL)
+		return (0);
+	if (buf[len - 1] == '\n')
+		len--;
+
+	if (!slide) {
+		if (data->history_rows >= limit)
+			return (0);
+		limit -= data->history_rows;
+	}
+	screen_init(&s, gd->sx, 1, limit);
+	screen_write_start(&ctx, &s);
+	screen_write_puts(&ctx, &grid_default_cell, "%.*s", (int)len, buf);
+	screen_write_stop(&ctx);
+	n = screen_hsize(&s) + 1;
+	if (s.grid->scroll_collected != 0 || n > limit ||
+	    gd->hsize > INT_MAX - gd->sy - n)
+		goto fail;
+	if (slide && data->history_rows > limit - n &&
+	    !window_copy_trim_history(data, limit - n, append))
+		goto fail;
+
+	data->history_start = at;
+	if (append)
+		at += data->history_rows;
+	top = gd->hsize - data->oy;
+	grid_adjust_lines(gd, gd->hsize + gd->sy + n);
+	memmove(&gd->linedata[at + n], &gd->linedata[at],
+	    (gd->hsize + gd->sy - at) * sizeof *gd->linedata);
+	memset(&gd->linedata[at], 0, n * sizeof *gd->linedata);
+	gd->hsize += n;
+	grid_duplicate_lines(gd, at, s.grid, 0, n);
+	screen_free(&s);
+
+	/* oy counts from the bottom, unlike the mark and recentre line. */
+	if (top < at)
+		data->oy += n;
+	if (data->my >= at)
+		data->my += n;
+	if (data->recentre_line >= at)
+		data->recentre_line += n;
+	data->history_rows += n;
+	return (1);
+
+fail:
+	screen_free(&s);
+	return (0);
+}
+
+static enum window_copy_cmd_action
+window_copy_cmd_insert_history(struct window_copy_cmd_state *cs)
+{
+	struct window_mode_entry	*wme = cs->wme;
+	struct window_copy_mode_data	*data = wme->data;
+	struct grid			*gd = data->backing->grid;
+	struct args			*args = cs->wargs;
+	struct paste_buffer		*pb;
+	const char			*start = args_get(args, 'S');
+	char				*cause;
+	u_int				 at = data->history_start;
+	int				 append = args_has(args, 'a');
+	int				 slide = args_has(args, 'w');
+
+	if (data->viewmode || data->screen.sel != NULL ||
+	    data->cursordrag != CURSORDRAG_NONE || gd->hlimit == 0)
+		return (WINDOW_COPY_CMD_NOTHING);
+	if (start != NULL && strcmp(start, "-") == 0)
+		at = 0;
+	else if (start != NULL) {
+		at = gd->hsize + args_strtonum(args, 'S',
+		    -(long long)gd->hsize, 0, &cause);
+		if (cause != NULL) {
+			free(cause);
+			return (WINDOW_COPY_CMD_NOTHING);
+		}
+	}
+	if (at > gd->hsize || (data->history_rows != 0 &&
+	    at != data->history_start))
+		return (WINDOW_COPY_CMD_NOTHING);
+	if (at != 0 && (gd->linedata[at - 1].flags & GRID_LINE_WRAPPED))
+		return (WINDOW_COPY_CMD_NOTHING);
+
+	/* A resize may have pulled the end of the block out of history. */
+	if ((append || slide) && data->history_rows > gd->hsize - at)
+		return (WINDOW_COPY_CMD_NOTHING);
+
+	if (args_has(args, 'b'))
+		pb = paste_get_name(args_get(args, 'b'));
+	else
+		pb = paste_get_top(NULL);
+	if (pb == NULL ||
+	    !window_copy_insert_history(data, at, pb, append, slide))
+		return (WINDOW_COPY_CMD_NOTHING);
+
+	window_copy_size_changed(wme);
 	return (WINDOW_COPY_CMD_REDRAW);
 }
 
@@ -3369,13 +3574,19 @@ window_copy_do_refresh(struct window_mode_entry *wme, int follow)
 {
 	struct window_pane		*wp = wme->swp;
 	struct window_copy_mode_data	*data = wme->data;
-	u_int				 oy_from_top;
+	u_int				 oy_from_top, at, n;
 
 	if (data->oy > screen_hsize(data->backing))
 		data->oy = screen_hsize(data->backing);
 	oy_from_top = screen_hsize(data->backing) - data->oy;
 
 	if (!window_copy_sync_backing(wme)) {
+		at = data->history_start;
+		n = data->history_rows;
+		oy_from_top = window_copy_after_trim(oy_from_top, at, n);
+		window_copy_trim_marks(data, at, n);
+		data->history_start = data->history_rows = 0;
+		data->history_trimmed = 0;
 		screen_free(data->backing);
 		free(data->backing);
 		data->backing = window_copy_clone_screen(&wp->base,
@@ -3857,6 +4068,12 @@ static const struct {
 	  .flags = WINDOW_COPY_CMD_FLAG_READONLY,
 	  .clear = WINDOW_COPY_CMD_CLEAR_EMACS_ONLY,
 	  .f = window_copy_cmd_history_top
+	},
+	{ .command = "insert-history",
+	  .args = { "ab:S:w", 0, 0, NULL },
+	  .flags = 0,
+	  .clear = WINDOW_COPY_CMD_CLEAR_NEVER,
+	  .f = window_copy_cmd_insert_history
 	},
 	{ .command = "jump-again",
 	  .args = { "", 0, 0, NULL },

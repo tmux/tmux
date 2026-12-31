@@ -2173,6 +2173,63 @@ Scroll to the bottom of the history.
 .Xc
 Scroll to the top of the history.
 .It Xo
+.Ic insert\-history
+.Op Fl aw
+.Op Fl b Ar buffer\-name
+.Op Fl S Ar start\-line
+.Xc
+Insert plain text from a paste buffer into the copy mode history.
+The default buffer is the most recent automatic buffer.
+.Fl S
+specifies the line before which to insert, as for
+.Ic capture\-pane
+.Fl M .
+Zero is the first line of the visible pane, negative numbers are lines in
+the history and
+.Ql \-
+is the start of the history.
+The first insertion defaults to the start of history.
+Further insertions prepend text to the inserted lines, or append it with
+.Fl a .
+If given again,
+.Fl S
+must still specify the start of the inserted text.
+The top visible row stays in place and the pane itself is unchanged.
+For example, to read a rotated log above the current output:
+.Bd -literal -offset indent
+copy-mode
+load-buffer -b previous ~/app.log.1
+send-keys -X insert-history -b previous
+delete-buffer -b previous
+.Ed
+.Pp
+Text can only be inserted between complete lines.
+The command does nothing in view mode or during a selection.
+Buffers containing a NUL or larger than 1 MiB are ignored.
+The limit on inserted rows is
+.Ic history\-limit
+after wrapping at the pane width.
+By default, the command does nothing if the text will not fit.
+With
+.Fl w ,
+remove as many whole lines as needed from the opposite end of the
+inserted text.
+If this would remove a visible row or the buffer alone exceeds the limit,
+the command does nothing.
+.Pp
+For example, use
+.Fl w
+to load older lines and
+.Fl aw
+to load newer lines when scrolling back down.
+The caller must supply the text again to reload removed lines.
+The change in
+.Ql copy_history_trimmed
+gives the number of complete lines removed, even if the row count is
+unchanged.
+Leaving copy mode or replacing the snapshot on refresh discards all
+inserted text and resets the count.
+.It Xo
 .Ic jump\-again
 (vi: ;)
 (emacs: ;)
@@ -7844,7 +7901,11 @@ The following variables are available, where appropriate:
 .It Li "copy_cursor_word" Ta "" Ta "Word under cursor in copy mode"
 .It Li "copy_cursor_x" Ta "" Ta "Cursor X position in copy mode"
 .It Li "copy_cursor_y" Ta "" Ta "Cursor Y position in copy mode"
+.It Li "copy_history_rows" Ta "" Ta "Inserted rows currently in copy mode"
+.It Li "copy_history_start" Ta "" Ta "First inserted row, counting from zero"
+.It Li "copy_history_trimmed" Ta "" Ta "Total lines trimmed from inserted text"
 .It Li "copy_line_numbers" Ta "" Ta "1 if line numbers are enabled in copy mode"
+.It Li "copy_pane_top" Ta "" Ta "Top row before insertions, counting from zero"
 .It Li "copy_position" Ta "" Ta "Position shown in the copy mode indicator"
 .It Li "copy_position_limit" Ta "" Ta "Limit shown in the copy mode indicator"
 .It Li "current_file" Ta "" Ta "Current configuration file"
