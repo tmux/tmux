@@ -1462,6 +1462,16 @@ options_push_changes(struct options *oo, const char *name)
 		TAILQ_FOREACH(loop, &clients, entry)
 			server_client_set_key_table(loop, NULL);
 	}
+	if (strcmp(name, "extended-keys") == 0) {
+		if (options_get_number(global_options, name) == 0) {
+			RB_FOREACH(wp, window_pane_tree, &all_window_panes) {
+				wp->base.mode &= ~EXTENDED_KEY_MODES;
+				input_kitty_reset(&wp->base);
+			}
+		}
+		TAILQ_FOREACH(loop, &clients, entry)
+			tty_extended_keys_changed(&loop->tty);
+	}
 	if (strcmp(name, "user-keys") == 0) {
 		TAILQ_FOREACH(loop, &clients, entry) {
 			if (loop->tty.flags & TTY_OPENED)

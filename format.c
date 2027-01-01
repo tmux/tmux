@@ -2623,8 +2623,13 @@ format_cb_pane_unseen_changes(struct format_tree *ft)
 static void *
 format_cb_pane_key_mode(struct format_tree *ft)
 {
+	struct screen	*s;
+
 	if (ft->wp != NULL && ft->wp->screen != NULL) {
-		switch (ft->wp->screen->mode & EXTENDED_KEY_MODES) {
+		s = ft->wp->screen;
+		if (s->kitty_keys.flags != 0)
+			return (format_printf("Kitty %u", s->kitty_keys.flags));
+		switch (s->mode & EXTENDED_KEY_MODES) {
 		case MODE_KEYS_EXTENDED:
 			return (xstrdup("Ext 1"));
 		case MODE_KEYS_EXTENDED_2:

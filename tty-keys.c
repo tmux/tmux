@@ -47,6 +47,7 @@ struct tty_key_parse {
 	key_code		 key;
 	size_t			 size;
 	struct mouse_event	 m;
+	struct kitty_key	 kitty;
 
 	int			 flags;
 #define TTY_KEY_PARSE_NO_META 0x1
@@ -97,6 +98,7 @@ static const struct {
 	int	      (*fn)(struct tty *, const char *, size_t, size_t *, int);
 } tty_keys_replies[] = {
 	{ KEYC_REPORT_CLIPBOARD, tty_keys_clipboard },
+	{ KEYC_REPORT_KITTY, tty_keys_kitty_query },
 	{ KEYC_REPORT_PROGRAM_STATUS, tty_keys_program_status },
 	{ KEYC_REPORT_SYNC, tty_keys_sync },
 	{ KEYC_REPORT_DA, tty_keys_device_attributes },
@@ -701,6 +703,19 @@ tty_keys_reply(struct tty *tty, const char *buf, size_t len,
 		return (1);
 	}
 
+	switch (tty_keys_kitty(tty, buf, len, &kp->size, &kp->key,
+	    &kp->kitty)) {
+	case 0:		/* yes */
+		return (0);
+	case -1:	/* no, or not valid */
+		break;
+	case -2:	/* yes, but not representable by tmux */
+		kp->key = KEYC_UNKNOWN;
+		return (0);
+	case 1:		/* partial */
+		return (1);
+	}
+
 	return (tty_keys_extended_key(tty, buf, len, &kp->size, &kp->key));
 }
 
@@ -846,7 +861,7 @@ tty_keys_next(struct tty *tty)
 	const char		*buf;
 	size_t			 len, size;
 	cc_t			 bspace;
-	int			 delay, expired = 0, n;
+	int			 delay, expired = 0, n, reply;
 	key_code		 key, onlykey;
 	struct tty_key_parse	 kp;
 	struct key_event	*event;
@@ -972,6 +987,14 @@ first_key:
 partial_key:
 	log_debug("%s: partial key %.*s", c->name, (int)len, buf);
 
+	/* A keyboard reply may start with a lone Escape. */
+	reply = 0;
+	if (len > 1 &&
+	    (tty->flags & TTY_WAITKKB) &&
+	    tty_keys_kitty_query(tty, buf, len, &size, 0) == 1) {
+		reply = 1;
+	}
+
 	/* If timer is going, check for expiration. */
 	if (tty->flags & TTY_TIMER) {
 		if (evtimer_initialized(&tty->key_timer) &&
@@ -979,7 +1002,10 @@ partial_key:
 			expired = 1;
 			goto first_key;
 		}
-		return (0);
+
+		/* Extend a short Escape timer only once per reply. */
+		if (!reply || tty->key_delay >= 500)
+			return (0);
 	}
 
 	/* Get the time period. */
@@ -992,6 +1018,9 @@ partial_key:
 		if (delay < 500)
 			delay = 500;
 	}
+
+	if (reply && delay < 500)
+		delay = 500;
 	if (tty->flags & (TTY_WAITFG|TTY_WAITBG|TTY_OSC52QUERY) ||
 	    tty->flags & (TTY_WINSZQUERY|TTY_WINSZPIXELS) ||
 	    (tty->flags & TTY_ALL_REQUEST_FLAGS) != TTY_ALL_REQUEST_FLAGS ||
@@ -1004,6 +1033,7 @@ partial_key:
 	tv.tv_usec = (delay % 1000) * 1000L;
 
 	/* Start the timer. */
+	tty->key_delay = delay;
 	if (event_initialized(&tty->key_timer))
 		evtimer_del(&tty->key_timer);
 	evtimer_set(&tty->key_timer, tty_keys_callback, tty);
@@ -1048,6 +1078,7 @@ complete_key:
 		event = xcalloc(1, sizeof *event);
 		event->key = kp.key;
 		memcpy(&event->m, &kp.m, sizeof event->m);
+		memcpy(&event->kitty, &kp.kitty, sizeof event->kitty);
 
 		/* Include the end marker even after clearing the paste flag. */
 		if ((c->flags & CLIENT_BRACKETPASTE) || KEYC_IS_PASTE(kp.key))
@@ -1100,6 +1131,8 @@ tty_keys_extended_key(struct tty *tty, const char *buf, size_t len,
 	utf8_char	 uc;
 
 	*size = 0;
+	if (tty->flags & TTY_KKBPUSHED)
+		return (-1);
 
 	/* First two bytes are always \033[. */
 	if (buf[0] != '\033')
@@ -1597,6 +1630,8 @@ tty_keys_device_attributes(struct tty *tty, const char *buf, size_t len,
 
 	tty_update_features(tty);
 	tty->flags |= TTY_ALL_REQUEST_FLAGS;
+
+	/* A keyboard query may have been sent after primary DA. */
 	tty->flags &= ~(TTY_WAITBG|TTY_WAITFG);
 
 	return (0);

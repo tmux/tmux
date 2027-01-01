@@ -2408,10 +2408,13 @@ window_pane_copy_paste(struct window_pane *wp, key_code key, char *buf,
 	}
 }
 
-static void
-window_pane_copy_key(struct window_pane *wp, key_code key)
+/* Report success if any synchronized pane accepted the key. */
+static int
+window_pane_copy_key(struct window_pane *wp, key_code key,
+    struct key_event *event)
 {
 	struct window_pane	*loop;
+	int			 result = -1;
 
 	TAILQ_FOREACH(loop, &wp->window->panes, entry) {
 		if (loop != wp &&
@@ -2419,9 +2422,12 @@ window_pane_copy_key(struct window_pane *wp, key_code key)
 		    loop->fd != -1 &&
 		    (~loop->flags & PANE_INPUTOFF) &&
 		    window_pane_is_visible(loop) &&
-		    options_get_number(loop->options, "synchronize-panes"))
-			input_key_pane(loop, key, NULL);
+		    options_get_number(loop->options, "synchronize-panes")) {
+			if (input_key_pane(loop, key, event) == 0)
+				result = 0;
+		}
 	}
+	return (result);
 }
 
 void
@@ -2444,9 +2450,14 @@ window_pane_paste(struct window_pane *wp, key_code key, char *buf, size_t len)
 
 int
 window_pane_key(struct window_pane *wp, struct client *c, struct session *s,
-    struct winlink *wl, key_code key, struct mouse_event *m)
+    struct winlink *wl, key_code key, struct key_event *event)
 {
 	struct window_mode_entry	*wme;
+	struct mouse_event		*m = NULL;
+	int				 result;
+
+	if (event != NULL)
+		m = &event->m;
 
 	if (KEYC_IS_MOUSE(key) && m == NULL)
 		return (-1);
@@ -2460,6 +2471,7 @@ window_pane_key(struct window_pane *wp, struct client *c, struct session *s,
 		if (KEYC_IS_TYPE(key, KEYC_TYPE_MOUSEMOVE))
 			return (0);
 		if (wme->mode->key != NULL && c != NULL) {
+			key = input_key_keypad_to_standard(key);
 			key &= ~KEYC_MASK_FLAGS;
 			wme->mode->key(wme, c, s, wl, key, m);
 		}
@@ -2469,14 +2481,15 @@ window_pane_key(struct window_pane *wp, struct client *c, struct session *s,
 	if (wp->fd == -1 || wp->flags & PANE_INPUTOFF)
 		return (0);
 
-	if (input_key_pane(wp, key, m) != 0)
-		return (-1);
-
-	if (KEYC_IS_MOUSE(key))
-		return (0);
-	if (options_get_number(wp->options, "synchronize-panes"))
-		window_pane_copy_key(wp, key);
-	return (0);
+	/* Each synchronized pane may use a different keyboard protocol. */
+	result = input_key_pane(wp, key, event);
+	if (!KEYC_IS_MOUSE(key) &&
+	    options_get_number(wp->options, "synchronize-panes")) {
+		/* Do not retry a delivered key as literal text. */
+		if (window_pane_copy_key(wp, key, event) == 0)
+			result = 0;
+	}
+	return (result);
 }
 
 int

@@ -258,6 +258,13 @@ static const struct tty_feature tty_feature_sync = {
 	0
 };
 
+/* Terminal supports the Kitty keyboard protocol. */
+static const struct tty_feature tty_feature_kittykeys = {
+	"kittykeys",
+	NULL,
+	TERM_KITTYKEYS
+};
+
 /* Terminal supports extended keys. */
 static const char *const tty_feature_extkeys_capabilities[] = {
 	"Eneks=\\E[>4;2m",
@@ -434,7 +441,10 @@ static const struct tty_feature tty_feature_utf8 = {
 	0
 };
 
-/* Available terminal features. */
+/*
+ * Append new features at the end. MSG_IDENTIFY_FEATURES sends their
+ * positions as a bitmask between clients and servers of different versions.
+ */
 static const struct tty_feature *const tty_features[] = {
 	&tty_feature_256,
 	&tty_feature_appesc,
@@ -463,7 +473,8 @@ static const struct tty_feature *const tty_features[] = {
 	&tty_feature_sync,
 	&tty_feature_title,
 	&tty_feature_usstyle,
-	&tty_feature_utf8
+	&tty_feature_utf8,
+	&tty_feature_kittykeys
 };
 
 /* Parse features for client. */
