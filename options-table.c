@@ -1856,6 +1856,14 @@ const struct options_table_entry options_table[] = {
 	  .text = "The default colour palette for colours zero to 255."
 	},
 
+	{ .name = "pane-flash-colour",
+	  .type = OPTIONS_TABLE_COLOUR,
+	  .scope = OPTIONS_TABLE_WINDOW|OPTIONS_TABLE_PANE,
+	  .default_num = 8,
+	  .text = "Colour used to briefly highlight a pane when it becomes the "
+		  "active pane. 'default' means no highlight."
+	},
+
 	{ .name = "pane-scrollbars",
 	  .type = OPTIONS_TABLE_CHOICE,
 	  .scope = OPTIONS_TABLE_WINDOW,

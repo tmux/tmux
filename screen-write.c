@@ -342,6 +342,8 @@ screen_write_initctx(struct screen_write_ctx *ctx, struct tty_ctx *ttyctx,
 		if (ctx->wp != NULL) {
 			tty_default_colours(&ttyctx->defaults, ctx->wp,
 			    &ttyctx->style_ctx.dim);
+			window_pane_flash_cell(ctx->wp, PANE_FLASH_INSIDE,
+			    &ttyctx->defaults);
 			ttyctx->style_ctx.palette = &ctx->wp->palette;
 			ttyctx->set_client_cb = screen_write_set_client_cb;
 			ttyctx->arg = ctx->wp;

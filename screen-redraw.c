@@ -1412,6 +1412,7 @@ redraw_draw_pane_span(struct redraw_draw_ctx *dctx,
 	u_int			 px, py;
 
 	tty_default_colours(&defaults, wp, &style_ctx.dim);
+	window_pane_flash_cell(wp, PANE_FLASH_INSIDE, &defaults);
 	style_ctx.defaults = &defaults;
 	style_ctx.palette = &wp->palette;
 	style_ctx.hyperlinks = s->hyperlinks;
@@ -1650,6 +1651,7 @@ redraw_draw_scrollbar_span(struct redraw_draw_ctx *dctx,
 	slgc.fg = gc.bg;
 	slgc.bg = gc.fg;
 	tty_default_colours(&pad_gc, wp, NULL);
+	window_pane_flash_cell(wp, PANE_FLASH_INSIDE, &pad_gc);
 
 	sb_w = sb_style->width;
 	sb_pad = sb_style->pad;

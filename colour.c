@@ -221,6 +221,27 @@ colour_dim(int c, u_int dim)
 	return (colour_join_rgb(r, g, b));
 }
 
+/* Mix a percentage of the second colour into the first. */
+int
+colour_mix(int c1, int c2, u_int percent)
+{
+	u_char	r1, g1, b1, r2, g2, b2;
+
+	if (c1 == -1 || c2 == -1)
+		return (-1);
+	c1 = colour_force_rgb(c1);
+	c2 = colour_force_rgb(c2);
+	if (c1 == -1 || c2 == -1)
+		return (-1);
+	colour_split_rgb(c1, &r1, &g1, &b1);
+	colour_split_rgb(c2, &r2, &g2, &b2);
+
+	r1 = (r1 * (100 - percent) + r2 * percent) / 100;
+	g1 = (g1 * (100 - percent) + g2 * percent) / 100;
+	b1 = (b1 * (100 - percent) + b2 * percent) / 100;
+	return (colour_join_rgb(r1, g1, b1));
+}
+
 /* Convert colour to a string. */
 const char *
 colour_tostring(int c)
