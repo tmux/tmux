@@ -190,6 +190,9 @@ static struct sort_criteria sort_crit;
 static time_t format_last_time;
 static struct tm format_last_tm;
 
+/* Time spent reflowing history, not included in the time limit. */
+static uint64_t format_reflow_time;
+
 /* Format tree. */
 struct format_tree {
 	enum format_type	 type;
@@ -1009,6 +1012,23 @@ format_cb_current_path(struct format_tree *ft)
 	return (xstrdup(cwd));
 }
 
+/* Get the current time without any time spent reflowing history. */
+static uint64_t
+format_get_timer(void)
+{
+	return (get_timer() - format_reflow_time);
+}
+
+/* Reflow any history left after a resize. */
+static void
+format_reflow_history(struct grid *gd)
+{
+	uint64_t	start = get_timer();
+
+	grid_reflow_history(gd);
+	format_reflow_time += get_timer() - start;
+}
+
 /* Callback for history_bytes. */
 static void *
 format_cb_history_bytes(struct format_tree *ft)
@@ -1023,6 +1043,7 @@ format_cb_history_bytes(struct format_tree *ft)
 	if (wp == NULL)
 		return (NULL);
 	gd = wp->base.grid;
+	format_reflow_history(gd);
 
 	for (i = 0; i < gd->hsize + gd->sy; i++) {
 		gl = grid_get_line(gd, i);
@@ -1048,6 +1069,7 @@ format_cb_history_all_bytes(struct format_tree *ft)
 	if (wp == NULL)
 		return (NULL);
 	gd = wp->base.grid;
+	format_reflow_history(gd);
 
 	lines = gd->hsize + gd->sy;
 	for (i = 0; i < lines; i++) {
@@ -2036,8 +2058,10 @@ format_cb_history_limit(struct format_tree *ft)
 static void *
 format_cb_history_scrolled(struct format_tree *ft)
 {
-	if (ft->wp != NULL)
+	if (ft->wp != NULL) {
+		format_reflow_history(ft->wp->base.grid);
 		return (format_printf("%u", ft->wp->base.grid->hscrolled));
+	}
 	return (NULL);
 }
 
@@ -2045,8 +2069,10 @@ format_cb_history_scrolled(struct format_tree *ft)
 static void *
 format_cb_history_size(struct format_tree *ft)
 {
-	if (ft->wp != NULL)
+	if (ft->wp != NULL) {
+		format_reflow_history(ft->wp->base.grid);
 		return (format_printf("%u", ft->wp->base.grid->hsize));
+	}
 	return (NULL);
 }
 
@@ -4932,7 +4958,7 @@ format_check_time(struct format_expand_state *es, u_int *check)
 	if (check != NULL && ++*check % FORMAT_TIME_LOOP_CHECK != 0)
 		return (1);
 
-	t = get_timer();
+	t = format_get_timer();
 	if (t - es->start_time < FORMAT_TIME_LIMIT)
 		return (1);
 	t -= es->start_time;
@@ -7173,7 +7199,7 @@ format_expand_time(struct format_tree *ft, const char *fmt)
 	memset(&es, 0, sizeof es);
 	es.ft = ft;
 	es.flags = FORMAT_EXPAND_TIME;
-	es.start_time = get_timer();
+	es.start_time = format_get_timer();
 	return (format_expand1(&es, fmt));
 }
 
@@ -7186,7 +7212,7 @@ format_expand(struct format_tree *ft, const char *fmt)
 	memset(&es, 0, sizeof es);
 	es.ft = ft;
 	es.flags = 0;
-	es.start_time = get_timer();
+	es.start_time = format_get_timer();
 	return (format_expand1(&es, fmt));
 }
 

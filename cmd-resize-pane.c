@@ -75,6 +75,7 @@ cmd_resize_pane_exec(struct cmd *self, struct cmdq_item *item)
 	if (args_has(args, 'T')) {
 		if (!TAILQ_EMPTY(&wp->modes))
 			return (CMD_RETURN_NORMAL);
+		grid_reflow_history(gd);
 		adjust = screen_size_y(&wp->base) - 1 - wp->base.cy;
 		if (adjust > (int)gd->hsize)
 			adjust = gd->hsize;

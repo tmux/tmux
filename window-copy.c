@@ -433,6 +433,7 @@ window_copy_clone_screen(struct screen *src, struct screen *hint, u_int *cx,
 
 	dst = xcalloc(1, sizeof *dst);
 
+	grid_reflow_history(src->grid);
 	sy = screen_hsize(src) + screen_size_y(src);
 	if (trim) {
 		while (sy > screen_hsize(src) + 1) {
