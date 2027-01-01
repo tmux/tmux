@@ -355,10 +355,16 @@ void
 screen_resize_cursor(struct screen *s, u_int sx, u_int sy, int reflow,
     int eat_empty, int cursor)
 {
-	u_int	cx = s->cx, cy = s->grid->hsize + s->cy;
+	struct grid	*gd = s->grid;
+	u_int		 cx = s->cx, cy;
 
 	if (s->write_list != NULL)
 		screen_write_free_list(s);
+
+	/* Lines pulled back out of the history must have been reflowed. */
+	if (sy > gd->sy && sy - gd->sy > gd->hsize - gd->reflow_lines)
+		grid_reflow_history(gd);
+	cy = gd->hsize + s->cy;
 
 	log_debug("%s: new size %ux%u, now %ux%u (cursor %u,%u = %u,%u)",
 	    __func__, sx, sy, screen_size_x(s), screen_size_y(s), s->cx, s->cy,
@@ -691,7 +697,9 @@ screen_reflow(struct screen *s, u_int new_x, u_int *cx, u_int *cy,
 {
 	u_int	wx, wy;
 
+	/* Modes need all lines, otherwise most can be left until later. */
 	if (cursor) {
+		grid_reflow_start(s->grid);
 		grid_wrap_position(s->grid, *cx, *cy, &wx, &wy);
 		log_debug("%s: cursor %u,%u is %u,%u", __func__, *cx, *cy, wx,
 		    wy);

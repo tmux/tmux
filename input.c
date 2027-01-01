@@ -3790,12 +3790,6 @@ input_osc_133(struct input_ctx *ictx, const char *p)
 		break;
 	case 'D':
 		status = input_osc_133_exit_status(p);
-		if (wp != NULL) {
-			wp->cmd_end_time = time(NULL);
-			wp->flags &= ~PANE_CMDRUNNING;
-			wp->cmd_status = (status != -1 ? status : 0);
-			input_fire_command_event(wp, "pane-command-finished");
-		}
 		if (gl != NULL) {
 			gl->flags |= GRID_LINE_END_OUTPUT;
 			if (status != -1)
@@ -3804,6 +3798,12 @@ input_osc_133(struct input_ctx *ictx, const char *p)
 				gl->flags &= ~GRID_LINE_END_OUTPUT_STATUS;
 			gl->osc133_data.out_end_col = s->cx;
 			gl->osc133_data.exit_status = (status != -1 ? status : 0);
+		}
+		if (wp != NULL) {
+			wp->cmd_end_time = time(NULL);
+			wp->flags &= ~PANE_CMDRUNNING;
+			wp->cmd_status = (status != -1 ? status : 0);
+			input_fire_command_event(wp, "pane-command-finished");
 		}
 		break;
 	}

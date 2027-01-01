@@ -139,7 +139,10 @@ cmd_capture_pane_grid(struct window_pane *wp, size_t *len)
 	struct osc133_data	*od;
 	char			*buf = xstrdup(""), *line;
 	char			 p[11];
-	u_int			 yy, xx, total = gd->hsize + gd->sy;
+	u_int			 yy, xx, total;
+
+	grid_reflow_history(gd);
+	total = gd->hsize + gd->sy;
 
 	xasprintf(&line, "G %ux%u (%u/%u)\n", gd->sx, gd->sy, gd->hsize,
 	    gd->hlimit);
@@ -287,6 +290,9 @@ cmd_capture_pane_history(struct args *args, struct cmdq_item *item,
 		s = &wp->base;
 		gd = wp->base.grid;
 	}
+
+	if (args_has(args, 'S') || args_has(args, 'E'))
+		grid_reflow_history(gd);
 
 	Sflag = args_get(args, 'S');
 	if (Sflag != NULL && strcmp(Sflag, "-") == 0)

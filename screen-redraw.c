@@ -1618,6 +1618,7 @@ redraw_draw_scrollbar_span(struct redraw_draw_ctx *dctx,
 	int			 cm_y, cm_size;
 
 	if (window_pane_mode(wp) == WINDOW_PANE_NO_MODE) {
+		grid_reflow_history(s->grid);
 		total_height = screen_size_y(s) + screen_hsize(s);
 		if (total_height == 0)
 			return;

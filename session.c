@@ -823,6 +823,7 @@ session_update_history(struct session *s)
 		TAILQ_FOREACH(wp, &wl->window->panes, entry) {
 			gd = wp->base.grid;
 
+			grid_reflow_history(gd);
 			osize = gd->hsize;
 			gd->hlimit = limit;
 			grid_collect_history(gd, 1);

@@ -1037,6 +1037,9 @@ struct grid {
 	u_int			 scroll_generation;
 	u_int			 resize_generation;
 
+	u_int			 reflow_lines; /* not reflowed yet */
+	u_int			 reflow_sx;
+
 	u_int			 compact_lines;
 	TAILQ_ENTRY(grid)	 compact_entry;
 
@@ -3759,7 +3762,9 @@ char	*grid_string_cells(struct grid *, u_int, u_int, u_int,
 	     struct grid_cell **, int, struct screen *);
 void	 grid_duplicate_lines(struct grid *, u_int, struct grid *, u_int,
 	     u_int);
+void	 grid_reflow_start(struct grid *);
 void	 grid_reflow(struct grid *, u_int, u_int);
+void	 grid_reflow_history(struct grid *);
 void	 grid_wrap_position(struct grid *, u_int, u_int, u_int *, u_int *);
 void	 grid_unwrap_position(struct grid *, u_int *, u_int *, u_int, u_int);
 u_int	 grid_line_length(struct grid *, u_int);

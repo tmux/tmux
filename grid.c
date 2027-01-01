@@ -33,6 +33,10 @@
  * (hsize - 1); from hsize to hsize + (sy - 1) is the viewable data. All
  * functions in this file work on absolute coordinates, grid-view.c has
  * functions which work on the screen data.
+ *
+ * After a resize, the first reflow_lines lines of the history have not been
+ * reflowed yet. Anything that uses the history or its size, rather than only
+ * lines near the screen, must call grid_reflow_history first.
  */
 
 /* Default grid cell data. */
@@ -52,6 +56,9 @@ static const struct grid_cell grid_padding_cell = {
 static const struct grid_cell_entry grid_cleared_entry = {
 	{ .data = { 0, 8, 8, ' ' } }, GRID_FLAG_CLEARED
 };
+
+/* How many lines of history, before wrapping, to reflow immediately. */
+#define GRID_REFLOW_LINES 200
 
 /* How long in milliseconds to spend compacting. */
 #define GRID_COMPACT_TIME 5
@@ -625,6 +632,11 @@ grid_collect_history(struct grid *gd, int all)
 	if (gd->hsize == 0 || gd->hsize < gd->hlimit)
 		return;
 
+	/* There may be fewer lines after they are reflowed. */
+	grid_reflow_history(gd);
+	if (gd->hsize < gd->hlimit)
+		return;
+
 	if (all)
 		ny = gd->hsize - gd->hlimit;
 	else
@@ -694,6 +706,7 @@ grid_clear_history(struct grid *gd)
 
 	gd->hscrolled = 0;
 	gd->hsize = 0;
+	gd->reflow_lines = 0;
 	gd->scroll_generation++;
 
 	gd->linedata = xreallocarray(gd->linedata, gd->sy,
@@ -1947,22 +1960,31 @@ grid_reflow_split(struct grid *target, struct grid *gd, u_int sx, u_int yy,
 		grid_reflow_join(target, gd, sx, yy, width, 1);
 }
 
-/* Reflow to width sx. Set cy to UINT_MAX to keep all empty lines. */
-void
-grid_reflow(struct grid *gd, u_int sx, u_int cy)
+/*
+ * Reflow the lines from start up to end. Set cy to UINT_MAX to keep all empty
+ * lines.
+ */
+static void
+grid_reflow_lines(struct grid *gd, u_int start, u_int end, u_int cy)
 {
 	struct grid		*target;
 	struct grid_line	*gl;
 	struct grid_cell	 gc;
 	u_int			 yy, width, i, at, px, py, wx, wy, empty = 0;
+	u_int			 sx = gd->reflow_sx, total = gd->hsize + gd->sy;
+	int			 inside;
 
 	/*
 	 * Find the first line since the screen was last cleared. If it is
 	 * empty, use its start, not the end of the wrapped lines.
 	 */
-	grid_wrap_position(gd, 0, gd->hsize - gd->hscrolled, &wx, &wy);
-	if (wx == UINT_MAX)
-		wx = 0;
+	py = gd->hsize - gd->hscrolled;
+	inside = (py >= start && py < end);
+	if (inside) {
+		grid_wrap_position(gd, 0, py, &wx, &wy);
+		if (wx == UINT_MAX)
+			wx = 0;
+	}
 
 	/* Keep the first line after a clear at the top while there is room. */
 	for (yy = gd->hsize + gd->sy - 1; yy > cy; yy--) {
@@ -1988,7 +2010,7 @@ grid_reflow(struct grid *gd, u_int sx, u_int cy)
 	/*
 	 * Loop over each source line.
 	 */
-	for (yy = 0; yy < gd->hsize + gd->sy; yy++) {
+	for (yy = start; yy < end; yy++) {
 		gl = &gd->linedata[yy];
 		if (gl->flags & GRID_LINE_DEAD)
 			continue;
@@ -2050,17 +2072,26 @@ grid_reflow(struct grid *gd, u_int sx, u_int cy)
 	}
 
 	/*
-	 * Replace the old grid with the new.
+	 * Replace the old lines with the new.
 	 */
-	if (target->sy < gd->sy)
-		grid_reflow_add(target, gd->sy - target->sy);
-	gd->hsize = target->sy - gd->sy;
-	free(gd->linedata);
-	gd->linedata = target->linedata;
+	total -= end - start;
+	if (total + target->sy < gd->sy)
+		grid_reflow_add(target, gd->sy - total - target->sy);
+	if (target->sy > end - start)
+		grid_adjust_lines(gd, total + target->sy);
+	memmove(&gd->linedata[start + target->sy], &gd->linedata[end],
+	    (total - start) * sizeof *gd->linedata);
+	memcpy(&gd->linedata[start], target->linedata,
+	    target->sy * sizeof *gd->linedata);
+	gd->hsize = total + target->sy - gd->sy;
+	if (py >= end)
+		py += start + target->sy - end;
+	free(target->linedata);
 	free(target);
 
 	/* Adjust the empty lines at the bottom to keep cleared lines hidden. */
-	grid_unwrap_position(gd, &px, &py, wx, wy);
+	if (inside)
+		grid_unwrap_position(gd, &px, &py, wx, wy);
 	for (; gd->hsize > py && empty > 0; empty--) {
 		gd->hsize--;
 		grid_free_line(gd, gd->hsize + gd->sy);
@@ -2075,7 +2106,48 @@ grid_reflow(struct grid *gd, u_int sx, u_int cy)
 
 	gd->compact_lines = 0;
 	grid_compact_history(gd, gd->hsize);
+}
+
+/*
+ * Find the lines which must be reflowed immediately, the others are left until
+ * they are used. Do not start inside a wrapped line.
+ */
+void
+grid_reflow_start(struct grid *gd)
+{
+	u_int	yy, n = 0;
+
+	for (yy = gd->hsize + gd->sy - 1; yy > 0; yy--) {
+		if (gd->linedata[yy - 1].flags & GRID_LINE_WRAPPED)
+			continue;
+		if (++n == gd->sy + GRID_REFLOW_LINES)
+			break;
+	}
+	gd->reflow_lines = yy;
+}
+
+/*
+ * Reflow to width sx, except for any lines left until later. Set cy to
+ * UINT_MAX to keep all empty lines.
+ */
+void
+grid_reflow(struct grid *gd, u_int sx, u_int cy)
+{
+	gd->reflow_sx = sx;
+	grid_reflow_lines(gd, gd->reflow_lines, gd->hsize + gd->sy, cy);
 	gd->scroll_generation++;
+}
+
+/* Reflow any lines left until later. */
+void
+grid_reflow_history(struct grid *gd)
+{
+	u_int	end = gd->reflow_lines;
+
+	if (end != 0) {
+		gd->reflow_lines = 0;
+		grid_reflow_lines(gd, 0, end, UINT_MAX);
+	}
 }
 
 /* Convert to position based on wrapped lines. */
@@ -2084,7 +2156,7 @@ grid_wrap_position(struct grid *gd, u_int px, u_int py, u_int *wx, u_int *wy)
 {
 	u_int	ax = 0, ay = 0, yy;
 
-	for (yy = 0; yy < py; yy++) {
+	for (yy = gd->reflow_lines; yy < py; yy++) {
 		if (gd->linedata[yy].flags & GRID_LINE_WRAPPED)
 			ax += gd->linedata[yy].cellused;
 		else {
@@ -2106,7 +2178,7 @@ grid_unwrap_position(struct grid *gd, u_int *px, u_int *py, u_int wx, u_int wy)
 {
 	u_int	yy, ay = 0, ey = gd->hsize + gd->sy - 1;
 
-	for (yy = 0; yy < gd->hsize + gd->sy - 1; yy++) {
+	for (yy = gd->reflow_lines; yy < gd->hsize + gd->sy - 1; yy++) {
 		if (ay == wy)
 			break;
 		if (~gd->linedata[yy].flags & GRID_LINE_WRAPPED)
