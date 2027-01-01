@@ -369,7 +369,8 @@ spawn_pane(struct spawn_context *sc, char **cause)
 				/* Size only the new pane before forking. */
 				layout_make_leaf(sc->lc, new_wp);
 				if (~sc->flags & SPAWN_ZOOM) {
-					layout_get_pane_geometry(new_wp, 0, &g);
+					layout_get_pane_geometry(new_wp, 0, &g,
+					    &new_wp->margins);
 					screen_resize(&new_wp->base, g.sx, g.sy,
 					    0);
 					new_wp->sx = g.sx;

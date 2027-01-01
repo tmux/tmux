@@ -1287,20 +1287,21 @@ format_cb_pane_at_bottom(struct format_tree *ft)
 {
 	struct window_pane	*wp = ft->wp;
 	struct window		*w;
-	int			 status, flag;
+	int			 status, flag, bottom;
 	char			*value;
 
 	if (wp == NULL)
 		return (NULL);
 	w = wp->window;
 
+	bottom = wp->yoff + (int)(wp->sy + wp->margins.bottom);
 	status = window_pane_get_pane_status(wp);
 	if (format_pane_is_separate(wp))
-		flag = (wp->yoff + (int)wp->sy >= (int)w->sy - 1);
+		flag = (bottom >= (int)w->sy - 1);
 	else if (status == PANE_STATUS_BOTTOM)
-		flag = (wp->yoff + (int)wp->sy == (int)w->sy - 1);
+		flag = (bottom == (int)w->sy - 1);
 	else
-		flag = (wp->yoff + (int)wp->sy == (int)w->sy);
+		flag = (bottom == (int)w->sy);
 	xasprintf(&value, "%d", flag);
 	return (value);
 }
@@ -2331,7 +2332,7 @@ format_cb_pane_at_left(struct format_tree *ft)
 
 	if (wp == NULL)
 		return (NULL);
-	xoff = wp->xoff;
+	xoff = wp->xoff - (int)wp->margins.left;
 	if (wp->window->sb_pos == PANE_SCROLLBARS_LEFT &&
 	    window_pane_scrollbar_reserve(wp))
 		xoff -= wp->scrollbar_style.width + wp->scrollbar_style.pad;
@@ -2351,7 +2352,7 @@ format_cb_pane_at_right(struct format_tree *ft)
 
 	if (wp == NULL)
 		return (NULL);
-	right = wp->xoff + (int)wp->sx;
+	right = wp->xoff + (int)(wp->sx + wp->margins.right);
 	if (wp->window->sb_pos == PANE_SCROLLBARS_RIGHT &&
 	    window_pane_scrollbar_reserve(wp))
 		right += wp->scrollbar_style.width + wp->scrollbar_style.pad;
@@ -2875,8 +2876,9 @@ static void *
 format_cb_pane_unzoomed_height(struct format_tree *ft)
 {
 	struct layout_geometry	g;
+	struct layout_margins	m;
 
-	if (ft->wp == NULL || !layout_get_pane_geometry(ft->wp, 1, &g))
+	if (ft->wp == NULL || !layout_get_pane_geometry(ft->wp, 1, &g, &m))
 		return (NULL);
 	return (format_printf("%u", g.sy));
 }
@@ -2886,8 +2888,9 @@ static void *
 format_cb_pane_unzoomed_width(struct format_tree *ft)
 {
 	struct layout_geometry	g;
+	struct layout_margins	m;
 
-	if (ft->wp == NULL || !layout_get_pane_geometry(ft->wp, 1, &g))
+	if (ft->wp == NULL || !layout_get_pane_geometry(ft->wp, 1, &g, &m))
 		return (NULL);
 	return (format_printf("%u", g.sx));
 }

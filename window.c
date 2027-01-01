@@ -74,8 +74,6 @@ static struct window_pane *window_pane_create(struct window *, u_int, u_int,
 static void	window_pane_destroy(struct window_pane *);
 static void	window_pane_free(struct window_pane *);
 static void	window_pane_scrollbar_timer(int, short, void *);
-static void	window_pane_full_size_offset(struct window_pane *, int *, int *,
-		    u_int *, u_int *);
 
 RB_GENERATE(windows, window, entry, window_cmp);
 RB_GENERATE(winlinks, winlink, entry, winlink_cmp);
@@ -2594,10 +2592,10 @@ window_pane_choose_best(struct window_pane **list, u_int size)
 }
 
 /*
- * Get full size and offset of a window pane including the area of the
- * scrollbars if they were visible but not including the border(s).
+ * Get full size and offset of a window pane including its margins and the area
+ * of the scrollbars if they were visible but not including the border(s).
  */
-static void
+void
 window_pane_full_size_offset(struct window_pane *wp, int *xoff, int *yoff,
     u_int *sx, u_int *sy)
 {
@@ -2616,7 +2614,10 @@ window_pane_full_size_offset(struct window_pane *wp, int *xoff, int *yoff,
 		*sx = wp->sx + sb_w;
 	}
 	*yoff = wp->yoff;
-	*sy = wp->sy;
+	*sy = wp->sy + wp->margins.bottom;
+
+	*xoff -= wp->margins.left;
+	*sx += wp->margins.left + wp->margins.right;
 }
 
 /*
@@ -3379,7 +3380,7 @@ window_pane_status_get_range(struct window_pane *wp, u_int x, u_int y)
 {
 	struct style_ranges	*srs;
 	u_int			 line;
-	int			 pane_status;
+	int			 pane_status, xoff;
 
 	if (wp == NULL)
 		return (NULL);
@@ -3389,7 +3390,7 @@ window_pane_status_get_range(struct window_pane *wp, u_int x, u_int y)
 	if (pane_status == PANE_STATUS_TOP)
 		line = wp->yoff - 1;
 	else if (pane_status == PANE_STATUS_BOTTOM)
-		line = wp->yoff + wp->sy;
+		line = wp->yoff + wp->sy + wp->margins.bottom;
 	if (pane_status == PANE_STATUS_OFF || line != y)
 		return (NULL);
 
@@ -3397,7 +3398,8 @@ window_pane_status_get_range(struct window_pane *wp, u_int x, u_int y)
 	 * The border formats start 2 off but that isn't reflected in
 	 * the stored bounds of the range.
 	 */
-	return (style_ranges_get_range(srs, x - wp->xoff - 2));
+	xoff = wp->xoff - (int)wp->margins.left;
+	return (style_ranges_get_range(srs, x - xoff - 2));
 }
 
 enum pane_lines

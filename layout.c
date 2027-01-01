@@ -814,15 +814,76 @@ layout_pane_geometry(struct window *w, struct window_pane *wp,
 	}
 }
 
-/* Get the pane content geometry in the current or unzoomed layout. */
+/* Get the size allowed by pane-max-width or pane-max-height. */
+static u_int
+layout_get_pane_limit(struct window_pane *wp, const char *name, u_int size)
+{
+	const char	*s = options_get_string(wp->options, name);
+	char		*cause;
+	u_int		 limit;
+
+	limit = args_string_percentage(s, 0, PANE_MAXIMUM, size, &cause);
+	if (cause != NULL) {
+		free(cause);
+		return (size);
+	}
+	if (limit == 0 || limit >= size)
+		return (size);
+	if (limit < PANE_MINIMUM)
+		return (PANE_MINIMUM);
+	return (limit);
+}
+
+/*
+ * Make a pane smaller than its cell if it has a maximum size. It is put at the
+ * top centre of the cell. Floating panes are not limited and zoomed panes only
+ * in width.
+ */
+static void
+layout_limit_pane(struct window_pane *wp, int unzoomed,
+    struct layout_geometry *g, struct layout_margins *m)
+{
+	struct layout_cell		*lc = wp->layout_cell;
+	struct window_mode_entry	*wme = TAILQ_FIRST(&wp->modes);
+	int				 zoomed;
+	u_int				 limit;
+
+	memset(m, 0, sizeof *m);
+	if ((lc->flags & LAYOUT_CELL_FLOATING) &&
+	    (~lc->flags & LAYOUT_CELL_ZOOMEDTILED))
+		return;
+	zoomed = (wp->flags & PANE_ZOOMED) && !unzoomed;
+	if (zoomed &&
+	    wme != NULL &&
+	    (wme->mode->flags & WINDOW_MODE_FILL_WINDOW))
+		return;
+
+	limit = layout_get_pane_limit(wp, "pane-max-width", g->sx);
+	m->left = (g->sx - limit) / 2;
+	m->right = g->sx - limit - m->left;
+	g->xoff += m->left;
+	g->sx = limit;
+
+	if (!zoomed) {
+		limit = layout_get_pane_limit(wp, "pane-max-height", g->sy);
+		m->bottom = g->sy - limit;
+		g->sy = limit;
+	}
+}
+
+/*
+ * Get the pane content geometry in the current or unzoomed layout and the
+ * margins around it.
+ */
 int
 layout_get_pane_geometry(struct window_pane *wp, int unzoomed,
-    struct layout_geometry *g)
+    struct layout_geometry *g, struct layout_margins *m)
 {
 	if (wp->layout_cell == NULL)
 		return (0);
 	layout_pane_geometry(wp->window, wp, wp->layout_cell,
 	    wp->flags & PANE_ZOOMED, unzoomed, g);
+	layout_limit_pane(wp, unzoomed, g, m);
 	return (1);
 }
 
@@ -832,6 +893,7 @@ layout_fix_panes(struct window *w, struct window_pane *skip)
 {
 	struct window_pane	*wp;
 	struct layout_geometry	 g;
+	struct layout_margins	 m;
 	int			 old_xoff, old_yoff, changed = 0;
 	u_int			 old_sx, old_sy;
 
@@ -847,7 +909,11 @@ layout_fix_panes(struct window *w, struct window_pane *skip)
 		old_sx = wp->sx;
 		old_sy = wp->sy;
 
-		layout_get_pane_geometry(wp, 0, &g);
+		layout_get_pane_geometry(wp, 0, &g, &m);
+		if (memcmp(&wp->margins, &m, sizeof m) != 0) {
+			memcpy(&wp->margins, &m, sizeof wp->margins);
+			changed = 1;
+		}
 		wp->xoff = g.xoff;
 		wp->yoff = g.yoff;
 		window_pane_resize(wp, g.sx, g.sy);
