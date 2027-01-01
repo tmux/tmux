@@ -210,6 +210,7 @@ server_client_create(int fd)
 
 	c = xcalloc(1, sizeof *c);
 	c->tty.fg = c->tty.bg = -1;
+	c->last_active_pane = UINT_MAX;
 	c->references = 1;
 	c->peer = proc_add_peer(server_proc, fd, server_client_dispatch, c);
 	if (proc_send(c->peer, MSG_HELLO, -1, NULL, 0) != 0) {
@@ -2344,6 +2345,23 @@ server_client_handle_key_after(struct client *c, struct key_event *event,
 	return (server_client_handle_key0(c, event, after, next, 0));
 }
 
+/* Flash the active pane if the client was showing a different one before. */
+static void
+server_client_check_active_pane(struct client *c)
+{
+	struct window_pane	*wp;
+
+	if (c->flags & (CLIENT_CONTROL|CLIENT_UNATTACHEDFLAGS))
+		return;
+	if (c->session == NULL || c->session->curw == NULL)
+		return;
+	wp = c->session->curw->window->active;
+	if (wp != NULL && wp->id != c->last_active_pane) {
+		c->last_active_pane = wp->id;
+		window_pane_start_flash(wp);
+	}
+}
+
 /* Client functions that need to happen every loop. */
 int
 server_client_loop(void)
@@ -2373,6 +2391,10 @@ server_client_loop(void)
 			}
 		}
 	}
+
+	/* Check for changed active panes. This is also before redrawing. */
+	TAILQ_FOREACH(c, &clients, entry)
+		server_client_check_active_pane(c);
 
 	/* Check clients. */
 	TAILQ_FOREACH(c, &clients, entry) {

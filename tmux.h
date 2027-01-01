@@ -1426,6 +1426,14 @@ struct window_pane {
 	int		 xoff;
 	int		 yoff;
 
+	u_int		 flash_step;
+#define PANE_FLASH_STEPS 9
+#define PANE_FLASH_INTERVAL 50000
+#define PANE_FLASH_INSIDE 15	/* percent of colour in first step */
+#define PANE_FLASH_BORDER 45
+	struct timeval	 flash_start;
+	struct event	 flash_timer;
+
 	int		 flags;
 #define PANE_REDRAW 0x1
 #define PANE_DROP 0x2
@@ -2559,6 +2567,7 @@ struct client {
 
 	struct session		*session;
 	struct session		*last_session;
+	u_int			 last_active_pane;
 
 	int			 references;
 
@@ -3695,6 +3704,7 @@ int	 colour_join_rgb(u_char, u_char, u_char);
 void	 colour_split_rgb(int, u_char *, u_char *, u_char *);
 int	 colour_force_rgb(int);
 int	 colour_dim(int, u_int);
+int	 colour_mix(int, int, u_int);
 const char *colour_tostring(int);
 const char *colour_toescape(struct client *, int, int);
 enum client_theme colour_totheme(int);
@@ -4092,6 +4102,9 @@ int		 window_pane_get_fg(struct window_pane *);
 int		 window_pane_get_fg_control_client(struct window_pane *);
 int		 window_pane_get_bg_control_client(struct window_pane *);
 int		 window_get_bg_client(struct window_pane *);
+void		 window_pane_start_flash(struct window_pane *);
+void		 window_pane_flash_cell(struct window_pane *, u_int,
+		     struct grid_cell *);
 enum client_theme window_pane_get_theme(struct window_pane *);
 void		 window_pane_send_theme_update(struct window_pane *);
 enum pane_lines	 window_pane_get_pane_lines(struct window_pane *);

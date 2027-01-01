@@ -198,6 +198,7 @@ window_pane_get_border_style(struct window_pane *wp, struct client *c,
 	if (dim != NULL)
 		*dim = *saved_dim;
 	memcpy(gc, saved, sizeof *gc);
+	window_pane_flash_cell(wp, PANE_FLASH_BORDER, gc);
 }
 
 /* Build pane status line. */

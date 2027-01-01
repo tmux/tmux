@@ -74,6 +74,7 @@ static struct window_pane *window_pane_create(struct window *, u_int, u_int,
 static void	window_pane_destroy(struct window_pane *);
 static void	window_pane_free(struct window_pane *);
 static void	window_pane_scrollbar_timer(int, short, void *);
+static void	window_pane_flash_timer(int, short, void *);
 static void	window_pane_full_size_offset(struct window_pane *, int *, int *,
 		    u_int *, u_int *);
 
@@ -1726,6 +1727,7 @@ window_pane_create(struct window *w, u_int sx, u_int sy, u_int hlimit)
 	screen_init(&wp->status_screen, 1, 1, 0);
 	style_ranges_init(&wp->border_status_line.ranges);
 	evtimer_set(&wp->sb_auto_timer, window_pane_scrollbar_timer, wp);
+	evtimer_set(&wp->flash_timer, window_pane_flash_timer, wp);
 
 	if (gethostname(host, sizeof host) == 0)
 		screen_set_title(&wp->base, host, 0);
@@ -1898,6 +1900,8 @@ window_pane_destroy(struct window_pane *wp)
 		event_del(&wp->write_timer);
 	if (event_initialized(&wp->sb_auto_timer))
 		event_del(&wp->sb_auto_timer);
+	if (event_initialized(&wp->flash_timer))
+		event_del(&wp->flash_timer);
 	window_pane_clear_resizes(wp, NULL);
 
 	window_pane_remove_ref(wp, __func__);
@@ -3200,6 +3204,93 @@ window_pane_scrollbar_hide(struct window_pane *wp)
 		return;
 	wp->sb_auto_visible = 0;
 	window_pane_scrollbar_redraw_visibility(wp);
+}
+
+/* Can this pane flash? It must be the active pane with others beside it. */
+static int
+window_pane_can_flash(struct window_pane *wp)
+{
+	struct window	*w = wp->window;
+
+	if (wp != w->active || (wp->flags & PANE_ZOOMED))
+		return (0);
+	if (TAILQ_FIRST(&w->panes) == TAILQ_LAST(&w->panes, window_panes))
+		return (0);
+	return (!COLOUR_DEFAULT(options_get_number(wp->options,
+	    "pane-flash-colour")));
+}
+
+/* Set the steps left in the flash, zero if it has finished. */
+static void
+window_pane_set_flash(struct window_pane *wp, u_int step)
+{
+	if (wp->flash_step != step) {
+		wp->flash_step = step;
+		wp->flags |= PANE_REDRAW;
+		server_redraw_window_borders(wp->window);
+	}
+}
+
+/*
+ * Flash timer. Steps are worked out from the time, so if tmux is busy some are
+ * missed instead of the flash taking longer.
+ */
+static void
+window_pane_flash_timer(__unused int fd, __unused short events, void *arg)
+{
+	struct window_pane	*wp = arg;
+	struct timeval		 now, tv;
+	u_int			 n;
+
+	gettimeofday(&now, NULL);
+	timersub(&now, &wp->flash_start, &tv);
+	n = (tv.tv_usec + PANE_FLASH_INTERVAL / 2) / PANE_FLASH_INTERVAL;
+	if (tv.tv_sec != 0 ||
+	    n >= PANE_FLASH_STEPS ||
+	    !window_pane_can_flash(wp)) {
+		window_pane_set_flash(wp, 0);
+		return;
+	}
+	window_pane_set_flash(wp, PANE_FLASH_STEPS - n);
+
+	timerclear(&tv);
+	tv.tv_usec = PANE_FLASH_INTERVAL;
+	evtimer_add(&wp->flash_timer, &tv);
+}
+
+/* Flash a pane which has become the active pane. */
+void
+window_pane_start_flash(struct window_pane *wp)
+{
+	struct window_pane	*loop;
+	struct timeval		 tv = { .tv_usec = PANE_FLASH_INTERVAL };
+
+	TAILQ_FOREACH(loop, &wp->window->panes, entry) {
+		evtimer_del(&loop->flash_timer);
+		window_pane_set_flash(loop, 0);
+	}
+	if (window_pane_can_flash(wp)) {
+		gettimeofday(&wp->flash_start, NULL);
+		window_pane_set_flash(wp, PANE_FLASH_STEPS);
+		evtimer_add(&wp->flash_timer, &tv);
+	}
+}
+
+/* Mix the flash colour into the background of a pane or its border. */
+void
+window_pane_flash_cell(struct window_pane *wp, u_int percent,
+    struct grid_cell *gc)
+{
+	int	bg = gc->bg;
+
+	if (wp->flash_step == 0 || wp != wp->window->active)
+		return;
+	if (COLOUR_DEFAULT(bg))
+		bg = window_get_bg_client(wp);
+	bg = colour_mix(bg, options_get_number(wp->options,
+	    "pane-flash-colour"), percent * wp->flash_step / PANE_FLASH_STEPS);
+	if (bg != -1)
+		gc->bg = bg;
 }
 
 int
