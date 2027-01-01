@@ -6802,6 +6802,19 @@ Each entry in the array defines the colour
 uses when the colour with that index is requested.
 The index may be from zero to 255.
 .Pp
+.It Ic pane\-max\-height Ar height
+.It Ic pane\-max\-width Ar width
+Set the maximum width or height of the pane.
+If the pane has more space in the layout, it is shown at the top centre of that
+space and the rest is left empty; the layout and the pane borders do not change.
+If suffixed by
+.Ql % ,
+this is a percentage of the space the pane has in the layout.
+Zero, the default, means no limit.
+Floating panes are not limited and
+.Ic pane\-max\-height
+is ignored while a pane is zoomed.
+.Pp
 .It Xo Ic remain\-on\-exit
 .Op Cm on | off | failed | key | failed\-key
 .Xc

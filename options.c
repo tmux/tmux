@@ -1527,6 +1527,8 @@ options_push_changes(struct options *oo, const char *name)
 		RB_FOREACH(w, windows, &windows)
 			options_fit_window(w, name);
 	} else if (strcmp(name, "pane-border-status") == 0 ||
+	    strcmp(name, "pane-max-height") == 0 ||
+	    strcmp(name, "pane-max-width") == 0 ||
 	    strcmp(name, "pane-scrollbars-position") == 0) {
 		RB_FOREACH(w, windows, &windows) {
 			w->sb_pos = options_get_number(w->options,

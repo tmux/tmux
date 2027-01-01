@@ -1856,6 +1856,22 @@ const struct options_table_entry options_table[] = {
 	  .text = "The default colour palette for colours zero to 255."
 	},
 
+	{ .name = "pane-max-height",
+	  .type = OPTIONS_TABLE_STRING,
+	  .scope = OPTIONS_TABLE_WINDOW|OPTIONS_TABLE_PANE,
+	  .default_str = "0",
+	  .text = "Maximum height of a pane. This may be a percentage, for "
+		  "example '10%'. Zero means no limit."
+	},
+
+	{ .name = "pane-max-width",
+	  .type = OPTIONS_TABLE_STRING,
+	  .scope = OPTIONS_TABLE_WINDOW|OPTIONS_TABLE_PANE,
+	  .default_str = "0",
+	  .text = "Maximum width of a pane. This may be a percentage, for "
+		  "example '10%'. Zero means no limit."
+	},
+
 	{ .name = "pane-scrollbars",
 	  .type = OPTIONS_TABLE_CHOICE,
 	  .scope = OPTIONS_TABLE_WINDOW,

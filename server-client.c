@@ -872,7 +872,7 @@ server_client_pane_border_side(struct window_pane *wp,
 		sb_pad = 0;
 	}
 	bdr_top = fwp->yoff - 1;
-	bdr_bottom = fwp->yoff + fwp->sy;
+	bdr_bottom = fwp->yoff + fwp->sy + fwp->margins.bottom;
 	bdr_left = fwp->xoff - 1;
 	if (w->sb_pos == PANE_SCROLLBARS_LEFT) {
 		bdr_left -= sb_pad + sb_w;
@@ -881,7 +881,9 @@ server_client_pane_border_side(struct window_pane *wp,
 		/* PANE_SCROLLBARS_RIGHT or none. */
 		bdr_right = fwp->xoff + fwp->sx + sb_pad + sb_w;
 	}
-	if (py >= fwp->yoff - 1 && py <= fwp->yoff + (int)fwp->sy) {
+	bdr_left -= fwp->margins.left;
+	bdr_right += fwp->margins.right;
+	if (py >= fwp->yoff - 1 && py <= bdr_bottom) {
 		if (px == bdr_right)
 			return ("Right");
 		/* Also check left border. */
@@ -895,7 +897,7 @@ server_client_pane_border_side(struct window_pane *wp,
 	if (window_pane_is_floating_and_unzoomed(fwp))
 		right_limit = bdr_right;
 	else
-		right_limit = fwp->xoff + fwp->sx;
+		right_limit = fwp->xoff + fwp->sx + fwp->margins.right;
 	if (px >= bdr_left && px <= right_limit) {
 		/* Cells beside floating bottom corners also resize. */
 		if (py == bdr_bottom &&
@@ -925,8 +927,11 @@ server_client_check_mouse_in_pane(struct window_pane *wp, int px, int py,
 	int			 pane_status_line, sl_top, sl_bottom;
 	int			 bdr_left, has_border;
 	int			 sb_start, sb_end, sb_overlay;
+	int			 ml = wp->margins.left, mr = wp->margins.right;
+	int			 bdr_bottom;
 
 	pane_status = window_pane_get_pane_status(wp);
+	bdr_bottom = wp->yoff + (int)(wp->sy + wp->margins.bottom);
 	sb_overlay = window_pane_scrollbar_overlay(wp);
 	separate = window_border_type_is_separate(w);
 	has_border = separate;
@@ -947,10 +952,10 @@ server_client_check_mouse_in_pane(struct window_pane *wp, int px, int py,
 	if (pane_status == PANE_STATUS_TOP)
 		pane_status_line = wp->yoff - 1;
 	else if (pane_status == PANE_STATUS_BOTTOM)
-		pane_status_line = wp->yoff + wp->sy;
+		pane_status_line = bdr_bottom;
 	else
 		pane_status_line = -1; /* not used */
-	bdr_left = wp->xoff - 1;
+	bdr_left = wp->xoff - ml - 1;
 	if (!sb_overlay && w->sb_pos == PANE_SCROLLBARS_LEFT)
 		bdr_left -= sb_pad + sb_w;
 
@@ -981,16 +986,18 @@ server_client_check_mouse_in_pane(struct window_pane *wp, int px, int py,
 
 	/* Check if point is within the pane or scrollbar. */
 	if (((pane_status != PANE_STATUS_OFF &&
-	    py != pane_status_line && py != wp->yoff + (int)wp->sy) ||
-	    (wp->yoff == 0 && py < (int)wp->sy) ||
-	    (py >= wp->yoff && py < wp->yoff + (int)wp->sy)) &&
+	    py != pane_status_line && py != bdr_bottom) ||
+	    (wp->yoff == 0 && py < bdr_bottom) ||
+	    (py >= wp->yoff && py < bdr_bottom)) &&
 	    ((w->sb_pos == PANE_SCROLLBARS_RIGHT &&
-	    px >= wp->xoff &&
-	    px < wp->xoff + (int)wp->sx + sb_pad + sb_w) ||
+	    px >= wp->xoff - ml &&
+	    px < wp->xoff + (int)wp->sx + sb_pad + sb_w + mr) ||
 	    (w->sb_pos == PANE_SCROLLBARS_LEFT &&
-	    px >= wp->xoff - sb_pad - sb_w &&
-	    px < wp->xoff + (int)wp->sx - sb_pad - sb_w))) {
+	    px >= wp->xoff - sb_pad - sb_w - ml &&
+	    px < wp->xoff + (int)wp->sx - sb_pad - sb_w + mr))) {
 		/* Check if in the scrollbar. */
+		if (py >= wp->yoff + (int)wp->sy && py < bdr_bottom)
+			return (KEYC_MOUSE_LOCATION_PANE); /* below the pane */
 		if ((w->sb_pos == PANE_SCROLLBARS_RIGHT &&
 		    (px >= wp->xoff + (int)wp->sx + sb_pad &&
 		    px < wp->xoff + (int)wp->sx + sb_pad + sb_w)) ||
@@ -1011,7 +1018,7 @@ server_client_check_mouse_in_pane(struct window_pane *wp, int px, int py,
 		} else if (has_border &&
 		    (px == bdr_left ||
 		    py == wp->yoff - 1 ||
-		    py == wp->yoff + (int)wp->sy)) {
+		    py == bdr_bottom)) {
 			/* Floating or separate left, bottom or top border. */
 			if (px == bdr_left)
 				*side = "Left";

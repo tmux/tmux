@@ -1409,6 +1409,13 @@ struct visible_ranges {
 	u_int			 size;    /* allocated capacity of ranges */
 };
 
+/* Space around a pane which is smaller than its cell. */
+struct layout_margins {
+	u_int	left;
+	u_int	right;
+	u_int	bottom;
+};
+
 /* Child window structure. */
 struct window_pane {
 	u_int		 id;
@@ -1425,6 +1432,7 @@ struct window_pane {
 
 	int		 xoff;
 	int		 yoff;
+	struct layout_margins margins;
 
 	int		 flags;
 #define PANE_REDRAW 0x1
@@ -4080,6 +4088,8 @@ void		 window_pane_default_cursor(struct window_pane *);
 int		 window_pane_mode(struct window_pane *);
 int		 window_pane_show_scrollbar(struct window_pane *);
 int		 window_pane_scrollbar_reserve(struct window_pane *);
+void		 window_pane_full_size_offset(struct window_pane *, int *,
+		     int *, u_int *, u_int *);
 int		 window_pane_scrollbar_visible(struct window_pane *);
 int		 window_pane_scrollbar_overlay(struct window_pane *);
 int		 window_pane_scrollbar_overlay_visible(struct window_pane *);
@@ -4149,7 +4159,7 @@ void		 layout_apply_borders(struct window *, struct layout_cell *,
 		    struct layout_cell *, int *, int *, u_int *, u_int *);
 void		 layout_fix_offsets(struct window *);
 int		 layout_get_pane_geometry(struct window_pane *, int,
-		     struct layout_geometry *);
+		     struct layout_geometry *, struct layout_margins *);
 int		 layout_fix_panes(struct window *, struct window_pane *);
 void		 layout_resize_adjust(struct window *, struct layout_cell *,
 		     enum layout_type, int);

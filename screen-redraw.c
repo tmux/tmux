@@ -69,8 +69,9 @@ enum redraw_span_type {
 	REDRAW_SPAN_BORDER,	/* pane border */
 	REDRAW_SPAN_SCROLLBAR,	/* pane scrollbar */
 	REDRAW_SPAN_MENU,	/* window menu */
+	REDRAW_SPAN_MARGIN,	/* space around a pane smaller than its cell */
 };
-#define REDRAW_SPAN_TYPES 7
+#define REDRAW_SPAN_TYPES 8
 
 /* Draw phases. */
 enum redraw_phase {
@@ -494,6 +495,32 @@ redraw_mark_pane_inside(struct redraw_build_ctx *bctx, struct window_pane *wp)
 	}
 }
 
+/* Mark the space around a pane that is smaller than its cell. */
+static void
+redraw_mark_pane_margins(struct redraw_build_ctx *bctx, struct window_pane *wp)
+{
+	struct layout_margins		*m = &wp->margins;
+	struct redraw_build_cell	*bc;
+	int				 xoff, yoff;
+	u_int				 wx, wy, sx, sy, x, y;
+
+	if (m->left == 0 && m->right == 0 && m->bottom == 0)
+		return;
+
+	window_pane_full_size_offset(wp, &xoff, &yoff, &sx, &sy);
+	for (wy = 0; wy < sy; wy++) {
+		for (wx = 0; wx < sx; wx++) {
+			if (!redraw_window_to_scene(bctx, xoff + (int)wx,
+			    yoff + (int)wy, &x, &y))
+				continue;
+			bc = redraw_get_build_cell(bctx, x, y);
+			memset(bc, 0, sizeof *bc);
+			bc->data.type = REDRAW_SPAN_MARGIN;
+			bc->data.p.wp = wp;
+		}
+	}
+}
+
 /* Mark scrollbar data. */
 static void
 redraw_mark_pane_scrollbar(struct redraw_build_ctx *bctx,
@@ -664,7 +691,7 @@ redraw_mark_border_status(struct redraw_build_ctx *bctx, struct window_pane *wp,
 	else
 		wy = bottom;
 
-	sx = wp->xoff + 2;
+	sx = wp->xoff - (int)wp->margins.left + 2;
 	ex = right - 1;
 	if (sx > ex)
 		return;
@@ -745,8 +772,8 @@ redraw_mark_pane_borders(struct redraw_build_ctx *bctx, struct window_pane *wp,
 	if (bctx->border_type != PANE_BORDER_TYPE_JOINED)
 		pane_status = PANE_STATUS_OFF; /* both borders are drawn */
 
-	left = wp->xoff - 1;
-	right = wp->xoff + wp->sx;
+	left = wp->xoff - (int)wp->margins.left - 1;
+	right = wp->xoff + wp->sx + wp->margins.right;
 	if (sb_w != 0) {
 		if (sb_left)
 			left -= sb_w;
@@ -754,7 +781,7 @@ redraw_mark_pane_borders(struct redraw_build_ctx *bctx, struct window_pane *wp,
 			right += sb_w;
 	}
 	top = wp->yoff - 1;
-	bottom = wp->yoff + wp->sy;
+	bottom = wp->yoff + wp->sy + wp->margins.bottom;
 
 	mark_left = (left >= 0);
 	mark_top = (top >= 0);
@@ -857,6 +884,7 @@ redraw_mark_pane(struct redraw_build_ctx *bctx, struct window_pane *wp)
 	if (sb_w != 0 && bctx->w->sb_pos == PANE_SCROLLBARS_LEFT)
 		sb_left = 1;
 
+	redraw_mark_pane_margins(bctx, wp);
 	redraw_mark_pane_inside(bctx, wp);
 	redraw_mark_pane_borders(bctx, wp, overlay ? 0 : sb_w, sb_left);
 	redraw_mark_pane_scrollbar(bctx, wp, sb_w, sb_left, overlay);
@@ -985,6 +1013,8 @@ redraw_compare_data(struct redraw_build_cell *a, struct redraw_build_cell *b)
 		    ad->m.px + 1 != bd->m.px)
 			return (0);
 		return (1);
+	case REDRAW_SPAN_MARGIN:
+		return (ad->p.wp == bd->p.wp);
 	case REDRAW_SPAN_OUTSIDE:
 	case REDRAW_SPAN_EMPTY:
 		return (1);
@@ -1677,6 +1707,22 @@ redraw_draw_scrollbar_span(struct redraw_draw_ctx *dctx,
 	}
 }
 
+/* Draw a span of the space around a pane, in the colours of the pane. */
+static void
+redraw_draw_margin_span(struct redraw_draw_ctx *dctx, struct redraw_span *span,
+    u_int x, u_int y, u_int n)
+{
+	struct tty		*tty = &dctx->scene->c->tty;
+	struct window_pane	*wp = span->data.p.wp;
+	struct grid_cell	 gc;
+	struct tty_style_ctx	 style_ctx = { 0 };
+
+	tty_default_colours(&gc, wp, &style_ctx.dim);
+	style_ctx.defaults = &gc;
+	style_ctx.palette = &wp->palette;
+	tty_clear_line(tty, &gc, &style_ctx, y, x, n, 0);
+}
+
 /* Draw a menu span. */
 static void
 redraw_draw_menu_span(struct redraw_draw_ctx *dctx,
@@ -1734,6 +1780,9 @@ redraw_draw_span(struct redraw_draw_ctx *dctx, struct redraw_span *span,
 	case REDRAW_SPAN_MENU:
 		redraw_draw_menu_span(dctx, span, x, y, width);
 		break;
+	case REDRAW_SPAN_MARGIN:
+		redraw_draw_margin_span(dctx, span, x, y, width);
+		break;
 	}
 }
 
@@ -1753,7 +1802,7 @@ redraw_draw_pane_lines(struct redraw_draw_ctx *dctx, struct window_pane *wp,
 	top = wp->yoff - (int)scene->oy;
 	if (top < 0)
 		top = 0;
-	bottom = wp->yoff + (int)wp->sy - (int)scene->oy;
+	bottom = wp->yoff + (int)(wp->sy + wp->margins.bottom) - (int)scene->oy;
 	if (bottom < 0)
 		bottom = 0;
 	if (bottom > (int)scene->sy)
@@ -1790,6 +1839,14 @@ redraw_draw_pane_lines(struct redraw_draw_ctx *dctx, struct window_pane *wp,
 				cy = y;
 			if (flags & REDRAW_PANE) {
 				spans = &line->spans[REDRAW_SPAN_PANE];
+				TAILQ_FOREACH(span, spans, entry) {
+					if (span->data.p.wp != wp)
+						continue;
+					redraw_draw_span(dctx, span, cy, phase);
+				}
+			}
+			if (phase == REDRAW_TEXT && (flags & REDRAW_PANE)) {
+				spans = &line->spans[REDRAW_SPAN_MARGIN];
 				TAILQ_FOREACH(span, spans, entry) {
 					if (span->data.p.wp != wp)
 						continue;
@@ -1837,6 +1894,8 @@ redraw_should_draw(enum redraw_span_type type, int flags,
 		return (flags & REDRAW_PANE_SCROLLBAR);
 	case REDRAW_SPAN_MENU:
 		return (flags & REDRAW_MENU);
+	case REDRAW_SPAN_MARGIN:
+		return (flags & (REDRAW_PANE|REDRAW_PANE_BORDER));
 	default:
 		return (0);
 	}
@@ -1910,7 +1969,7 @@ redraw_pane_status_line(struct redraw_draw_ctx *dctx,
 	if (pane_status == PANE_STATUS_TOP)
 		wy = (int)wp->yoff - 1;
 	else
-		wy = (int)wp->yoff + wp->sy;
+		wy = (int)wp->yoff + wp->sy + wp->margins.bottom;
 	if (wy < 0 || wy < (int)scene->oy)
 		return (0);
 	if ((u_int)wy >= scene->oy + scene->sy)

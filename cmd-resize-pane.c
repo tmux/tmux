@@ -158,7 +158,8 @@ cmd_resize_pane_exec(struct cmd *self, struct cmdq_item *item)
 				y++;
 			break;
 		case PANE_STATUS_BOTTOM:
-			if (y != INT_MAX && wp->yoff + wp->sy == w->sy - 1)
+			if (y != INT_MAX && wp->yoff + wp->sy +
+			    wp->margins.bottom == w->sy - 1)
 				y++;
 			break;
 		}
