@@ -343,7 +343,7 @@ input_key_kitty(struct screen *s, struct bufferevent *bev, key_code key,
 	const struct input_kitty_key	*ikk;
 	struct kitty_key		*kk = NULL;
 	struct utf8_data		 ud;
-	int				 wc, result;
+	int				 wc;
 	key_code			 modifiers, onlykey;
 	u_int				 flags, number, modifier, shifted = 0;
 	u_int				 base = 0, text;
@@ -352,11 +352,15 @@ input_key_kitty(struct screen *s, struct bufferevent *bev, key_code key,
 	size_t				 size, text_size = 0;
 
 	flags = s->kitty_keys.flags;
-	if (KEYC_IS_MODIFIER(key) && (~flags & KITTY_KEY_REPORT_ALL))
-		return (0);
-	if ((flags & (KITTY_KEY_DISAMBIGUATE|KITTY_KEY_REPORT_ALL)) == 0) {
-		result = input_kitty_write_text(bev, event);
-		return (result);
+	if (~flags & KITTY_KEY_REPORT_ALL) {
+		if (KEYC_IS_MODIFIER(key))
+			return (0);
+
+		/* Prefer supplied text even for keys with keypad codes. */
+		if (input_kitty_write_text(bev, event) == 0)
+			return (0);
+		if (~flags & KITTY_KEY_DISAMBIGUATE)
+			return (-1);
 	}
 	if (event != NULL && event->buf != NULL && event->kitty.valid)
 		kk = &event->kitty;
@@ -392,8 +396,7 @@ input_key_kitty(struct screen *s, struct bufferevent *bev, key_code key,
 
 	if ((flags & KITTY_KEY_REPORT_ALL) == 0 &&
 	    (modifiers & (KEYC_META|KEYC_CTRL|KEYC_SUPER|KEYC_HYPER)) == 0) {
-		result = input_kitty_write_text(bev, event);
-		return (result);
+		return (-1);
 	}
 
 	/* Retain the original layout and text for client keys. */
