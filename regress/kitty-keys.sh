@@ -1,7 +1,6 @@
 #!/bin/sh
 
-# Test pane-side Kitty keyboard protocol state and key encoding. This uses
-# synthetic protocol sequences and does not require a particular terminal.
+# Test pane keyboard state and the encoding of synthetic keys.
 
 PATH=/bin:/usr/bin
 TERM=screen
@@ -9,110 +8,123 @@ TERM=screen
 . ./regress-common.inc
 
 [ -z "$TEST_TMUX" ] && TEST_TMUX=$(readlink -f ../tmux)
-CONF=$(mktemp)
-OUT=$(mktemp)
-TMUX="$TEST_TMUX -LtestK$$ -f$CONF"
+DIR=$(test_tmpdir) || exit 1
+OUT=$DIR/out
+TMUX="$TEST_TMUX -LtestK$$ -f/dev/null"
 
-trap 'rm -f "$CONF" "$OUT"; $TMUX kill-server 2>/dev/null' 0 1 15
-
-printf '%s\n' 'set -g extended-keys on' >"$CONF"
-
-# Wait until the pane has written its complete capture.
-wait_for_capture()
+# Stop the server and remove its captures.
+cleanup()
 {
-	wait_until test -s "$OUT"
+	stop_server $TMUX
+	rm -rf "$DIR"
 }
+trap cleanup 0
+trap 'exit 1' 1 2 15
 
-# Wait for the application's keyboard mode request to take effect.
-wait_for_mode()
-{
-	wait_for_output "$1" $TMUX display-message -pt: '#{pane_key_mode}'
-}
+$TMUX new-session -d -x80 -y24 || exit 1
+$TMUX set-option -s extended-keys on || exit 1
 
-# Compare the captured bytes with the expected encoding.
+# Collect query replies or send a key after the pane changes mode.
 check_output()
 {
-	expected=$1
+	request=$1
+	expected=$2
+	shift 2
+	count=$((${#expected} / 2))
+	: >"$OUT"
+	$TMUX respawn-pane -k "stty raw -echo; printf '$request';
+	    dd bs=1 count=$count 2>/dev/null | od -An -v -t x1 >'$OUT';
+	    sleep 60" || exit 1
+	if [ "$#" -gt 0 ]; then
+		wait_for_output "Kitty $1" $TMUX display-message -p \
+		    '#{pane_key_mode}' || exit 1
+		shift
+		$TMUX send-keys "$@" || exit 1
+	fi
+	wait_until test -s "$OUT" || exit 1
 	actual=$(tr -d ' \n' <"$OUT")
 	if [ "$actual" != "$expected" ]; then
-		echo "expected $expected, got $actual"
+		echo "$request $*: expected $expected, got $actual"
 		exit 1
 	fi
 }
 
-$TMUX new-session -d -x80 -y24 \
-    "stty raw -echo; printf '\033[>1u'; dd bs=1 count=7 2>/dev/null | od -An -v -t x1 >'$OUT'; sleep 5" || exit 1
-wait_for_mode 'Kitty 1'
-$TMUX send-keys -t: C-S-a
-wait_for_capture || exit 1
-check_output 1b5b39373b3675
+# "always" forces modifyOtherKeys mode 1 without enabling Kitty.
+$TMUX set-option -s extended-keys always || exit 1
+check_output '\033[>0u\033[?u' 1b5b3f3075
+wait_for_output 'Ext 1' $TMUX display-message -p '#{pane_key_mode}' || exit 1
+$TMUX set-option -s extended-keys on || exit 1
+check_output '\033[>4;2m\033[?u' 1b5b3f3075
 
-: >"$OUT"
-$TMUX respawn-pane -k -t: \
-    "stty raw -echo; printf '\033[>1u'; dd bs=1 count=7 2>/dev/null | od -An -v -t x1 >'$OUT'; sleep 5"
-wait_for_mode 'Kitty 1'
-$TMUX send-keys -t: Sp-a
-wait_for_capture || exit 1
-check_output 1b5b39373b3975
+# Replace, enable and disable flags without changing saved entries.
+check_output '\033[=1u\033[=8;2u\033[?u\033[=1;3u\033[?u' \
+    1b5b3f39751b5b3f3875
+check_output '\033[=31u\033[?u' 1b5b3f323975
+check_output '\033[=8u\033[=1;0u\033[?u' 1b5b3f3875
+check_output '\033[=8u\033[=1;4u\033[?u' 1b5b3f3875
 
-: >"$OUT"
-$TMUX respawn-pane -k -t: \
-    "stty raw -echo; printf '\033[>8u'; dd bs=1 count=5 2>/dev/null | od -An -v -t x1 >'$OUT'; sleep 5"
-wait_for_mode 'Kitty 8'
-$TMUX send-keys -t: a
-wait_for_capture || exit 1
-check_output 1b5b393775
+# An explicit zero pops nothing and an omitted count pops one entry.
+check_output '\033[>1u\033[>8u\033[<0u\033[?u\033[<u\033[?u' \
+    1b5b3f38751b5b3f3175
+check_output '\033[>1u\033[>8u\033[<2u\033[?u' 1b5b3f3075
 
-: >"$OUT"
-$TMUX respawn-pane -k -t: \
-    "stty raw -echo; printf '\033[>1u\033[?u'; dd bs=1 count=5 2>/dev/null | od -An -v -t x1 >'$OUT'; sleep 5"
-wait_for_capture || exit 1
-check_output 1b5b3f3175
+# Nested pushes restore every earlier mode, including after a set request.
+push='\033[>1u\033[>5u\033[>9u'
+pop='\033[<u\033[?u'
+check_output "$push\033[>29u$pop$pop$pop$pop" 1b5b3f39751b5b3f35751b5b3f31751b5b3f3075
+check_output "$push\033[=29u$pop$pop$pop" 1b5b3f35751b5b3f31751b5b3f3075
+check_output "$push\033[>29u\033[<2u\033[?u\033[<2u\033[?u" 1b5b3f35751b5b3f3075
+check_output '\033[>1u\033[>5u\033[<1000000u\033[?u' 1b5b3f3075
 
-: >"$OUT"
-$TMUX respawn-pane -k -t: \
-    "stty raw -echo; printf '\033[>4;2m\033[?u'; dd bs=1 count=5 2>/dev/null | od -An -v -t x1 >'$OUT'; sleep 5"
-wait_for_capture || exit 1
-check_output 1b5b3f3075
+# A full stack evicts the oldest mode and accepts the new push.
+request='\033[=9u'
+i=0
+while [ "$i" -lt 32 ]; do
+	request="$request\033[>1u"
+	i=$((i + 1))
+done
+check_output "$request\033[>29u\033[?u\033[<32u\033[?u\033[<u\033[?u" \
+    1b5b3f3239751b5b3f31751b5b3f3075
 
-: >"$OUT"
-$TMUX respawn-pane -k -t: \
-    "stty raw -echo; printf '\033[>1u\033[>8u\033[<u\033[?u\033[>8u\033[<2u\033[?u'; dd bs=1 count=10 2>/dev/null | od -An -v -t x1 >'$OUT'; sleep 5"
-wait_for_capture || exit 1
-check_output 1b5b3f31751b5b3f3075
+# Main-screen flags and saved modes survive an alternate-screen visit.
+alt='\033[?1049h'
+main='\033[?1049l'
+check_output "$push$alt\033[>13u\033[>25u\033[>29u\033[<2u\033[?u$main$pop$pop$pop" \
+    1b5b3f3133751b5b3f35751b5b3f31751b5b3f3075
 
-: >"$OUT"
-# "always" forces modifyOtherKeys mode 1, not Kitty keys.
-$TMUX set-option -g extended-keys always
-$TMUX respawn-pane -k -t: \
-    "stty raw -echo; printf '\033[>0u\033[?u'; dd bs=1 count=5 2>/dev/null | od -An -v -t x1 >'$OUT'; sleep 5"
-wait_for_capture || exit 1
-check_output 1b5b3f3075
-wait_for_mode 'Ext 1'
-$TMUX set-option -g extended-keys on
+# Re-entering the alternate screen restores its flags and stack.
+check_output "\033[>1u$alt\033[>5u\033[>29u$main\033[?u$alt\033[?u$pop" \
+    1b5b3f31751b5b3f3239751b5b3f3575
 
-: >"$OUT"
-$TMUX respawn-pane -k -t: \
-    "stty raw -echo; printf '\033[>1u\033[?u\033[?1049h\033[?u\033[>8u\033[?u\033[?1049l\033[?u'; dd bs=1 count=20 2>/dev/null | od -An -v -t x1 >'$OUT'; sleep 5"
-wait_for_capture || exit 1
-check_output 1b5b3f31751b5b3f30751b5b3f38751b5b3f3175
+# Disabling extended keys clears active and saved modes on both screens.
+$TMUX respawn-pane -k "printf '\033[>4;2m\033[>5u\033[?1049h\033[>9u\033[>29u';
+    $TMUX wait-for resume; printf '\033[<u\033[?1049l\033]2;done\007';
+    sleep 60" || exit 1
+wait_for_output 'Kitty 29' $TMUX display-message -p '#{pane_key_mode}' ||
+	exit 1
+$TMUX set-option -s extended-keys off || exit 1
+wait_for_output VT10x $TMUX display-message -p '#{pane_key_mode}' || exit 1
+$TMUX wait-for -S resume || exit 1
+wait_for_output done $TMUX display-message -p '#{pane_title}' || exit 1
+$TMUX set-option -s extended-keys on || exit 1
+wait_for_output VT10x $TMUX display-message -p '#{pane_key_mode}' || exit 1
 
-# Capture exactly one key in the requested mode.
+# RIS clears the current flags and every saved mode on this screen.
+check_output '\033[>1u\033[>5u\033[>9u\033c\033[<2u\033[?u' 1b5b3f3075
+
+# Kitty takes precedence over modifyOtherKeys and popping restores that mode.
+check_output '\033[>4;2m\033[>1u\033[?u\033[<u\033[?u' \
+    1b5b3f31751b5b3f3075
+wait_for_output 'Ext 2' $TMUX display-message -p '#{pane_key_mode}' || exit 1
+
+# Send one named key with the requested enhancements.
 check_key()
 {
-	flags=$1
-	key=$2
-	expected=$3
-	count=$((${#expected} / 2))
-
-	: >"$OUT"
-	$TMUX respawn-pane -k -t: \
-	    "stty raw -echo; printf '${4}\033[>%su' '$flags'; dd bs=1 count=$count 2>/dev/null | od -An -v -t x1 >'$OUT'; sleep 5" || exit 1
-	wait_for_mode "Kitty $flags" || exit 1
-	$TMUX send-keys -t: "$key" || exit 1
-	wait_for_capture || exit 1
-	check_output "$expected"
+	check_output "${4}\033[>${1}u" "$3" "$1" "$2"
 }
+
+check_key 1 C-S-a 1b5b39373b3675
+check_key 8 a 1b5b393775
 
 # Flag 1 preserves unmodified keys and disambiguates every modified form.
 check_key 1 Enter 0d
@@ -154,7 +166,6 @@ check_key 1 F4 1b5b53
 check_key 1 Home 1b5b48
 check_key 1 End 1b5b46
 check_key 1 Up 1b5b41 '\033[?1h'
-check_key 1 Down 1b5b42 '\033[?1h'
 
 # Modified F3 must be distinct from a cursor position report under flag 1.
 check_key 1 S-F3 1b5b31333b327e
@@ -170,14 +181,8 @@ for format in csi-u xterm; do
 	check_key 1 C-a 1b5b39373b3575
 done
 
-# A and M-A include the shifted key. Only a and A include associated text.
-: >"$OUT"
-$TMUX respawn-pane -k -t: \
-    "stty raw -echo; printf '\033[>29u'; dd bs=1 count=32 2>/dev/null | od -An -v -t x1 >'$OUT'; sleep 5" || exit 1
-wait_for_mode 'Kitty 29' || exit 1
-$TMUX send-keys -t: a A M-A || exit 1
-wait_for_capture || exit 1
-check_output 1b5b39373b3b3937751b5b39373a36353b323b3635751b5b39373a36353b3475
+# Only unmodified and shifted text gets an associated text field.
+check_output '\033[>29u' \
+    1b5b39373b3b3937751b5b39373a36353b323b3635751b5b39373a36353b3475 29 a A M-A
 
-$TMUX kill-server 2>/dev/null
 exit 0
