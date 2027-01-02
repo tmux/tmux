@@ -2551,7 +2551,8 @@ window_pane_search(struct window_pane *wp, const char *term, int regex,
 	for (i = 0; i < screen_size_y(s); i++) {
 		line = grid_view_string_cells(s->grid, 0, i, screen_size_x(s));
 		for (n = strlen(line); n > 0; n--) {
-			if (!isspace((u_char)line[n - 1]))
+			if ((u_char)line[n - 1] >= 0x80 ||
+			    !isspace((u_char)line[n - 1]))
 				break;
 			line[n - 1] = '\0';
 		}
