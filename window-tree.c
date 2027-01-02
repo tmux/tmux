@@ -1153,9 +1153,8 @@ window_tree_help(u_int *width, const char **item)
 }
 
 static struct screen *
-window_tree_init(struct window_mode_entry *wme,
-    __unused struct cmdq_item *item, struct cmd_find_state *fs,
-    struct args *args)
+window_tree_init(struct window_mode_entry *wme, struct cmdq_item *item,
+    struct cmd_find_state *fs, struct args *args)
 {
 	struct window_pane		*wp = wme->wp;
 	struct window_tree_modedata	*data;
@@ -1191,7 +1190,7 @@ window_tree_init(struct window_mode_entry *wme,
 	if (args_has(args, 'y'))
 		data->prompt_flags = PROMPT_ACCEPT;
 
-	data->data = mode_tree_start(wp, args, window_tree_build,
+	data->data = mode_tree_start(wp, item, args, window_tree_build,
 	    window_tree_draw, window_tree_search, window_tree_menu, NULL,
 	    window_tree_get_key, window_tree_swap, window_tree_sort,
 	    window_tree_help, data, window_tree_menu_items, &s);
@@ -1826,7 +1825,7 @@ again:
 		break;
 	case '\r':
 		name = window_tree_get_target(item, &fs);
-		mode_tree_run_command(c, NULL, data->command, name, NULL);
+		mode_tree_run_choice(data->data, c, data->command, name);
 		finished = 1;
 		free(name);
 		break;

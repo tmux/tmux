@@ -4241,7 +4241,8 @@ void	 mode_tree_each_tagged(struct mode_tree_data *, mode_tree_each_cb,
 	     struct client *, key_code, int);
 void	 mode_tree_up(struct mode_tree_data *, int);
 int	 mode_tree_down(struct mode_tree_data *, int);
-struct mode_tree_data *mode_tree_start(struct window_pane *, struct args *,
+struct mode_tree_data *mode_tree_start(struct window_pane *,
+	     struct cmdq_item *, struct args *,
 	     mode_tree_build_cb, mode_tree_draw_cb, mode_tree_search_cb,
 	     mode_tree_menu_cb, mode_tree_height_cb, mode_tree_key_cb,
              mode_tree_swap_cb, mode_tree_sort_cb, mode_tree_help_cb, void *,
@@ -4269,6 +4270,8 @@ int	 mode_tree_has_prompt(struct mode_tree_data *);
 struct cmdq_item *mode_tree_run_command(struct client *,
 	     struct cmd_find_state *, const char *, const char *,
 	     struct cmdq_item *);
+void	 mode_tree_run_choice(struct mode_tree_data *, struct client *,
+	     const char *, const char *);
 
 /* window-buffer.c */
 extern const struct window_mode window_buffer_mode;

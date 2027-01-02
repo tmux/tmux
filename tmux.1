@@ -515,6 +515,9 @@ and
 in that order.
 .Pp
 After
+.Ic choose\-buffer Fl W ,
+.Ic choose\-client Fl W ,
+.Ic choose\-tree Fl W ,
 .Ic display\-menu Fl W ,
 .Ic display\-popup ,
 .Ic new\-pane Fl W ,
@@ -522,7 +525,8 @@ After
 .Ic if\-shell
 or
 .Ic run\-shell ,
-later commands in the same sequence wait for the menu, pane or job to finish.
+later commands in the same sequence wait for the mode, menu, pane or job to
+finish.
 An attached client can run other key bindings during the wait unless it is in
 control mode.
 With
@@ -3036,7 +3040,7 @@ the end of the visible pane.
 The default is to capture only the visible contents of the pane.
 .It Xo
 .Ic choose\-client
-.Op Fl hikNryZ
+.Op Fl hikNrWyZ
 .Op Fl F Ar format
 .Op Fl f Ar filter
 .Op Fl K Ar key\-format
@@ -3119,12 +3123,16 @@ hides the pane containing the mode.
 .Fl k
 kills the pane when the mode is exited.
 .Pp
+.Fl W
+waits until the mode exits and any chosen command has finished, see
+.Ic choose\-tree .
+.Pp
 The
 .Ic choose-client
 command works only if at least one client is attached.
 .It Xo
 .Ic choose\-tree
-.Op Fl GhikNrswyZ
+.Op Fl GhikNrsWwyZ
 .Op Fl F Ar format
 .Op Fl f Ar filter
 .Op Fl K Ar key\-format
@@ -3233,6 +3241,16 @@ are intended to ease use of the mode in a floating pane; for example:
 .Bd -literal -offset indent
 bind s 'new-pane -x50% -y50% -E; choose-tree -hks'
 .Ed
+.Pp
+.Fl W
+waits until the mode exits and any chosen command has finished.
+The command is run as if by the waiting client, so its output may be used in a
+shell script, for example:
+.Bd -literal -offset indent
+$ pane=$(tmux choose-tree -W 'display-message -p "%%"')
+.Ed
+.Pp
+If the mode is exited without a choice, no command is run.
 .Pp
 The
 .Ic choose-tree
@@ -8964,7 +8982,7 @@ The buffer commands are as follows:
 .Bl -tag -width Ds
 .It Xo
 .Ic choose\-buffer
-.Op Fl kNryZ
+.Op Fl kNrWyZ
 .Op Fl F Ar format
 .Op Fl f Ar filter
 .Op Fl K Ar key\-format
@@ -9038,6 +9056,11 @@ a format for each shortcut key; both are evaluated once for each line.
 starts without the preview.
 .Fl k
 kills the pane when the mode is exited.
+.Pp
+.Fl W
+waits until the mode exits and any chosen command has finished, see
+.Ic choose\-tree .
+.Pp
 The
 .Ic choose-buffer
 command works only if at least one client is attached.

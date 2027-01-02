@@ -40,13 +40,13 @@ const struct cmd_entry cmd_choose_tree_entry = {
 	.description = "Browse sessions and windows interactively.",
 	.alias = NULL,
 
-	.args = { "F:f:GhiK:kNO:rst:wyZ", 0, 1, cmd_choose_tree_args_parse },
-	.usage = "[-GhikNrswyZ] [-F format] [-f filter] [-K key-format] "
+	.args = { "F:f:GhiK:kNO:rst:WwyZ", 0, 1, cmd_choose_tree_args_parse },
+	.usage = "[-GhikNrsWwyZ] [-F format] [-f filter] [-K key-format] "
 		 "[-O sort-order] " CMD_TARGET_PANE_USAGE " [template]",
 
 	.target = { 't', CMD_FIND_PANE, 0 },
 
-	.flags = 0,
+	.flags = CMD_DEFERGUARD,
 	.exec = cmd_choose_tree_exec
 };
 
@@ -55,13 +55,13 @@ const struct cmd_entry cmd_choose_client_entry = {
 	.description = "Choose a client interactively.",
 	.alias = NULL,
 
-	.args = { "F:f:hiK:kNO:rt:yZ", 0, 1, cmd_choose_tree_args_parse },
-	.usage = "[-hikNryZ] [-F format] [-f filter] [-K key-format] "
+	.args = { "F:f:hiK:kNO:rt:WyZ", 0, 1, cmd_choose_tree_args_parse },
+	.usage = "[-hikNrWyZ] [-F format] [-f filter] [-K key-format] "
 		 "[-O sort-order] " CMD_TARGET_PANE_USAGE " [template]",
 
 	.target = { 't', CMD_FIND_PANE, 0 },
 
-	.flags = 0,
+	.flags = CMD_DEFERGUARD,
 	.exec = cmd_choose_tree_exec
 };
 
@@ -70,13 +70,13 @@ const struct cmd_entry cmd_choose_buffer_entry = {
 	.description = "Choose a paste buffer interactively.",
 	.alias = NULL,
 
-	.args = { "F:f:K:kNO:rt:yZ", 0, 1, cmd_choose_tree_args_parse },
-	.usage = "[-kNryZ] [-F format] [-f filter] [-K key-format] "
+	.args = { "F:f:K:kNO:rt:WyZ", 0, 1, cmd_choose_tree_args_parse },
+	.usage = "[-kNrWyZ] [-F format] [-f filter] [-K key-format] "
 		 "[-O sort-order] " CMD_TARGET_PANE_USAGE " [template]",
 
 	.target = { 't', CMD_FIND_PANE, 0 },
 
-	.flags = 0,
+	.flags = CMD_DEFERGUARD,
 	.exec = cmd_choose_tree_exec
 };
 
@@ -140,6 +140,7 @@ cmd_choose_tree_exec(struct cmd *self, struct cmdq_item *item)
 	struct client			*c = cmdq_get_client(item);
 	struct window_pane		*wp = target->wp;
 	const struct window_mode	*mode;
+	struct window_mode_entry	*wme;
 	enum sort_order			 order;
 	char				*path;
 
@@ -172,8 +173,17 @@ cmd_choose_tree_exec(struct cmd *self, struct cmdq_item *item)
 		free(path);
 		return (CMD_RETURN_WAIT);
 	}
-	if (window_pane_set_mode(wp, NULL, mode, item, target, args) == 0 &&
-	    mode == &window_panes_mode &&
+
+	/* An existing mode is raised but does not know about this item. */
+	TAILQ_FOREACH(wme, &wp->modes, entry) {
+		if (wme->mode == mode)
+			break;
+	}
+	if (window_pane_set_mode(wp, NULL, mode, item, target, args) != 0)
+		return (CMD_RETURN_NORMAL);
+	if (args_has(args, 'W') && wme == NULL)
+		return (CMD_RETURN_WAIT_DEFER);
+	if (mode == &window_panes_mode &&
 	    args_has(args, 'P') &&
 	    (c == NULL || c->session == NULL || (c->flags & CLIENT_CONTROL)))
 		return (CMD_RETURN_WAIT);

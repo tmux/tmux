@@ -66,6 +66,9 @@ struct mode_tree_data {
 	void			 *modedata;
 	const struct menu_item	 *menu;
 
+	struct cmdq_item	 *item;
+	struct cmdq_item	 *after;
+
 	struct sort_criteria	  sort_crit;
 	const char		 *view_name;
 
@@ -562,8 +565,8 @@ mode_tree_each_tagged(struct mode_tree_data *mtd, mode_tree_each_cb cb,
 }
 
 struct mode_tree_data *
-mode_tree_start(struct window_pane *wp, struct args *args,
-    mode_tree_build_cb buildcb, mode_tree_draw_cb drawcb,
+mode_tree_start(struct window_pane *wp, struct cmdq_item *item,
+    struct args *args, mode_tree_build_cb buildcb, mode_tree_draw_cb drawcb,
     mode_tree_search_cb searchcb, mode_tree_menu_cb menucb,
     mode_tree_height_cb heightcb, mode_tree_key_cb keycb,
     mode_tree_swap_cb swapcb, mode_tree_sort_cb sortcb,
@@ -578,6 +581,9 @@ mode_tree_start(struct window_pane *wp, struct args *args,
 	mtd->wp = wp;
 	mtd->modedata = modedata;
 	mtd->menu = menu;
+
+	if (args_has(args, 'W'))
+		mtd->item = mtd->after = item;
 
 	if (drawcb == NULL)
 		mtd->preview = MODE_TREE_PREVIEW_OFF;
@@ -723,6 +729,9 @@ mode_tree_free(struct mode_tree_data *mtd)
 
 	if (mtd->zoomed == 0 && window_unzoom_pane(wp, 1) == 0)
 		server_redraw_window(wp->window);
+
+	if (mtd->item != NULL)
+		cmdq_continue(mtd->item);
 
 	mtd->dead = 1;
 	mode_tree_remove_ref(mtd);
@@ -1864,4 +1873,34 @@ mode_tree_run_command(struct client *c, struct cmd_find_state *fs,
 		free(error);
 	}
 	return (item);
+}
+
+/* Run the command for a choice, on the queue of the waiting item if any. */
+void
+mode_tree_run_choice(struct mode_tree_data *mtd, struct client *c,
+    const char *template, const char *name)
+{
+	struct cmdq_item	*item = mtd->item, *new_item;
+	struct cmdq_state	*state;
+	char			*cmd, *error;
+
+	if (item == NULL) {
+		mode_tree_run_command(c, NULL, template, name, NULL);
+		return;
+	}
+
+	c = cmdq_get_client(item);
+	if (name == NULL || (c != NULL && (c->flags & CLIENT_DEAD)))
+		return;
+
+	cmd = cmd_template_replace(template, name, 1);
+	state = cmdq_copy_state(cmdq_get_state(item), cmdq_get_target(item));
+	new_item = cmd_parse_and_insert(cmd, NULL, mtd->after, state, &error);
+	cmdq_free_state(state);
+	free(cmd);
+	if (new_item == NULL) {
+		cmdq_error(item, "%s", error);
+		free(error);
+	} else
+		mtd->after = new_item;
 }
