@@ -127,7 +127,7 @@ style_parse(struct style *sy, const struct grid_cell *base, const char *in)
 				goto error;
 		} else if (strcasecmp(tmp, "norange") == 0) {
 			sy->range_type = style_default.range_type;
-			sy->range_argument = style_default.range_type;
+			sy->range_argument = style_default.range_argument;
 			strlcpy(sy->range_string, style_default.range_string,
 			    sizeof sy->range_string);
 		} else if (end > 6 && strncasecmp(tmp, "range=", 6) == 0) {
@@ -190,12 +190,14 @@ style_parse(struct style *sy, const struct grid_cell *base, const char *in)
 				sy->range_argument = n;
 				style_set_range_string(sy, "");
 			} else if (strcasecmp(tmp + 6, "user") == 0) {
-				if (found == NULL)
+				if (found == NULL ||
+				    strlen(found) >= sizeof sy->range_string)
 					goto error;
 				sy->range_type = STYLE_RANGE_USER;
 				sy->range_argument = 0;
 				style_set_range_string(sy, found);
-			}
+			} else
+				goto error;
 		} else if (strcasecmp(tmp, "noalign") == 0)
 			sy->align = style_default.align;
 		else if (end > 6 && strncasecmp(tmp, "align=", 6) == 0) {
@@ -342,6 +344,10 @@ style_tostring(struct style *sy)
 			tmp = b;
 		} else if (sy->range_type == STYLE_RANGE_USER) {
 			snprintf(b, sizeof b, "user|%s", sy->range_string);
+			tmp = b;
+		} else if (sy->range_type == STYLE_RANGE_CONTROL) {
+			snprintf(b, sizeof b, "control|%u",
+			    sy->range_argument);
 			tmp = b;
 		}
 		off += xsnprintf(s + off, sizeof s - off, "%srange=%s", comma,

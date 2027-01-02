@@ -1214,6 +1214,7 @@ options_from_string_check(const struct options_table_entry *oe,
 		xasprintf(cause, "value is invalid: %s", value);
 		return (-1);
 	}
+	style_set(&sy, &grid_default_cell);
 	if ((oe->flags & OPTIONS_TABLE_IS_STYLE) &&
 	    strstr(value, "#{") == NULL &&
 	    style_parse(&sy, &grid_default_cell, value) != 0) {
