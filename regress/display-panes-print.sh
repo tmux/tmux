@@ -64,8 +64,18 @@ finish_print()
 $TMUX new-session -d -s m -x 80 -y 24 'cat' || exit 1
 p0=$($TMUX display-message -p -t m:0 '#{pane_id}')
 p1=$($TMUX split-window -dP -F '#{pane_id}' -t "$p0" 'cat') || exit 1
+
+# A global-queue display-panes -P error callback must not crash the server.
+$TMUX run-shell -b -C "display-panes -Pd 0 -t $p0 nosuchcmd" || exit 1
+wait_format "$p0" '#{pane_mode}' panes-mode
+
 $TMUX2 new-session -d -s out -x 80 -y 24 "$TMUX attach -t m" || exit 1
 wait_format "$p0" '#{session_attached}' 1
+
+$TMUX send-keys -t "$p0" 0 || exit 1
+wait_format "$p0" '#{pane_in_mode}' 0
+wait_for_text 'unknown command: nosuchcmd' $TMUX show-messages ||
+    fail "expected global-queue error message"
 
 # The default and an explicitly empty template both leave the active pane alone.
 start_print "$p0"

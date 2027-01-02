@@ -992,8 +992,8 @@ cmdq_error(struct cmdq_item *item, const char *fmt, ...)
 	struct cmd	*cmd = item->cmd;
 	va_list		 ap;
 	char		*msg, *tmp;
-	const char	*file;
-	u_int		 line;
+	const char	*file = NULL;
+	u_int		 line = 0;
 
 	va_start(ap, fmt);
 	xvasprintf(&msg, fmt, ap);
@@ -1005,7 +1005,8 @@ cmdq_error(struct cmdq_item *item, const char *fmt, ...)
 	if (item->guard == CMDQ_GUARD_OPEN)
 		item->guard = CMDQ_GUARD_ERROR;
 	if (c == NULL) {
-		cmd_get_source(cmd, &file, &line);
+		if (cmd != NULL)
+			cmd_get_source(cmd, &file, &line);
 		if (!cfg_finished) {
 			if (file != NULL)
 				cfg_add_cause("%s:%u: %s", file, line, msg);
