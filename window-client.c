@@ -433,9 +433,8 @@ window_client_help(u_int *width, const char **item)
 }
 
 static struct screen *
-window_client_init(struct window_mode_entry *wme,
-    __unused struct cmdq_item *item, __unused struct cmd_find_state *fs,
-    struct args *args)
+window_client_init(struct window_mode_entry *wme, struct cmdq_item *item,
+    __unused struct cmd_find_state *fs, struct args *args)
 {
 	struct window_pane		*wp = wme->wp;
 	struct window_client_modedata	*data;
@@ -459,7 +458,7 @@ window_client_init(struct window_mode_entry *wme,
 	else
 		data->command = xstrdup(args_string(args, 0));
 
-	data->data = mode_tree_start(wp, args, window_client_build,
+	data->data = mode_tree_start(wp, item, args, window_client_build,
 	    window_client_draw, NULL, window_client_menu, NULL,
 	    window_client_get_key, NULL, window_client_sort,
 	    window_client_help, data, window_client_menu_items, &s);
@@ -543,7 +542,6 @@ window_client_key(struct window_mode_entry *wme, struct client *c,
 	struct mode_tree_data		*mtd = data->data;
 	struct window_client_itemdata	*item;
 	int				 finished;
-	const char			*command = data->command;
 
 	finished = mode_tree_key(mtd, c, &key, m, NULL, NULL);
 	switch (key) {
@@ -570,7 +568,7 @@ window_client_key(struct window_mode_entry *wme, struct client *c,
 		break;
 	case '\r':
 		item = mode_tree_get_current(mtd);
-		mode_tree_run_command(c, NULL, command, item->ttyname, NULL);
+		mode_tree_run_choice(mtd, c, data->command, item->ttyname);
 		finished = 1;
 		break;
 	}

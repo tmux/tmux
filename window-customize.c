@@ -1614,7 +1614,7 @@ window_customize_init(struct window_mode_entry *wme,
 	if (args_has(args, 'y'))
 		data->prompt_flags = PROMPT_ACCEPT;
 
-	data->data = mode_tree_start(wp, args, window_customize_build,
+	data->data = mode_tree_start(wp, NULL, args, window_customize_build,
 	    window_customize_draw, NULL, window_customize_menu,
 	    window_customize_height, NULL, NULL, NULL, window_customize_help,
 	    data, window_customize_menu_items, &s);

@@ -364,9 +364,8 @@ window_buffer_help(u_int *width, const char **item)
 }
 
 static struct screen *
-window_buffer_init(struct window_mode_entry *wme,
-    __unused struct cmdq_item *item, struct cmd_find_state *fs,
-    struct args *args)
+window_buffer_init(struct window_mode_entry *wme, struct cmdq_item *item,
+    struct cmd_find_state *fs, struct args *args)
 {
 	struct window_pane		*wp = wme->wp;
 	struct window_buffer_modedata	*data;
@@ -389,7 +388,7 @@ window_buffer_init(struct window_mode_entry *wme,
 	else
 		data->command = xstrdup(args_string(args, 0));
 
-	data->data = mode_tree_start(wp, args, window_buffer_build,
+	data->data = mode_tree_start(wp, item, args, window_buffer_build,
 	    window_buffer_draw, window_buffer_search, window_buffer_menu, NULL,
 	    window_buffer_get_key, NULL, window_buffer_sort, window_buffer_help,
 	    data, window_buffer_menu_items, &s);
@@ -478,7 +477,7 @@ window_buffer_do_paste(void *modedata, void *itemdata, struct client *c,
 	struct window_buffer_itemdata	*item = itemdata;
 
 	if (paste_get_name(item->name) != NULL)
-		mode_tree_run_command(c, NULL, data->command, item->name, NULL);
+		mode_tree_run_choice(data->data, c, data->command, item->name);
 }
 
 static void
