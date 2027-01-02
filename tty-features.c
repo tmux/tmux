@@ -369,6 +369,17 @@ static const struct tty_feature tty_feature_ignorefkeys = {
 	0
 };
 
+/* Terminal supports the Kitty keyboard protocol. */
+static const char *const tty_feature_kitkeys_capabilities[] = {
+	"Kitk",
+	NULL
+};
+static const struct tty_feature tty_feature_kitkeys = {
+	"kitkeys",
+	tty_feature_kitkeys_capabilities,
+	0
+};
+
 /* Terminal has sixel capability. */
 static const char *const tty_feature_sixel_capabilities[] = {
 	"Sxl",
@@ -448,6 +459,7 @@ static const struct tty_feature *const tty_features[] = {
 	&tty_feature_hyperlinks,
 	&tty_feature_ignorefkeys,
 	&tty_feature_imagescroll,
+	&tty_feature_kitkeys,
 	&tty_feature_kittygraphics,
 	&tty_feature_margins,
 	&tty_feature_mouse,

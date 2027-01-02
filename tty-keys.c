@@ -74,6 +74,8 @@ static int	tty_keys_device_attributes2(struct tty *, const char *, size_t,
 		    size_t *, int);
 static int	tty_keys_extended_device_attributes(struct tty *, const char *,
 		    size_t, size_t *, int);
+static int	tty_keys_kitty_keyboard(struct tty *, const char *, size_t,
+		    size_t *, int);
 static int	tty_keys_program_status(struct tty *, const char *, size_t,
 		    size_t *, int);
 static int	tty_keys_sync(struct tty *, const char *, size_t, size_t *,
@@ -102,6 +104,7 @@ static const struct {
 	{ KEYC_REPORT_DA, tty_keys_device_attributes },
 	{ KEYC_REPORT_DA2, tty_keys_device_attributes2 },
 	{ KEYC_REPORT_XDA, tty_keys_extended_device_attributes },
+	{ KEYC_REPORT_KITKEYS, tty_keys_kitty_keyboard },
 	{ KEYC_REPORT_COLOURS, tty_keys_colours1 },
 	{ KEYC_REPORT_PALETTE, tty_keys_palette },
 	{ KEYC_REPORT_WINSZ, tty_keys_winsz },
@@ -1135,7 +1138,12 @@ tty_keys_extended_key(struct tty *tty, const char *buf, size_t len,
 		if (sscanf(tmp, "27;%u;%u", &modifiers, &number) != 2)
 			return (-1);
 	} else {
-		if (sscanf(tmp ,"%u;%u", &number, &modifiers) != 2)
+		int n = sscanf(tmp, "%u;%u", &number, &modifiers);
+		if (n == 1) {
+			if (!tty_term_flag(tty->term, TTYC_KITK))
+				return (-1);
+			modifiers = 1;
+		} else if (n != 2)
 			return (-1);
 	}
 	*size = end + 1;
@@ -1937,6 +1945,49 @@ tty_keys_colours(struct tty *tty, const char *buf, size_t len, size_t *size,
 		tty->flags &= ~TTY_WAITBG;
 	}
 
+	return (0);
+}
+
+/* Handler for Kitty keyboard protocol query response, \033[?flagsu. */
+static int
+tty_keys_kitty_keyboard(struct tty *tty, const char *buf, size_t len,
+    size_t *size, int apply)
+{
+	struct client	*c = tty->client;
+	size_t		 i;
+	u_int		 flags = 0;
+
+	*size = 0;
+	if (tty->flags & TTY_HAVEKITK)
+		return (-1);
+	if (buf[0] != '\033')
+		return (-1);
+	if (len == 1)
+		return (1);
+	if (buf[1] != '[')
+		return (-1);
+	if (len == 2)
+		return (1);
+	if (buf[2] != '?')
+		return (-1);
+	for (i = 3; i < len; i++) {
+		if (buf[i] == 'u')
+			break;
+		if (buf[i] < '0' || buf[i] > '9')
+			return (-1);
+		flags = flags * 10 + (buf[i] - '0');
+		if (flags > 255)
+			return (-1);
+	}
+	if (i == len)
+		return (1);
+	*size = i + 1;
+	if (!apply)
+		return (0);
+	log_debug("%s: received Kitty keyboard flags %u", c->name, flags);
+	tty_parse_client_features(c, "kitkeys", ",");
+	tty->flags |= TTY_HAVEKITK;
+	tty_update_features(tty);
 	return (0);
 }
 

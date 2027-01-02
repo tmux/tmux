@@ -471,6 +471,8 @@ tty_send_requests(struct tty *tty)
 		return;
 	}
 
+	if (~flags & TTY_HAVEKITK)
+		tty_puts(tty, "\033[?u");
 	if (~flags & TTY_HAVEDA2)
 		tty_puts(tty, "\033[>c");
 	if (~flags & TTY_HAVEXDA)
@@ -593,6 +595,10 @@ tty_stop_tty(struct tty *tty)
 	tty_raw(tty, tty_term_string(tty->term, TTYC_DSESC));
 	tty_raw(tty, tty_term_string(tty->term, TTYC_DSFCS));
 	tty_raw(tty, tty_term_string(tty->term, TTYC_DSEKS));
+	if (tty->flags & TTY_KITKEYS) {
+		tty_raw(tty, "\033[<u");
+		tty->flags &= ~TTY_KITKEYS;
+	}
 
 #ifdef ENABLE_IMAGES
 	image_tty_free(tty, 1);
@@ -617,7 +623,7 @@ tty_close(struct tty *tty)
 	if (event_initialized(&tty->key_timer))
 		evtimer_del(&tty->key_timer);
 	tty_stop_tty(tty);
-	tty->flags &= ~TTY_HAVEPROGRAMSTATUS;
+	tty->flags &= ~(TTY_HAVEPROGRAMSTATUS|TTY_HAVEKITK);
 
 	if (tty->flags & TTY_OPENED) {
 #ifdef ENABLE_IMAGES
@@ -661,6 +667,11 @@ tty_update_features(struct tty *tty)
 
 	if (tty_use_margin(tty))
 		tty_putcode(tty, TTYC_ENMG);
+	if (tty_term_has(tty->term, TTYC_KITK) &&
+	    !(tty->flags & TTY_KITKEYS)) {
+		tty_puts(tty, "\033[>1u");
+		tty->flags |= TTY_KITKEYS;
+	}
 	if (options_get_number(global_options, "extended-keys"))
 		tty_puts(tty, tty_term_string(tty->term, TTYC_ENEKS));
 	if (options_get_number(global_options, "focus-events"))

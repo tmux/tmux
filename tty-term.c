@@ -106,6 +106,7 @@ static const struct tty_term_code_entry tty_term_codes[] = {
 	[TTYC_ENFCS] = { TTYCODE_STRING, "Enfcs" },
 	[TTYC_ENMG] = { TTYCODE_STRING, "Enmg" },
 	[TTYC_ESGR] = { TTYCODE_FLAG, "Esgr" },
+	[TTYC_KITK] = { TTYCODE_FLAG, "Kitk" },
 	[TTYC_FSL] = { TTYCODE_STRING, "fsl" },
 	[TTYC_HLS] = { TTYCODE_STRING, "Hls" },
 	[TTYC_HOME] = { TTYCODE_STRING, "home" },
